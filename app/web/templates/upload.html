@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Upload schedule files &middot; Schedule Forensics Tool{% endblock %}
+{% block content %}
+<section class="privacy-notice" role="alert" aria-live="polite">
+  <h2>Before you upload</h2>
+  <p>{{ privacy_text }}</p>
+</section>
+
+<noscript>
+  <section class="noscript-notice" role="alert">
+    <h2>JavaScript is disabled</h2>
+    <p>
+      This page works without JavaScript. Drag-and-drop is unavailable;
+      use the file picker below and click <strong>Upload</strong> to
+      submit each file individually. Click
+      <strong>End session and delete all files</strong> to wipe every
+      uploaded file at once.
+    </p>
+  </section>
+</noscript>
+
+<form id="upload-form"
+      method="post"
+      action="/upload"
+      enctype="multipart/form-data"
+      aria-labelledby="upload-form-heading">
+  <h2 id="upload-form-heading">Upload schedule files</h2>
+  <div id="dropzone"
+       class="dropzone"
+       tabindex="0"
+       aria-describedby="dropzone-help">
+    <p>Drag .mpp files here, or</p>
+    <label for="file-input" class="file-input-label">
+      Choose a file
+    </label>
+    <input id="file-input" name="file" type="file" accept=".mpp">
+    <p id="dropzone-help" class="dropzone-help">
+      Accepts .mpp files up to {{ max_upload_mb }} MB each.
+    </p>
+  </div>
+  <button type="submit" class="btn-primary">Upload</button>
+</form>
+
+<div id="upload-status" role="status" aria-live="polite"></div>
+
+<section aria-labelledby="file-list-heading">
+  <h2 id="file-list-heading">Uploaded files</h2>
+  {% if not files %}
+    <p id="file-list-empty">No files uploaded yet.</p>
+  {% else %}
+    <table class="file-list" id="file-list">
+      <caption class="visually-hidden">
+        Files uploaded in this session
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Filename</th>
+          <th scope="col">Size</th>
+          <th scope="col">Uploaded</th>
+          <th scope="col"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in files %}
+        <tr data-file-id="{{ f.file_id }}">
+          <td>{{ f.original_filename }}</td>
+          <td>{{ f.size_bytes }} bytes</td>
+          <td>{{ f.upload_timestamp }}</td>
+          <td>
+            <form method="post"
+                  action="/session/files/{{ f.file_id }}/remove"
+                  class="row-action-noscript"
+                  data-file-id="{{ f.file_id }}">
+              <button type="submit"
+                      class="btn-danger-small"
+                      aria-label="Remove {{ f.original_filename }}">
+                Remove
+              </button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+</section>
+
+<form id="end-session-form"
+      method="post"
+      action="/end-session-form">
+  <button type="submit" class="btn-danger" id="end-session-btn">
+    End session and delete all files
+  </button>
+</form>
+{% endblock %}
+{% block scripts %}
+<script src="/static/js/upload.js"></script>
+{% endblock %}
