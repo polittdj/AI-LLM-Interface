@@ -23,6 +23,7 @@ from app.routes.ai_analyze import ai_analyze_bp
 from app.routes.classification import classification_bp
 from app.routes.health import health_bp
 from app.web.upload_routes import upload_bp
+from app.web.upload_view import upload_view_bp
 
 __all__ = (
     "ConstraintDrivenCrossVersionResult",
@@ -54,6 +55,7 @@ def create_app(config: type[Config] | Config | None = None) -> Flask:
     app = Flask(
         __name__,
         template_folder="web/templates",
+        static_folder=None,
     )
     app.config.from_object(resolved_config)
     app.config["SECRET_KEY"] = config_cls.resolve_secret_key()
@@ -66,5 +68,6 @@ def create_app(config: type[Config] | Config | None = None) -> Flask:
     app.register_blueprint(classification_bp)
     app.register_blueprint(ai_analyze_bp)
     app.register_blueprint(upload_bp)
+    app.register_blueprint(upload_view_bp)
 
     return app

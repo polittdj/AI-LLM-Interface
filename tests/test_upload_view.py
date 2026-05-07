@@ -1,0 +1,226 @@
+"""Tests for :mod:`app.web.upload_view` — server-rendered HTML.
+
+These tests exercise the GET / landing page and the no-JS-friendly
+POST /end-session-form endpoint. The Block 1 JSON API is exercised
+in tests/test_upload_routes.py and is not re-tested here; this
+module asserts only the UI-surface behavior.
+"""
+
+from __future__ import annotations
+
+import pathlib
+from collections.abc import Iterator
+from io import BytesIO
+
+import pytest
+from flask import Flask
+from flask.testing import FlaskClient
+
+from app import create_app
+from app.config import Config
+
+
+@pytest.fixture()
+def upload_app(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Flask:
+    monkeypatch.setattr(Config, "UPLOAD_ROOT", tmp_path / "uploads")
+    monkeypatch.setattr(Config, "MAX_UPLOAD_BYTES", 7 * 1024 * 1024)
+    return create_app()
+
+
+@pytest.fixture()
+def upload_client(upload_app: Flask) -> Iterator[FlaskClient]:
+    with upload_app.test_client() as test_client:
+        yield test_client
+
+
+def _post_file(
+    client: FlaskClient,
+    *,
+    filename: str = "schedule.mpp",
+    content: bytes = b"hello world",
+):  # noqa: ANN202
+    return client.post(
+        "/upload",
+        data={"file": (BytesIO(content), filename)},
+        content_type="multipart/form-data",
+    )
+
+
+# ---------------------------------------------------------------------
+# GET /
+# ---------------------------------------------------------------------
+
+
+def test_get_index_returns_200_with_html(upload_client: FlaskClient) -> None:
+    response = upload_client.get("/")
+    assert response.status_code == 200
+    assert response.headers["Content-Type"].startswith("text/html")
+
+
+def test_get_index_renders_privacy_notice_text(upload_client: FlaskClient) -> None:
+    response = upload_client.get("/")
+    body = response.get_data(as_text=True)
+    assert "Before you upload" in body
+    assert "stay on this workstation only" in body
+    assert "not sent to any cloud service" in body.lower() or (
+        "not\n" in body and "cloud" in body
+    ) or "not sent" in body.lower()
+    assert "End Session" in body or "End session" in body
+
+
+def test_get_index_renders_empty_state_when_no_files(
+    upload_client: FlaskClient,
+) -> None:
+    response = upload_client.get("/")
+    body = response.get_data(as_text=True)
+    assert "No files uploaded yet." in body
+    assert 'id="file-list-empty"' in body
+
+
+def test_get_index_renders_each_uploaded_file_row(
+    upload_client: FlaskClient,
+) -> None:
+    upload_response = _post_file(
+        upload_client, filename="alpha.mpp", content=b"alpha-bytes"
+    )
+    assert upload_response.status_code == 201
+    response = upload_client.get("/")
+    body = response.get_data(as_text=True)
+    assert "alpha.mpp" in body
+    assert "11 bytes" in body  # len(b"alpha-bytes") == 11
+    assert 'data-file-id="' in body
+
+
+def test_get_index_passes_max_upload_mb_to_template(
+    upload_client: FlaskClient,
+) -> None:
+    response = upload_client.get("/")
+    body = response.get_data(as_text=True)
+    # Fixture set MAX_UPLOAD_BYTES to 7 MiB
+    assert "7 MB" in body
+
+
+def test_get_index_renders_full_chrome(upload_client: FlaskClient) -> None:
+    response = upload_client.get("/")
+    body = response.get_data(as_text=True)
+    assert "<!DOCTYPE html>" in body
+    assert '<html lang="en">' in body
+    assert 'id="main-content"' in body
+    assert 'role="banner"' in body
+    assert 'role="contentinfo"' in body
+    assert "/static/css/upload.css" in body
+    assert "/static/js/upload.js" in body
+
+
+# ---------------------------------------------------------------------
+# POST /end-session-form
+# ---------------------------------------------------------------------
+
+
+def test_post_end_session_form_redirects_to_index(
+    upload_client: FlaskClient,
+) -> None:
+    response = upload_client.post("/end-session-form")
+    assert response.status_code == 303
+    assert response.headers["Location"].endswith("/")
+
+
+def test_post_end_session_form_deletes_all_session_files(
+    upload_client: FlaskClient,
+) -> None:
+    _post_file(upload_client, filename="a.mpp", content=b"aaa")
+    _post_file(upload_client, filename="b.mpp", content=b"bbb")
+    listing_before = upload_client.get("/session/files").get_json()
+    assert len(listing_before["files"]) == 2
+
+    end_response = upload_client.post("/end-session-form")
+    assert end_response.status_code == 303
+
+    follow = upload_client.get("/")
+    body = follow.get_data(as_text=True)
+    assert "No files uploaded yet." in body
+    assert "a.mpp" not in body
+    assert "b.mpp" not in body
+
+
+def test_post_end_session_form_clears_session_keys(
+    upload_client: FlaskClient,
+) -> None:
+    _post_file(upload_client, filename="a.mpp", content=b"aaa")
+    with upload_client.session_transaction() as sess:
+        assert "session_id" in sess
+        assert "uploaded_file_ids" in sess
+
+    upload_client.post("/end-session-form")
+
+    with upload_client.session_transaction() as sess:
+        assert "session_id" not in sess
+        assert "uploaded_file_ids" not in sess
+
+
+def test_post_end_session_form_accepts_form_encoded_body(
+    upload_client: FlaskClient,
+) -> None:
+    response = upload_client.post(
+        "/end-session-form",
+        data={},
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert response.status_code == 303
+
+
+# ---------------------------------------------------------------------
+# Static asset routes
+# ---------------------------------------------------------------------
+
+
+def test_blueprint_registered_with_static_url_path(
+    upload_client: FlaskClient,
+) -> None:
+    response = upload_client.get("/static/css/upload.css")
+    assert response.status_code == 200
+    assert response.headers["Content-Type"].startswith("text/css")
+
+
+def test_blueprint_registered_with_js_static(upload_client: FlaskClient) -> None:
+    response = upload_client.get("/static/js/upload.js")
+    assert response.status_code == 200
+    content_type = response.headers["Content-Type"]
+    # Some Werkzeug versions advertise application/javascript, others
+    # text/javascript. Both are JS; assert either.
+    assert "javascript" in content_type
+
+
+def test_blueprint_registered_in_app(upload_app: Flask) -> None:
+    assert "upload_view" in upload_app.blueprints
+
+
+def test_blueprints_registered_alongside_block1_surfaces(upload_app: Flask) -> None:
+    expected = {"health", "classification", "ai_analyze", "upload", "upload_view"}
+    assert expected.issubset(set(upload_app.blueprints.keys()))
+
+
+# ---------------------------------------------------------------------
+# No-JS submit attributes
+# ---------------------------------------------------------------------
+
+
+def test_index_form_has_no_js_post_attributes(upload_client: FlaskClient) -> None:
+    """Verify the upload form is a real multipart form posting to /upload.
+
+    Without JS the form must submit directly to the JSON /upload
+    endpoint via standard browser form encoding.
+    """
+    response = upload_client.get("/")
+    body = response.get_data(as_text=True)
+    assert 'method="post"' in body
+    assert 'action="/upload"' in body
+    assert 'enctype="multipart/form-data"' in body
+
+
+def test_end_session_form_has_no_js_post_attributes(
+    upload_client: FlaskClient,
+) -> None:
+    response = upload_client.get("/")
+    body = response.get_data(as_text=True)
+    assert 'action="/end-session-form"' in body
