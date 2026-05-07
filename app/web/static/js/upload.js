@@ -261,7 +261,7 @@
 
     var thead = document.createElement("thead");
     var headerRow = document.createElement("tr");
-    var headers = ["Filename", "Size", "Uploaded", ""];
+    var headers = ["Filename", "Size", "Uploaded", "Analyze", ""];
     for (var i = 0; i < headers.length; i += 1) {
       var th = document.createElement("th");
       th.scope = "col";
@@ -300,6 +300,18 @@
     var timestampTd = document.createElement("td");
     timestampTd.textContent = record.upload_timestamp;
     row.appendChild(timestampTd);
+
+    var analyzeTd = document.createElement("td");
+    var analyzeLink = document.createElement("a");
+    analyzeLink.className = "btn-secondary";
+    analyzeLink.href = "/dashboard/" + record.file_id;
+    analyzeLink.setAttribute(
+      "aria-label",
+      "Analyze " + record.original_filename
+    );
+    analyzeLink.textContent = "Analyze";
+    analyzeTd.appendChild(analyzeLink);
+    row.appendChild(analyzeTd);
 
     var actionTd = document.createElement("td");
     var form = document.createElement("form");
