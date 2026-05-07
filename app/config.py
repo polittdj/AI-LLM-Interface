@@ -8,7 +8,9 @@ requires a locked-architectural-decision override.
 from __future__ import annotations
 
 import os
+import pathlib
 import secrets
+import tempfile
 
 UPLOAD_LIMIT_BYTES: int = 500 * 1024 * 1024
 
@@ -18,6 +20,29 @@ class Config:
 
     MAX_CONTENT_LENGTH: int = UPLOAD_LIMIT_BYTES
     TESTING: bool = False
+
+    UPLOAD_ROOT: pathlib.Path = pathlib.Path(
+        os.environ.get(
+            "UPLOAD_ROOT",
+            os.path.join(tempfile.gettempdir(), "asas_uploads"),
+        )
+    )
+    """Directory under which the M13 upload-session backend writes
+    per-session subdirectories. Files written here MUST be deleted on
+    session end. CUI requires zero persistence beyond active session
+    (cui-compliance-constraints §2c)."""
+
+    MAX_UPLOAD_BYTES: int = int(
+        os.environ.get("MAX_UPLOAD_BYTES", 100 * 1024 * 1024)
+    )
+    """Per-file ceiling for the M13 upload route. Defaults to 100 MB
+    and is independent of the legacy 500 MB ``MAX_CONTENT_LENGTH``;
+    the route layer enforces this value via a manual content-length
+    check before reading the request body."""
+
+    ALLOWED_UPLOAD_EXTENSIONS: frozenset[str] = frozenset({".mpp"})
+    """Accepted upload extensions, lowercased with leading dot.
+    Phase 1 accepts only ``.mpp``; XER / XML support is deferred."""
 
     # Per cui-compliance-constraints §2b, the tool defaults to CUI-safe
     # mode (Ollama-only, no cloud egress). The Flask app sets this to

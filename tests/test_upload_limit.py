@@ -21,11 +21,11 @@ from app.config import UPLOAD_LIMIT_BYTES
 
 @pytest.fixture(scope="module")
 def upload_app() -> Flask:
-    """App with a test-only /upload echo route for exercising 413 handling."""
+    """App with a test-only /_test_upload_echo echo route for exercising 413 handling."""
     app = create_app()
     app.config.update(TESTING=True)
 
-    @app.post("/upload")
+    @app.post("/_test_upload_echo")
     def _echo() -> tuple[dict[str, int], int]:  # pragma: no cover — 413 short-circuits
         from flask import request
 
@@ -56,7 +56,7 @@ def _post_with_content_length(client: FlaskClient, length: int):  # noqa: ANN202
     directly rather than transmitting a >500 MB payload.
     """
     return client.post(
-        "/upload",
+        "/_test_upload_echo",
         data=b"",
         environ_overrides={"CONTENT_LENGTH": str(length)},
     )
@@ -78,5 +78,5 @@ def test_413_response_body_is_structured_json(upload_client: FlaskClient) -> Non
 
 
 def test_within_limit_upload_is_accepted(upload_client: FlaskClient) -> None:
-    response = upload_client.post("/upload", data=b"small-payload")
+    response = upload_client.post("/_test_upload_echo", data=b"small-payload")
     assert response.status_code == 200
