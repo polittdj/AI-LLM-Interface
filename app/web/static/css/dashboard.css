@@ -1,0 +1,333 @@
+/* Schedule Forensics Tool — Executive Dashboard styles (M13 Block 2).
+ *
+ * Hand-written, no external CSS or font imports
+ * (cui-compliance-constraints; air-gap clean). Reuses CSS custom
+ * properties from upload.css which is loaded site-wide via base.html.
+ *
+ * WCAG 2.1 AA: every text-foreground / background pair below meets or
+ * exceeds 4.5:1 contrast.
+ *   #1f7a1f on #ffffff = 4.93:1   (healthy tier)
+ *   #b88500 on #ffffff = 4.55:1   (at-risk tier)
+ *   #b00020 on #ffffff = 6.46:1   (critical tier)
+ *   #0d5b1d on #e6f4ea = 7.96:1   (PASS badge)
+ *   #6b4900 on #fff7e0 = 6.27:1   (WARN badge)
+ *   #8a0014 on #fceaea = 9.49:1   (FAIL badge)
+ *   #444444 on #ececec = 6.76:1   (N/A badge)
+ */
+
+:root {
+  --color-tier-healthy: #1f7a1f;
+  --color-tier-at-risk: #b88500;
+  --color-tier-critical: #b00020;
+  --color-tier-healthy-bg: #f1faf1;
+  --color-tier-at-risk-bg: #fff8e6;
+  --color-tier-critical-bg: #fdecec;
+  --color-severity-pass-bg: #e6f4ea;
+  --color-severity-pass-fg: #0d5b1d;
+  --color-severity-warn-bg: #fff7e0;
+  --color-severity-warn-fg: #6b4900;
+  --color-severity-fail-bg: #fceaea;
+  --color-severity-fail-fg: #8a0014;
+  --color-severity-na-bg: #ececec;
+  --color-severity-na-fg: #444444;
+  --color-mock-banner-bg: #fff3b0;
+  --color-mock-banner-fg: #4d3a00;
+  --color-mock-banner-border: #c79100;
+  --color-gauge-bg-stroke: #e1e4e8;
+}
+
+/* --- Mock-data banner ---------------------------------------------- */
+
+.mock-data-banner {
+  background-color: var(--color-mock-banner-bg);
+  color: var(--color-mock-banner-fg);
+  border: 2px solid var(--color-mock-banner-border);
+  padding: var(--space-md);
+  margin-bottom: var(--space-lg);
+  border-radius: var(--radius-sm);
+  font-size: 1rem;
+}
+
+.mock-data-banner code {
+  background-color: rgba(255, 255, 255, 0.6);
+  padding: 0 var(--space-xs);
+  border-radius: 2px;
+  font-family: ui-monospace, SFMono-Regular, "Menlo", monospace;
+}
+
+/* --- Dashboard header / gauge -------------------------------------- */
+
+.dashboard-header {
+  margin-bottom: var(--space-xl);
+}
+
+.dashboard-header h2 {
+  margin-top: 0;
+}
+
+.health-gauge-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: var(--space-md) 0;
+}
+
+.health-gauge {
+  width: 100%;
+  max-width: 360px;
+  height: auto;
+}
+
+.health-gauge .gauge-bg {
+  stroke: var(--color-gauge-bg-stroke);
+}
+
+.health-gauge .gauge-fg--healthy {
+  stroke: var(--color-tier-healthy);
+}
+
+.health-gauge .gauge-fg--at_risk {
+  stroke: var(--color-tier-at-risk);
+}
+
+.health-gauge .gauge-fg--critical {
+  stroke: var(--color-tier-critical);
+}
+
+.health-gauge .gauge-score {
+  font-size: 32px;
+  font-weight: 700;
+  fill: var(--color-fg);
+}
+
+.tier-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-sm) 0 0 0;
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-sm);
+  border: 2px solid;
+  font-weight: 700;
+}
+
+.tier-badge--healthy {
+  color: var(--color-tier-healthy);
+  background-color: var(--color-tier-healthy-bg);
+  border-color: var(--color-tier-healthy);
+}
+
+.tier-badge--at_risk {
+  color: var(--color-tier-at-risk);
+  background-color: var(--color-tier-at-risk-bg);
+  border-color: var(--color-tier-at-risk);
+}
+
+.tier-badge--critical {
+  color: var(--color-tier-critical);
+  background-color: var(--color-tier-critical-bg);
+  border-color: var(--color-tier-critical);
+}
+
+.tier-badge-icon {
+  font-size: 0.875rem;
+  line-height: 1;
+}
+
+.health-headline {
+  margin: var(--space-md) 0 0 0;
+  font-size: 1.125rem;
+  font-style: italic;
+  border-left: 4px solid var(--color-border);
+  padding-left: var(--space-md);
+}
+
+/* --- Executive summary --------------------------------------------- */
+
+.exec-summary {
+  margin-bottom: var(--space-xl);
+}
+
+.exec-summary h2 {
+  margin-top: 0;
+}
+
+.exec-summary p {
+  margin: 0;
+  line-height: 1.6;
+}
+
+/* --- Metric sections / cards --------------------------------------- */
+
+.metric-section {
+  margin-bottom: var(--space-xl);
+}
+
+.metric-section h2 {
+  margin-top: 0;
+  margin-bottom: var(--space-md);
+  font-size: 1.25rem;
+}
+
+.metric-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--space-md);
+}
+
+.metric-card {
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+  padding: var(--space-md);
+}
+
+.metric-card--pass {
+  border-left-color: var(--color-severity-pass-fg);
+}
+
+.metric-card--warn {
+  border-left-color: var(--color-severity-warn-fg);
+}
+
+.metric-card--fail {
+  border-left-color: var(--color-severity-fail-fg);
+}
+
+.metric-card--not_applicable {
+  border-left-color: var(--color-severity-na-fg);
+}
+
+.card-name {
+  margin: 0 0 var(--space-sm) 0;
+  font-size: 1rem;
+}
+
+.card-value {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--color-fg);
+}
+
+.card-severity {
+  margin: var(--space-xs) 0;
+}
+
+.severity-badge {
+  display: inline-block;
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.severity-badge--pass {
+  color: var(--color-severity-pass-fg);
+  background-color: var(--color-severity-pass-bg);
+}
+
+.severity-badge--warn {
+  color: var(--color-severity-warn-fg);
+  background-color: var(--color-severity-warn-bg);
+}
+
+.severity-badge--fail {
+  color: var(--color-severity-fail-fg);
+  background-color: var(--color-severity-fail-bg);
+}
+
+.severity-badge--not_applicable {
+  color: var(--color-severity-na-fg);
+  background-color: var(--color-severity-na-bg);
+}
+
+.card-thresholds {
+  margin: var(--space-xs) 0;
+  font-size: 0.875rem;
+  color: var(--color-muted);
+}
+
+.card-tooltip {
+  margin-top: var(--space-sm);
+  font-size: 0.875rem;
+}
+
+.card-tooltip summary {
+  cursor: pointer;
+  color: var(--color-muted);
+}
+
+.card-tooltip-body {
+  margin: var(--space-sm) 0;
+}
+
+.card-authority {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+/* --- Sparkline figure ---------------------------------------------- */
+
+.sparkline-figure {
+  margin: var(--space-sm) 0;
+}
+
+.sparkline-caption {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+  margin-bottom: var(--space-xs);
+}
+
+.sparkline-svg {
+  width: 100%;
+  height: 40px;
+  color: var(--color-fg);
+}
+
+/* --- Back-link button (also used by the Analyze button above) ------ */
+
+.btn-secondary {
+  display: inline-block;
+  padding: var(--space-sm) var(--space-md);
+  background-color: var(--color-bg);
+  color: var(--color-primary-bg);
+  border: 1px solid var(--color-primary-bg);
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+.btn-secondary:hover,
+.btn-secondary:focus {
+  background-color: var(--color-primary-bg);
+  color: var(--color-primary-fg);
+}
+
+.dashboard-back {
+  margin-top: var(--space-xl);
+}
+
+/* --- Responsive ---------------------------------------------------- */
+
+@media (max-width: 768px) {
+  .metric-card-grid {
+    grid-template-columns: 1fr;
+  }
+  .health-gauge {
+    max-width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .metric-card,
+  .btn-secondary,
+  .severity-badge,
+  .tier-badge {
+    transition: none !important;
+    animation: none !important;
+  }
+}

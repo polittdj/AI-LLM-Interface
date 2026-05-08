@@ -57,6 +57,7 @@
           <th scope="col">Filename</th>
           <th scope="col">Size</th>
           <th scope="col">Uploaded</th>
+          <th scope="col">Analyze</th>
           <th scope="col"><span class="visually-hidden">Actions</span></th>
         </tr>
       </thead>
@@ -66,6 +67,13 @@
           <td>{{ f.original_filename }}</td>
           <td>{{ f.size_bytes }} bytes</td>
           <td>{{ f.upload_timestamp }}</td>
+          <td>
+            <a class="btn-secondary"
+               href="/dashboard/{{ f.file_id }}"
+               aria-label="Analyze {{ f.original_filename }}">
+              Analyze
+            </a>
+          </td>
           <td>
             <form method="post"
                   action="/session/files/{{ f.file_id }}/remove"

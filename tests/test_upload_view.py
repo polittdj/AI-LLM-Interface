@@ -224,3 +224,36 @@ def test_end_session_form_has_no_js_post_attributes(
     response = upload_client.get("/")
     body = response.get_data(as_text=True)
     assert 'action="/end-session-form"' in body
+
+
+# ---------------------------------------------------------------------
+# Analyze button (M13 Block 2)
+# ---------------------------------------------------------------------
+
+
+def test_index_renders_analyze_link_per_file(
+    upload_client: FlaskClient,
+) -> None:
+    upload = _post_file(
+        upload_client, filename="alpha.mpp", content=b"alpha-bytes"
+    )
+    assert upload.status_code == 201
+    file_id = upload.get_json()["file_id"]
+
+    response = upload_client.get("/")
+    body = response.get_data(as_text=True)
+    assert f'href="/dashboard/{file_id}"' in body
+    assert "Analyze" in body
+
+
+def test_index_analyze_link_aria_label_includes_filename(
+    upload_client: FlaskClient,
+) -> None:
+    _post_file(
+        upload_client,
+        filename="schedule_v3.mpp",
+        content=b"abc-bytes",
+    )
+    response = upload_client.get("/")
+    body = response.get_data(as_text=True)
+    assert 'aria-label="Analyze schedule_v3.mpp"' in body

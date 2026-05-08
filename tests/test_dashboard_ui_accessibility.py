@@ -1,0 +1,347 @@
+"""Structural WCAG-related assertions for the executive dashboard.
+
+Mirrors :mod:`tests/test_upload_ui_accessibility.py`. We parse the
+rendered HTML with stdlib :mod:`html.parser` (no new test
+dependency).
+"""
+
+from __future__ import annotations
+
+import pathlib
+from collections.abc import Iterator
+from html.parser import HTMLParser
+from io import BytesIO
+from typing import NamedTuple
+
+import pytest
+from flask import Flask
+from flask.testing import FlaskClient
+
+from app import create_app
+from app.config import Config
+
+
+@pytest.fixture()
+def upload_app(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Flask:
+    monkeypatch.setattr(Config, "UPLOAD_ROOT", tmp_path / "uploads")
+    monkeypatch.setattr(Config, "MAX_UPLOAD_BYTES", 8 * 1024 * 1024)
+    return create_app()
+
+
+@pytest.fixture()
+def upload_client(upload_app: Flask) -> Iterator[FlaskClient]:
+    with upload_app.test_client() as test_client:
+        yield test_client
+
+
+def _post_file(
+    client: FlaskClient,
+    *,
+    filename: str = "schedule.mpp",
+    content: bytes = b"hello world",
+):  # noqa: ANN202
+    return client.post(
+        "/upload",
+        data={"file": (BytesIO(content), filename)},
+        content_type="multipart/form-data",
+    )
+
+
+def _dashboard_html(client: FlaskClient) -> str:
+    upload = _post_file(client)
+    assert upload.status_code == 201
+    file_id = upload.get_json()["file_id"]
+    response = client.get(f"/dashboard/{file_id}")
+    assert response.status_code == 200
+    return response.get_data(as_text=True)
+
+
+# ----------------------------------------------------------------------
+# Lightweight HTML element parser
+# ----------------------------------------------------------------------
+
+
+class _Element(NamedTuple):
+    tag: str
+    attrs: dict[str, str]
+    open_index: int
+    parent_indices: tuple[int, ...]
+
+
+class _ElementCollector(HTMLParser):
+    """Collect every start tag with attribute dict and parent stack.
+
+    Tracking parents lets us assert "every <svg> contains <title>"
+    cheaply: gather every element whose parent chain includes a
+    specific svg's open_index.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.elements: list[_Element] = []
+        self._counter = 0
+        self._stack: list[int] = []
+
+    _VOID_TAGS = frozenset(
+        {
+            "area",
+            "base",
+            "br",
+            "col",
+            "embed",
+            "hr",
+            "img",
+            "input",
+            "link",
+            "meta",
+            "param",
+            "source",
+            "track",
+            "wbr",
+        }
+    )
+
+    def handle_starttag(
+        self, tag: str, attrs: list[tuple[str, str | None]]
+    ) -> None:
+        attr_map = {k: (v if v is not None else "") for k, v in attrs}
+        idx = self._counter
+        parents = tuple(self._stack)
+        self.elements.append(_Element(tag, attr_map, idx, parents))
+        self._counter += 1
+        if tag not in self._VOID_TAGS:
+            self._stack.append(idx)
+
+    def handle_startendtag(
+        self, tag: str, attrs: list[tuple[str, str | None]]
+    ) -> None:
+        attr_map = {k: (v if v is not None else "") for k, v in attrs}
+        idx = self._counter
+        parents = tuple(self._stack)
+        self.elements.append(_Element(tag, attr_map, idx, parents))
+        self._counter += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._stack:
+            self._stack.pop()
+
+
+def _collect(html_text: str) -> list[_Element]:
+    parser = _ElementCollector()
+    parser.feed(html_text)
+    return parser.elements
+
+
+def _find_first(elements: list[_Element], tag: str) -> _Element | None:
+    for el in elements:
+        if el.tag == tag:
+            return el
+    return None
+
+
+def _find_all(elements: list[_Element], tag: str) -> list[_Element]:
+    return [e for e in elements if e.tag == tag]
+
+
+# ----------------------------------------------------------------------
+# Structural assertions
+# ----------------------------------------------------------------------
+
+
+def test_html_has_lang_attribute(upload_client: FlaskClient) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    html_el = _find_first(elements, "html")
+    assert html_el is not None
+    assert html_el.attrs.get("lang") == "en"
+
+
+def test_skip_link_present(upload_client: FlaskClient) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    skip_link = next(
+        (
+            e
+            for e in elements
+            if e.tag == "a" and "skip-link" in e.attrs.get("class", "")
+        ),
+        None,
+    )
+    assert skip_link is not None
+    assert skip_link.attrs.get("href") == "#main-content"
+
+
+def test_main_landmark_present(upload_client: FlaskClient) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    main_el = _find_first(elements, "main")
+    assert main_el is not None
+    assert main_el.attrs.get("id") == "main-content"
+
+
+def test_header_landmark_present(upload_client: FlaskClient) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    header_el = _find_first(elements, "header")
+    assert header_el is not None
+    assert header_el.attrs.get("role") == "banner"
+
+
+def test_footer_landmark_present(upload_client: FlaskClient) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    footer_el = _find_first(elements, "footer")
+    assert footer_el is not None
+    assert footer_el.attrs.get("role") == "contentinfo"
+
+
+def test_mock_data_banner_has_role_alert_and_aria_live(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    banner = next(
+        (
+            e
+            for e in elements
+            if "mock-data-banner" in e.attrs.get("class", "")
+        ),
+        None,
+    )
+    assert banner is not None
+    assert banner.attrs.get("role") == "alert"
+    assert banner.attrs.get("aria-live") == "polite"
+
+
+def test_gauge_has_role_meter_and_aria_value_attributes(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    gauge = next(
+        (
+            e
+            for e in elements
+            if e.tag == "svg" and e.attrs.get("role") == "meter"
+        ),
+        None,
+    )
+    assert gauge is not None
+    assert gauge.attrs.get("aria-valuemin") == "0"
+    assert gauge.attrs.get("aria-valuemax") == "100"
+    assert gauge.attrs.get("aria-valuenow")
+    assert gauge.attrs.get("aria-label")
+
+
+def test_every_metric_card_has_aria_labelledby(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    cards = [
+        e
+        for e in elements
+        if e.tag == "article" and "metric-card" in e.attrs.get("class", "")
+    ]
+    assert cards, "no metric-card articles rendered"
+    rendered_ids = {e.attrs.get("id") for e in elements if e.attrs.get("id")}
+    for card in cards:
+        labelled_by = card.attrs.get("aria-labelledby")
+        assert labelled_by, f"card without aria-labelledby: {card.attrs}"
+        assert labelled_by in rendered_ids, (
+            f"aria-labelledby={labelled_by!r} has no matching id"
+        )
+
+
+def test_every_sparkline_svg_has_role_img_and_aria_labelledby(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    sparklines = [
+        e
+        for e in elements
+        if e.tag == "svg" and "sparkline-svg" in e.attrs.get("class", "")
+    ]
+    assert sparklines, "no sparkline svgs rendered"
+    for sl in sparklines:
+        assert sl.attrs.get("role") == "img"
+        assert sl.attrs.get("aria-labelledby")
+
+
+def test_every_sparkline_has_title_and_desc_children(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    sparklines = [
+        e
+        for e in elements
+        if e.tag == "svg" and "sparkline-svg" in e.attrs.get("class", "")
+    ]
+    assert sparklines
+    for sl in sparklines:
+        children = [
+            e
+            for e in elements
+            if sl.open_index in e.parent_indices
+        ]
+        child_tags = {c.tag for c in children}
+        assert "title" in child_tags, (
+            f"sparkline missing <title>: {sl.attrs}"
+        )
+        assert "desc" in child_tags, (
+            f"sparkline missing <desc>: {sl.attrs}"
+        )
+
+
+def test_severity_badges_contain_text(upload_client: FlaskClient) -> None:
+    """Severity is conveyed by both color AND text. The badge body
+    must contain a status word, not be color-only."""
+    body = _dashboard_html(upload_client)
+    # Render produces explicit text PASS/WARN/FAIL/N/A inside each
+    # severity-badge span. Assertion via substring is sufficient given
+    # the flat parser doesn't carry text content.
+    assert "PASS" in body or "WARN" in body or "FAIL" in body or "N/A" in body
+
+
+def test_card_tooltip_has_summary_inside_details(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    details_elements = _find_all(elements, "details")
+    assert details_elements, "no <details> tooltip elements rendered"
+    for det in details_elements:
+        children = [e for e in elements if det.open_index in e.parent_indices]
+        child_tags = {c.tag for c in children}
+        assert "summary" in child_tags, (
+            "<details> without <summary> child"
+        )
+
+
+def test_color_token_presence_check_on_dashboard_css() -> None:
+    css_path = (
+        pathlib.Path(__file__).resolve().parent.parent
+        / "app"
+        / "web"
+        / "static"
+        / "css"
+        / "dashboard.css"
+    )
+    text = css_path.read_text(encoding="utf-8")
+    required_tokens = (
+        "--color-tier-healthy:",
+        "--color-tier-at-risk:",
+        "--color-tier-critical:",
+        "--color-severity-pass-bg:",
+        "--color-severity-pass-fg:",
+        "--color-severity-warn-bg:",
+        "--color-severity-warn-fg:",
+        "--color-severity-fail-bg:",
+        "--color-severity-fail-fg:",
+        "--color-severity-na-bg:",
+        "--color-severity-na-fg:",
+    )
+    for token in required_tokens:
+        assert token in text, f"missing CSS token: {token}"

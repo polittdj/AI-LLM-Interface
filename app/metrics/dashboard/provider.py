@@ -1,0 +1,80 @@
+"""MetricsProvider Protocol and active-provider resolver.
+
+Authority: BUILD-PLAN §5 Milestone 13, Block 2. The Protocol is the
+swap point between the Block 2 mock provider and the real
+MPXJ-backed provider that arrives with M14. Tests override
+:func:`get_active_provider` via ``monkeypatch.setattr`` to inject
+fakes.
+"""
+
+from __future__ import annotations
+
+from typing import Protocol, runtime_checkable
+
+from app.contracts.dashboard_metrics import DashboardMetrics
+
+
+@runtime_checkable
+class MetricsProvider(Protocol):
+    """Public Protocol every dashboard metrics provider implements.
+
+    Implementations are stateless from the view layer's perspective —
+    one instance is fine for the lifetime of a Flask app. The mock
+    provider is purely synthetic; the future real provider will own a
+    cache that maps ``file_id`` to the parsed Schedule, but the
+    Protocol surface stays identical so the view layer never needs to
+    know which provider is active.
+    """
+
+    def is_available(self) -> bool:
+        """Return ``True`` iff this provider can compute real metrics.
+
+        Mock providers return ``False`` so the view layer can render
+        the "MOCK DATA" banner. The future real provider returns
+        ``True`` once MPXJ/Java are installed and the file parses.
+        """
+        ...
+
+    def metrics_for(
+        self,
+        *,
+        file_id: str,
+        original_filename: str,
+    ) -> DashboardMetrics:
+        """Return a fully-validated :class:`DashboardMetrics`.
+
+        The provider trusts its inputs once they pass format
+        validation; the view layer is responsible for verifying
+        ``file_id`` belongs to the active session before calling this
+        method.
+
+        Raises
+        ------
+        ValueError
+            On malformed ``file_id`` (non-hex, wrong length).
+        FileNotFoundError
+            Reserved for the real provider when the on-disk file is
+            missing. The mock provider never raises this — it does
+            not consult the FileStore.
+        """
+        ...
+
+
+def get_active_provider() -> MetricsProvider:
+    """Return the currently active provider.
+
+    Block 2 hardcodes this to :class:`MockMetricsProvider` because
+    no real parser exists. When the real parser lands, this function
+    will consult :class:`app.config.Config` and return either the
+    mock or real provider. Tests override this via
+    ``monkeypatch.setattr``.
+    """
+    from app.metrics.dashboard.mock_provider import MockMetricsProvider
+
+    return MockMetricsProvider()
+
+
+__all__ = [
+    "MetricsProvider",
+    "get_active_provider",
+]
