@@ -283,3 +283,172 @@ def test_dashboard_embeds_filename_in_sensitive_strings(
     sens = json.loads(m.group(1))
     assert isinstance(sens, list)
     assert sens == ["alpha.mpp"]
+
+
+# ----------------------------------------------------------------------
+# M13 Block 4 Step A: classification toggle scaffolding —
+# render-context assertions. Step A delivers non-functional markup;
+# Step B will add JS + integration tests, Step C will add CSS polish.
+# ----------------------------------------------------------------------
+
+
+def test_dashboard_passes_cui_safe_mode_true_when_env_set(
+    upload_client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import re
+
+    monkeypatch.setattr(Config, "CUI_SAFE_MODE", True)
+    _, response = _upload_and_dashboard(upload_client)
+    body = response.get_data(as_text=True)
+    assert 'data-cui-safe-mode="true"' in body
+    unclassified_radio = re.search(
+        r'<input[^>]*name="classification"[^>]*value="unclassified"[^>]*>',
+        body,
+    )
+    assert unclassified_radio is not None, "unclassified radio not rendered"
+    radio_html = unclassified_radio.group(0)
+    assert "disabled" in radio_html
+    assert 'aria-disabled="true"' in radio_html
+
+
+def test_dashboard_passes_cui_safe_mode_false_when_env_unset(
+    upload_client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import re
+
+    monkeypatch.setattr(Config, "CUI_SAFE_MODE", False)
+    _, response = _upload_and_dashboard(upload_client)
+    body = response.get_data(as_text=True)
+    assert 'data-cui-safe-mode="false"' in body
+    unclassified_radio = re.search(
+        r'<input[^>]*name="classification"[^>]*value="unclassified"[^>]*>',
+        body,
+    )
+    assert unclassified_radio is not None, "unclassified radio not rendered"
+    radio_html = unclassified_radio.group(0)
+    # Step A: both radios are unconditionally disabled until Step B
+    # lands the JS that POSTs to /classification. This prevents UI
+    # state from diverging from server session state (Codex P2).
+    assert "disabled" in radio_html
+    assert 'aria-disabled="true"' in radio_html
+
+
+def test_dashboard_passes_cloud_model_and_endpoint(
+    upload_client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "app.web.dashboard_view.CLAUDE_MODEL_ID", "claude-test-model"
+    )
+    monkeypatch.setattr(
+        "app.web.dashboard_view.CLAUDE_API_ENDPOINT",
+        "https://test.example.invalid/v1/messages",
+    )
+    _, response = _upload_and_dashboard(upload_client)
+    body = response.get_data(as_text=True)
+    assert 'data-cloud-model="claude-test-model"' in body
+    assert (
+        'data-cloud-endpoint="https://test.example.invalid/v1/messages"'
+        in body
+    )
+
+
+def test_dashboard_renders_classification_toggle_section(
+    upload_client: FlaskClient,
+) -> None:
+    import re
+
+    _, response = _upload_and_dashboard(upload_client)
+    body = response.get_data(as_text=True)
+    assert 'id="classification-toggle"' in body
+    cui_radio = re.search(
+        r'<input[^>]*name="classification"[^>]*value="cui"[^>]*>',
+        body,
+    )
+    unclassified_radio = re.search(
+        r'<input[^>]*name="classification"[^>]*value="unclassified"[^>]*>',
+        body,
+    )
+    assert cui_radio is not None, "cui radio missing"
+    assert unclassified_radio is not None, "unclassified radio missing"
+    # Default session classification is "cui" — only cui radio is checked.
+    # Both radios are disabled in Step A (no JS handler yet).
+    assert "checked" in cui_radio.group(0)
+    assert "checked" not in unclassified_radio.group(0)
+    assert "disabled" in cui_radio.group(0)
+    assert "disabled" in unclassified_radio.group(0)
+
+
+def test_dashboard_classification_toggle_reflects_session_unclassified(
+    upload_client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import re
+
+    monkeypatch.setattr(Config, "CUI_SAFE_MODE", False)
+    upload = _post_file(upload_client)
+    assert upload.status_code == 201
+    file_id = upload.get_json()["file_id"]
+    with upload_client.session_transaction() as flask_session:
+        flask_session["classification"] = "unclassified"
+    response = upload_client.get(f"/dashboard/{file_id}")
+    body = response.get_data(as_text=True)
+    cui_radio = re.search(
+        r'<input[^>]*name="classification"[^>]*value="cui"[^>]*>',
+        body,
+    )
+    unclassified_radio = re.search(
+        r'<input[^>]*name="classification"[^>]*value="unclassified"[^>]*>',
+        body,
+    )
+    assert cui_radio is not None
+    assert unclassified_radio is not None
+    assert "checked" not in cui_radio.group(0)
+    assert "checked" in unclassified_radio.group(0)
+
+
+def test_dashboard_classification_toggle_renders_noscript_warning(
+    upload_client: FlaskClient,
+) -> None:
+    _, response = _upload_and_dashboard(upload_client)
+    body = response.get_data(as_text=True)
+    assert "<noscript>" in body
+    assert "</noscript>" in body
+    assert "JavaScript is required" in body
+
+
+def test_dashboard_classification_toggle_both_radios_disabled_in_step_a(
+    upload_client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex P2: prevent UI/session-state divergence by disabling
+    both radios unconditionally in Step A. The toggle becomes
+    functional in Step B, when JS POSTs to /classification."""
+    import re
+
+    # Verify under both cui_safe_mode states — neither should let
+    # a user mutate DOM-side classification while session is stale.
+    for cui_safe in (True, False):
+        monkeypatch.setattr(Config, "CUI_SAFE_MODE", cui_safe)
+        _, response = _upload_and_dashboard(upload_client)
+        body = response.get_data(as_text=True)
+        cui_radio = re.search(
+            r'<input[^>]*name="classification"[^>]*value="cui"[^>]*>',
+            body,
+        )
+        unclassified_radio = re.search(
+            r'<input[^>]*name="classification"[^>]*value="unclassified"[^>]*>',
+            body,
+        )
+        assert cui_radio is not None
+        assert unclassified_radio is not None
+        assert "disabled" in cui_radio.group(0), (
+            f"cui radio not disabled when CUI_SAFE_MODE={cui_safe}"
+        )
+        assert 'aria-disabled="true"' in cui_radio.group(0)
+        assert "disabled" in unclassified_radio.group(0), (
+            f"unclassified radio not disabled when CUI_SAFE_MODE={cui_safe}"
+        )
+        assert 'aria-disabled="true"' in unclassified_radio.group(0)
