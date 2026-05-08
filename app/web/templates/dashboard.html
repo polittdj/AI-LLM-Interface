@@ -129,6 +129,33 @@
     </p>
   </noscript>
 
+  <div id="classification-confirm-modal" class="classification-modal" role="dialog" aria-modal="true" aria-labelledby="classification-modal-title" aria-describedby="classification-modal-desc" hidden tabindex="-1">
+    <div class="classification-modal__backdrop" data-modal-dismiss aria-hidden="true"></div>
+    <div class="classification-modal__panel" role="document">
+      <h2 id="classification-modal-title" class="classification-modal__title">Confirm classification change</h2>
+      <p id="classification-modal-desc" class="classification-modal__desc">
+        <span data-modal-direction="to-unclassified">
+          You are about to switch this session from <strong>CUI</strong> to <strong>UNCLASSIFIED</strong>.
+          AI narrative requests will be routed to a cloud provider. Schedule data may leave this machine.
+          Type the word <strong>UNCLASSIFIED</strong> below to confirm.
+        </span>
+        <span data-modal-direction="to-cui">
+          You are about to switch this session from <strong>UNCLASSIFIED</strong> to <strong>CUI</strong>.
+          AI narrative requests will be routed to the local on-machine model only. Click Confirm to proceed.
+        </span>
+      </p>
+      <label class="classification-modal__type-to-confirm" data-modal-direction="to-unclassified">
+        <span class="classification-modal__type-to-confirm-label">Type UNCLASSIFIED to confirm:</span>
+        <input type="text" id="classification-modal-confirm-input" autocomplete="off" autocapitalize="characters" spellcheck="false" />
+      </label>
+      <div id="classification-modal-status" class="classification-modal__status" role="status" aria-live="polite"></div>
+      <div class="classification-modal__actions">
+        <button type="button" id="classification-modal-cancel" class="classification-modal__cancel" data-modal-dismiss>Cancel</button>
+        <button type="button" id="classification-modal-confirm" class="classification-modal__confirm" disabled>Confirm</button>
+      </div>
+    </div>
+  </div>
+
 </section>
 
 <section aria-labelledby="exec-summary-heading" class="exec-summary">
@@ -227,4 +254,5 @@
 {% block scripts %}
 <script src="/static/js/dashboard.js"></script>
 <script src="/static/js/ai_narrative.js"></script>
+<script src="/static/js/classification_toggle.js" defer></script>
 {% endblock %}
