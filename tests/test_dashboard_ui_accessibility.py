@@ -514,3 +514,174 @@ def test_classification_toggle_uses_fieldset_legend_pattern(
         f"first child of fieldset is <{legend.tag}>, expected <legend>"
     )
     assert "visually-hidden" in legend.attrs.get("class", "")
+
+
+# ----------------------------------------------------------------------
+# M13 Block 4 Step B: modal a11y
+# ----------------------------------------------------------------------
+
+
+def _find_modal(elements: list[_Element]) -> _Element | None:
+    return next(
+        (
+            e
+            for e in elements
+            if e.attrs.get("id") == "classification-confirm-modal"
+        ),
+        None,
+    )
+
+
+def test_classification_modal_is_hidden_by_default(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    modal = _find_modal(elements)
+    assert modal is not None, "classification-confirm-modal missing"
+    assert "hidden" in modal.attrs, (
+        "modal must carry the `hidden` attribute on initial render"
+    )
+
+
+def test_classification_modal_has_aria_modal_true(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    modal = _find_modal(elements)
+    assert modal is not None
+    assert modal.attrs.get("role") == "dialog"
+    assert modal.attrs.get("aria-modal") == "true"
+
+
+def test_classification_modal_has_aria_labelledby_to_title(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    modal = _find_modal(elements)
+    assert modal is not None
+    labelled_by = modal.attrs.get("aria-labelledby")
+    assert labelled_by, "modal missing aria-labelledby"
+    rendered_ids = {e.attrs.get("id") for e in elements if e.attrs.get("id")}
+    assert labelled_by in rendered_ids, (
+        f"aria-labelledby={labelled_by!r} has no matching id"
+    )
+    title_el = next(
+        (e for e in elements if e.attrs.get("id") == labelled_by),
+        None,
+    )
+    assert title_el is not None
+    assert title_el.tag in {"h1", "h2", "h3", "h4", "h5", "h6"}, (
+        f"modal title must be a heading element; got <{title_el.tag}>"
+    )
+
+
+def test_classification_modal_has_aria_describedby_to_desc(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    modal = _find_modal(elements)
+    assert modal is not None
+    described_by = modal.attrs.get("aria-describedby")
+    assert described_by, "modal missing aria-describedby"
+    rendered_ids = {e.attrs.get("id") for e in elements if e.attrs.get("id")}
+    assert described_by in rendered_ids, (
+        f"aria-describedby={described_by!r} has no matching id"
+    )
+
+
+def test_classification_modal_dismiss_buttons_have_data_modal_dismiss(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    modal = _find_modal(elements)
+    assert modal is not None
+    descendants = [e for e in elements if modal.open_index in e.parent_indices]
+    backdrops = [
+        e
+        for e in descendants
+        if "classification-modal__backdrop" in e.attrs.get("class", "")
+    ]
+    assert backdrops, "modal backdrop element missing"
+    for backdrop in backdrops:
+        assert "data-modal-dismiss" in backdrop.attrs, (
+            "backdrop must carry data-modal-dismiss"
+        )
+    cancel = next(
+        (
+            e
+            for e in descendants
+            if e.attrs.get("id") == "classification-modal-cancel"
+        ),
+        None,
+    )
+    assert cancel is not None, "Cancel button missing"
+    assert "data-modal-dismiss" in cancel.attrs, (
+        "Cancel button must carry data-modal-dismiss"
+    )
+
+
+def test_classification_modal_status_div_has_aria_live_polite(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    status = next(
+        (
+            e
+            for e in elements
+            if e.attrs.get("id") == "classification-modal-status"
+        ),
+        None,
+    )
+    assert status is not None, "modal status div missing"
+    assert status.attrs.get("role") == "status"
+    assert status.attrs.get("aria-live") == "polite"
+
+
+def test_classification_modal_type_to_confirm_input_no_autocomplete(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    type_input = next(
+        (
+            e
+            for e in elements
+            if e.attrs.get("id") == "classification-modal-confirm-input"
+        ),
+        None,
+    )
+    assert type_input is not None, "type-to-confirm input missing"
+    assert type_input.attrs.get("autocomplete") == "off"
+
+
+def test_classification_toggle_section_carries_data_cui_safe_mode_attribute(
+    upload_client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for cui_safe, expected in ((True, "true"), (False, "false")):
+        monkeypatch.setattr(Config, "CUI_SAFE_MODE", cui_safe)
+        body = _dashboard_html(upload_client)
+        elements = _collect(body)
+        section = next(
+            (
+                e
+                for e in elements
+                if e.tag == "section"
+                and e.attrs.get("id") == "classification-toggle"
+            ),
+            None,
+        )
+        assert section is not None, (
+            f"classification-toggle section missing when CUI_SAFE_MODE={cui_safe}"
+        )
+        assert section.attrs.get("data-cui-safe-mode") == expected, (
+            f"expected data-cui-safe-mode={expected!r} when "
+            f"CUI_SAFE_MODE={cui_safe}, got "
+            f"{section.attrs.get('data-cui-safe-mode')!r}"
+        )
