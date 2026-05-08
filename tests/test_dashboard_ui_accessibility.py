@@ -387,3 +387,130 @@ def test_ai_narrative_status_has_role_status_and_aria_live(
     assert status is not None
     assert status.attrs.get("role") == "status"
     assert status.attrs.get("aria-live") == "polite"
+
+
+# ----------------------------------------------------------------------
+# M13 Block 4 Step A: classification toggle scaffolding —
+# ARIA + semantic structure assertions.
+# ----------------------------------------------------------------------
+
+
+def test_classification_toggle_has_proper_aria_labelling(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    section = next(
+        (
+            e
+            for e in elements
+            if e.tag == "section"
+            and e.attrs.get("id") == "classification-toggle"
+        ),
+        None,
+    )
+    assert section is not None, "classification-toggle section missing"
+    labelled_by = section.attrs.get("aria-labelledby")
+    assert labelled_by, "classification-toggle missing aria-labelledby"
+    rendered_ids = {e.attrs.get("id") for e in elements if e.attrs.get("id")}
+    assert labelled_by in rendered_ids, (
+        f"aria-labelledby={labelled_by!r} has no matching id"
+    )
+
+    radios = [
+        e
+        for e in elements
+        if e.tag == "input"
+        and e.attrs.get("type") == "radio"
+        and e.attrs.get("name") == "classification"
+    ]
+    assert len(radios) == 2, (
+        f"expected 2 classification radios, found {len(radios)}"
+    )
+    for radio in radios:
+        described_by = radio.attrs.get("aria-describedby")
+        assert described_by, (
+            f"radio without aria-describedby: {radio.attrs}"
+        )
+        assert described_by in rendered_ids, (
+            f"aria-describedby={described_by!r} has no matching id"
+        )
+
+
+def test_classification_toggle_locked_state_has_aria_disabled(
+    upload_client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Config, "CUI_SAFE_MODE", True)
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    unclassified_radio = next(
+        (
+            e
+            for e in elements
+            if e.tag == "input"
+            and e.attrs.get("type") == "radio"
+            and e.attrs.get("name") == "classification"
+            and e.attrs.get("value") == "unclassified"
+        ),
+        None,
+    )
+    assert unclassified_radio is not None, "unclassified radio missing"
+    assert unclassified_radio.attrs.get("aria-disabled") == "true"
+    assert "disabled" in unclassified_radio.attrs
+    assert "OPERATOR-LOCKED" in body
+
+
+def test_classification_toggle_uses_fieldset_legend_pattern(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    section = next(
+        (
+            e
+            for e in elements
+            if e.tag == "section"
+            and e.attrs.get("id") == "classification-toggle"
+        ),
+        None,
+    )
+    assert section is not None
+    fieldsets_in_section = [
+        e
+        for e in elements
+        if e.tag == "fieldset" and section.open_index in e.parent_indices
+    ]
+    assert fieldsets_in_section, (
+        "classification-toggle section has no <fieldset>"
+    )
+    fieldset = fieldsets_in_section[0]
+
+    radios_in_fieldset = [
+        e
+        for e in elements
+        if e.tag == "input"
+        and e.attrs.get("type") == "radio"
+        and e.attrs.get("name") == "classification"
+        and fieldset.open_index in e.parent_indices
+    ]
+    assert len(radios_in_fieldset) == 2, (
+        f"fieldset must wrap both classification radios; found "
+        f"{len(radios_in_fieldset)}"
+    )
+
+    direct_children_of_fieldset = sorted(
+        (
+            e
+            for e in elements
+            if e.parent_indices
+            and e.parent_indices[-1] == fieldset.open_index
+        ),
+        key=lambda e: e.open_index,
+    )
+    assert direct_children_of_fieldset, "fieldset has no children"
+    legend = direct_children_of_fieldset[0]
+    assert legend.tag == "legend", (
+        f"first child of fieldset is <{legend.tag}>, expected <legend>"
+    )
+    assert "visually-hidden" in legend.attrs.get("class", "")

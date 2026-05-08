@@ -32,6 +32,8 @@ from flask import (
     session,
 )
 
+from app.ai import CLAUDE_API_ENDPOINT, CLAUDE_MODEL_ID
+from app.config import Config
 from app.contracts.dashboard_metrics import DashboardMetrics, Sparkline
 from app.metrics.dashboard.provider import get_active_provider
 from app.sessions.upload_session import get_session_id, get_uploaded_file_ids
@@ -221,6 +223,9 @@ def dashboard(file_id: str) -> Response | tuple[Response, int] | tuple[str, int]
         cards_by_category=cards_by_category,
         category_titles=_CATEGORY_TITLES,
         classification=classification,
+        cui_safe_mode=Config.is_cui_safe_mode(),
+        cloud_model=CLAUDE_MODEL_ID,
+        cloud_endpoint=CLAUDE_API_ENDPOINT,
         ai_metrics_json=ai_metrics_json,
         ai_sensitive_strings_json=ai_sensitive_strings_json,
     )

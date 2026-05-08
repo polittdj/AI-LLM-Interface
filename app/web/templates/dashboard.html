@@ -58,6 +58,72 @@
   <p class="health-headline">{{ metrics.health.headline }}</p>
 </section>
 
+<section
+  id="classification-toggle"
+  class="classification-toggle"
+  aria-labelledby="classification-toggle-heading"
+  data-current-classification="{{ classification }}"
+  data-cui-safe-mode="{{ 'true' if cui_safe_mode else 'false' }}"
+  data-cloud-model="{{ cloud_model }}"
+  data-cloud-endpoint="{{ cloud_endpoint }}">
+
+  <h2 id="classification-toggle-heading">Classification</h2>
+
+  <p class="classification-toggle__description">
+    Current session classification:
+    <strong class="classification-toggle__current">{{ classification }}</strong>.
+    This setting controls whether AI prompts are routed to the local
+    Ollama model (CUI) or the Anthropic Claude API (unclassified).
+  </p>
+
+  <fieldset class="classification-toggle__fieldset">
+    <legend class="visually-hidden">Select classification</legend>
+
+    <label class="classification-toggle__option">
+      <input
+        type="radio"
+        name="classification"
+        value="cui"
+        {% if classification == "cui" %}checked{% endif %}
+        aria-describedby="classification-toggle-cui-description">
+      <span class="classification-toggle__option-label">CUI (local Ollama)</span>
+      <span id="classification-toggle-cui-description" class="classification-toggle__option-description">
+        Prompts stay on this machine. No external network egress.
+      </span>
+    </label>
+
+    <label class="classification-toggle__option {% if cui_safe_mode %}classification-toggle__option--locked{% endif %}">
+      <input
+        type="radio"
+        name="classification"
+        value="unclassified"
+        {% if classification == "unclassified" %}checked{% endif %}
+        {% if cui_safe_mode %}disabled aria-disabled="true"{% endif %}
+        aria-describedby="classification-toggle-unclassified-description">
+      <span class="classification-toggle__option-label">Unclassified (Anthropic Claude API)</span>
+      <span id="classification-toggle-unclassified-description" class="classification-toggle__option-description">
+        {% if cui_safe_mode %}
+          OPERATOR-LOCKED. The CUI safe-mode environment variable is active;
+          unclassified routing is disabled by policy.
+        {% else %}
+          Prompts will be transmitted to {{ cloud_endpoint }}
+          (model: {{ cloud_model }}). Switching from CUI to unclassified
+          requires double-confirmation.
+        {% endif %}
+      </span>
+    </label>
+
+  </fieldset>
+
+  <noscript>
+    <p class="classification-toggle__noscript-warning">
+      JavaScript is required to change classification. The toggle above is
+      display-only without it.
+    </p>
+  </noscript>
+
+</section>
+
 <section aria-labelledby="exec-summary-heading" class="exec-summary">
   <h2 id="exec-summary-heading">Executive summary</h2>
   <p id="exec-summary-paragraph"
