@@ -218,3 +218,68 @@ def test_static_assets_still_served_after_dashboard_blueprint(
     assert dashboard_css_response.status_code == 200
     dashboard_js_response = upload_client.get("/static/js/dashboard.js")
     assert dashboard_js_response.status_code == 200
+
+
+# ----------------------------------------------------------------------
+# M13 Block 3: AI narrative integration — template-layer assertions
+# ----------------------------------------------------------------------
+
+
+def test_dashboard_renders_ai_narrative_button(
+    upload_client: FlaskClient,
+) -> None:
+    _, response = _upload_and_dashboard(upload_client)
+    body = response.get_data(as_text=True)
+    assert 'id="ai-narrative-button"' in body
+    assert 'type="button"' in body
+    assert "Generate AI narrative" in body
+    assert 'id="ai-narrative-status"' in body
+    assert 'role="status"' in body
+
+
+def test_dashboard_embeds_ai_metrics_payload_as_valid_json(
+    upload_client: FlaskClient,
+) -> None:
+    import json
+    import re
+
+    _, response = _upload_and_dashboard(upload_client)
+    body = response.get_data(as_text=True)
+    m = re.search(
+        r'<script id="ai-narrative-payload"[^>]*>(.*?)</script>',
+        body,
+        re.DOTALL,
+    )
+    assert m, "ai-narrative-payload script block not found"
+    payload = json.loads(m.group(1))
+    assert isinstance(payload, dict)
+    assert payload, "metrics payload must be non-empty"
+    assert "filename" in payload
+    assert "health_score" in payload
+    assert "health_tier" in payload
+    assert "mock_scenario" in payload
+    assert any(
+        "Logic Density" in k or "Hard Constraints" in k
+        for k in payload.keys()
+    )
+
+
+def test_dashboard_embeds_filename_in_sensitive_strings(
+    upload_client: FlaskClient,
+) -> None:
+    import json
+    import re
+
+    upload = _post_file(upload_client, filename="alpha.mpp")
+    file_id = upload.get_json()["file_id"]
+    response = upload_client.get(f"/dashboard/{file_id}")
+    body = response.get_data(as_text=True)
+    m = re.search(
+        r'<script id="ai-narrative-sensitive"[^>]*>(.*?)</script>',
+        body,
+        re.DOTALL,
+    )
+    assert m, "ai-narrative-sensitive script block not found"
+    sens = json.loads(m.group(1))
+    assert isinstance(sens, list)
+    assert sens == ["alpha.mpp"]

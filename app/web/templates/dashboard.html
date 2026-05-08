@@ -60,7 +60,27 @@
 
 <section aria-labelledby="exec-summary-heading" class="exec-summary">
   <h2 id="exec-summary-heading">Executive summary</h2>
-  <p>{{ metrics.executive_summary }}</p>
+  <p id="exec-summary-paragraph"
+     data-default-summary="{{ metrics.executive_summary }}">
+    {{ metrics.executive_summary }}
+  </p>
+  <button type="button"
+          id="ai-narrative-button"
+          class="ai-narrative-button"
+          aria-describedby="ai-narrative-status">
+    Generate AI narrative
+  </button>
+  <div id="ai-narrative-status"
+       class="ai-narrative-status"
+       role="status"
+       aria-live="polite"></div>
+  <p id="ai-narrative-footnote"
+     class="ai-narrative-footnote visually-hidden"
+     aria-hidden="true"></p>
+  <script id="ai-narrative-payload"
+          type="application/json">{{ ai_metrics_json | safe }}</script>
+  <script id="ai-narrative-sensitive"
+          type="application/json">{{ ai_sensitive_strings_json | safe }}</script>
 </section>
 
 {% for category_slug, category_title, category_cards in cards_by_category %}
@@ -133,4 +153,5 @@
 {% endblock %}
 {% block scripts %}
 <script src="/static/js/dashboard.js"></script>
+<script src="/static/js/ai_narrative.js"></script>
 {% endblock %}

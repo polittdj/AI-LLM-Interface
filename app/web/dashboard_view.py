@@ -20,6 +20,7 @@ will operate on locally-parsed schedule bytes never sent off-host
 
 from __future__ import annotations
 
+import json
 import math
 import re
 
@@ -28,6 +29,7 @@ from flask import (
     Response,
     current_app,
     render_template,
+    session,
 )
 
 from app.contracts.dashboard_metrics import DashboardMetrics, Sparkline
@@ -180,6 +182,34 @@ def dashboard(file_id: str) -> Response | tuple[Response, int] | tuple[str, int]
     sparkline_lookup = {sl.slug: sl for sl in metrics.sparklines}
     cards_by_category = _group_cards_by_category(metrics)
 
+    classification = session.get("classification", "cui")
+
+    ai_metrics_payload: dict[str, str | int | float] = {
+        "filename": metrics.original_filename,
+        "health_score": metrics.health.score,
+        "health_tier": metrics.health.tier.value,
+        "mock_scenario": metrics.mock_scenario or "unknown",
+    }
+    for card in metrics.cards:
+        ai_metrics_payload[card.display_name] = (
+            f"{card.value_display} [severity={card.severity.value}]"
+        )
+
+    ai_sensitive_strings: list[str] = [metrics.original_filename]
+
+    # Embedded inside <script type="application/json"> blocks the JS
+    # parses with JSON.parse(textContent). The ``</`` -> ``<\/`` rewrite
+    # neutralises any embedded ``</script>`` sequence — a stored-XSS
+    # class json.dumps(ensure_ascii=True) does NOT mitigate.
+    ai_metrics_json = (
+        json.dumps(ai_metrics_payload, ensure_ascii=True)
+        .replace("</", "<\\/")
+    )
+    ai_sensitive_strings_json = (
+        json.dumps(ai_sensitive_strings, ensure_ascii=True)
+        .replace("</", "<\\/")
+    )
+
     return render_template(
         "dashboard.html",
         metrics=metrics,
@@ -190,6 +220,9 @@ def dashboard(file_id: str) -> Response | tuple[Response, int] | tuple[str, int]
         gauge_fg_path=_gauge_foreground_path(metrics.health.score),
         cards_by_category=cards_by_category,
         category_titles=_CATEGORY_TITLES,
+        classification=classification,
+        ai_metrics_json=ai_metrics_json,
+        ai_sensitive_strings_json=ai_sensitive_strings_json,
     )
 
 

@@ -331,3 +331,73 @@
     animation: none !important;
   }
 }
+
+/* --- M13 Block 3: AI narrative integration ------------------------ */
+
+.ai-narrative-button {
+  display: inline-block;
+  margin-top: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  background-color: var(--color-bg);
+  color: var(--color-primary-bg);
+  border: 2px solid var(--color-primary-bg);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+
+.ai-narrative-button:hover:not(:disabled),
+.ai-narrative-button:focus:not(:disabled) {
+  background-color: var(--color-primary-bg);
+  color: var(--color-primary-fg);
+}
+
+.ai-narrative-button:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+.ai-narrative-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+  min-height: 1.5em;
+  color: var(--color-fg);
+}
+
+.ai-narrative-error {
+  color: var(--color-severity-fail-fg);
+  background-color: var(--color-severity-fail-bg);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+}
+
+.ai-narrative-footnote {
+  margin-top: var(--space-sm);
+  font-size: 0.875rem;
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+.ai-narrative-spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-primary-bg);
+  border-radius: 50%;
+  animation: ai-narrative-spin 0.9s linear infinite;
+}
+
+@keyframes ai-narrative-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-narrative-spinner {
+    animation: none;
+    border-top-color: var(--color-primary-bg);
+  }
+}

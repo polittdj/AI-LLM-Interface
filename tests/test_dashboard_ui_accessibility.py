@@ -345,3 +345,45 @@ def test_color_token_presence_check_on_dashboard_css() -> None:
     )
     for token in required_tokens:
         assert token in text, f"missing CSS token: {token}"
+
+
+# ----------------------------------------------------------------------
+# M13 Block 3: AI narrative integration — accessibility assertions
+# ----------------------------------------------------------------------
+
+
+def test_ai_narrative_button_has_accessible_name(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    btn = next(
+        (
+            e
+            for e in elements
+            if e.tag == "button"
+            and e.attrs.get("id") == "ai-narrative-button"
+        ),
+        None,
+    )
+    assert btn is not None
+    assert btn.attrs.get("type") == "button"
+    assert "Generate AI narrative" in body
+
+
+def test_ai_narrative_status_has_role_status_and_aria_live(
+    upload_client: FlaskClient,
+) -> None:
+    body = _dashboard_html(upload_client)
+    elements = _collect(body)
+    status = next(
+        (
+            e
+            for e in elements
+            if e.attrs.get("id") == "ai-narrative-status"
+        ),
+        None,
+    )
+    assert status is not None
+    assert status.attrs.get("role") == "status"
+    assert status.attrs.get("aria-live") == "polite"
