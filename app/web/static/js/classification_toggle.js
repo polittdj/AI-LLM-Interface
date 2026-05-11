@@ -22,6 +22,15 @@
 (function () {
   "use strict";
 
+  // Defer-attribute note (M13 Block 4 Step C audit nit #3):
+  // dashboard.html loads dashboard.js and ai_narrative.js without
+  // `defer`, but this script with `defer`. The other two were wired
+  // by Block 2 / Block 3 contracts that pre-date the defer convention
+  // introduced in Block 4; their script tags stay frozen until a
+  // later block reopens them. The DOMContentLoaded fallback in
+  // onReady() makes this script tolerant either way, so the
+  // inconsistency is documented rather than papered over.
+
   function onReady() {
     var section = document.getElementById("classification-toggle");
     if (!section) {
@@ -103,6 +112,29 @@
   // can be open at a time, so a single state holder is sufficient.
   var modalState = null;
 
+  function isAncestorHidden(el, root) {
+    // Walk parentElement up to and including `root`. Treat the element
+    // as hidden if any ancestor has the [hidden] attribute, computed
+    // display:none, or computed visibility:hidden. Stop at `root`.
+    var node = el.parentElement;
+    while (node) {
+      if (node.hasAttribute && node.hasAttribute("hidden")) {
+        return true;
+      }
+      if (typeof window !== "undefined" && window.getComputedStyle) {
+        var style = window.getComputedStyle(node);
+        if (style && (style.display === "none" || style.visibility === "hidden")) {
+          return true;
+        }
+      }
+      if (node === root) {
+        return false;
+      }
+      node = node.parentElement;
+    }
+    return false;
+  }
+
   function getFocusableElementsIn(container) {
     var selector =
       'a[href], button:not([disabled]), input:not([disabled]),' +
@@ -112,14 +144,11 @@
     var visible = [];
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
-      // Skip elements hidden via the `hidden` attribute or display:none.
       if (el.hasAttribute("hidden")) {
         continue;
       }
-      if (el.offsetParent === null && el.tagName !== "INPUT") {
-        // offsetParent is null when display:none or any ancestor is.
-        // Inputs inside hidden labels still report null, so don't
-        // exclude them blindly — defer to the explicit hidden check.
+      if (isAncestorHidden(el, container)) {
+        continue;
       }
       visible.push(el);
     }
@@ -138,9 +167,6 @@
 
     var previouslyFocused = document.activeElement;
     var controller = new AbortController();
-    var typeToConfirmLabel = modal.querySelector(
-      'label.classification-modal__type-to-confirm'
-    );
     var typeToConfirmInput = document.getElementById(
       "classification-modal-confirm-input"
     );
@@ -272,7 +298,6 @@
       previouslyFocused: previouslyFocused,
       targetValue: targetValue,
       typeToConfirmInput: typeToConfirmInput,
-      typeToConfirmLabel: typeToConfirmLabel,
       statusDiv: statusDiv,
       confirmBtn: confirmBtn,
       directionSpans: directionSpans
