@@ -234,7 +234,7 @@ def test_backdrop_click_dismisses_modal(
 ) -> None:
     page = to_unclassified_modal_page
     page.locator(".classification-modal__backdrop").click(position={"x": 10, "y": 10})
-    page.wait_for_selector("#classification-confirm-modal[hidden]")
+    page.wait_for_selector("#classification-confirm-modal[hidden]", state="attached")
 
 
 # ----------------------------------------------------------------------
