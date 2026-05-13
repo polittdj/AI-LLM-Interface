@@ -406,7 +406,9 @@
  * Tokens reused from upload.css :root. z-index 1000 is above every
  * dashboard.css rule (file has no other z-index) and below the
  * upload.css skip-link at 10000 so keyboard escape stays reachable.
- * [hidden] hides the modal by default; no display rule overrides it.
+ * [hidden] hides the modal: .classification-modal[hidden] sets display:none,
+ * overriding the display:flex on the base selector so the modal and its
+ * pointer-event-absorbing backdrop are removed from the layout tree.
  * Status box uses a left-border treatment so signaling is not color-only.
  */
 .classification-modal {
@@ -416,6 +418,9 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.classification-modal[hidden] {
+  display: none;
 }
 .classification-modal__backdrop {
   position: absolute;
