@@ -217,7 +217,7 @@ def test_escape_dismisses_modal(to_unclassified_modal_page: Page) -> None:
 
     # After Escape the modal should be hidden again and the radio
     # should be back at the pre-click server-aligned state (cui).
-    page.wait_for_selector("#classification-confirm-modal[hidden]")
+    page.wait_for_selector("#classification-confirm-modal[hidden]", state="attached")
     checked_value = page.evaluate(
         "() => document.querySelector('input[name=\"classification\"]:checked').value"
     )
@@ -233,7 +233,7 @@ def test_backdrop_click_dismisses_modal(
     to_unclassified_modal_page: Page,
 ) -> None:
     page = to_unclassified_modal_page
-    page.locator(".classification-modal__backdrop").click()
+    page.locator(".classification-modal__backdrop").click(position={"x": 10, "y": 10})
     page.wait_for_selector("#classification-confirm-modal[hidden]")
 
 
