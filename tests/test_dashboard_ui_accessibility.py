@@ -685,3 +685,97 @@ def test_classification_toggle_section_carries_data_cui_safe_mode_attribute(
             f"CUI_SAFE_MODE={cui_safe}, got "
             f"{section.attrs.get('data-cui-safe-mode')!r}"
         )
+
+
+# ----------------------------------------------------------------------
+# M13 Block 4 Step C: modal CSS a11y
+#
+# Belt-and-suspenders contract tests over dashboard.css. The browser
+# tests in tests/test_classification_modal_browser.py exercise the
+# rendered modal in a real Chromium; these tests assert presence of
+# the CSS selectors and a11y-critical rules so a stylesheet regression
+# fails fast even when the browser suite is excluded from a run.
+# ----------------------------------------------------------------------
+
+
+def _fetch_dashboard_css(client: FlaskClient) -> str:
+    response = client.get("/static/css/dashboard.css")
+    assert response.status_code == 200, "dashboard.css must be served"
+    return response.get_data(as_text=True)
+
+
+def test_dashboard_css_contains_classification_modal_section(
+    upload_client: FlaskClient,
+) -> None:
+    css = _fetch_dashboard_css(upload_client)
+    assert ".classification-modal" in css, (
+        ".classification-modal selector missing from dashboard.css"
+    )
+
+
+def test_dashboard_css_contains_backdrop_rule(
+    upload_client: FlaskClient,
+) -> None:
+    css = _fetch_dashboard_css(upload_client)
+    assert ".classification-modal__backdrop" in css, (
+        ".classification-modal__backdrop selector missing from dashboard.css"
+    )
+
+
+def test_dashboard_css_contains_panel_rule(
+    upload_client: FlaskClient,
+) -> None:
+    css = _fetch_dashboard_css(upload_client)
+    assert ".classification-modal__panel" in css, (
+        ".classification-modal__panel selector missing from dashboard.css"
+    )
+
+
+def test_dashboard_css_contains_focus_visible_rule(
+    upload_client: FlaskClient,
+) -> None:
+    css = _fetch_dashboard_css(upload_client)
+    modal_idx = css.find(".classification-modal")
+    assert modal_idx != -1, ".classification-modal section missing"
+    modal_section = css[modal_idx:]
+    assert ":focus-visible" in modal_section, (
+        ":focus-visible rule missing inside the .classification-modal CSS block"
+    )
+
+
+def test_dashboard_css_contains_prefers_reduced_motion_rule(
+    upload_client: FlaskClient,
+) -> None:
+    css = _fetch_dashboard_css(upload_client)
+    assert "prefers-reduced-motion" in css, (
+        "prefers-reduced-motion media query missing from dashboard.css"
+    )
+
+
+def test_dashboard_css_no_color_only_status_token_violations(
+    upload_client: FlaskClient,
+) -> None:
+    """Status rules within the modal block must carry a non-color cue.
+
+    Status indicators that rely on color alone fail WCAG 1.4.1
+    (Use of Color). We scan for any line containing "status" inside
+    the ``.classification-modal`` CSS block and require at least one
+    non-color property (border, content, icon class, or text prefix)
+    in the same rule body. The scan is a substring heuristic; it does
+    not parse CSS.
+    """
+    css = _fetch_dashboard_css(upload_client)
+    modal_idx = css.find(".classification-modal")
+    assert modal_idx != -1, ".classification-modal section missing"
+    modal_section = css[modal_idx:]
+
+    rules = modal_section.split("}")
+    non_color_cues = ("border", "content", "icon", "::before", "::after")
+    for rule in rules:
+        head, _, body = rule.partition("{")
+        if "status" not in head.lower():
+            continue
+        assert any(cue in body for cue in non_color_cues), (
+            f"Status-related rule lacks a non-color cue (border/content/"
+            f"icon/pseudo-element): {head.strip()!r}"
+        )
