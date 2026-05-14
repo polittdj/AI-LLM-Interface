@@ -2419,6 +2419,8 @@ against any code path that constructs `ClaudeClient` when
 
 **Estimated sessions.** 1.
 
+**Status.** Complete. Acceptance criteria 1–5 verified satisfied on `origin/main` at commit `f58c0f9` (2026-05-13): AC#1 `app/ai/claude_client.py` constructor gate + `tests/test_ai_cui_gate.py`; AC#2 `app/web/templates/base.html` cloud-active banner + `tests/test_ai_route.py::test_base_template_renders_banner_when_classification_unclassified`; AC#3 `app/routes/ai_analyze.py::OLLAMA_HALT_MESSAGE` (exact-string match) + halt-path tests; AC#4 route consumes `metrics` dict + `sensitive_strings` list, never `ScheduleData`; AC#5 `DataSanitizer` + `desanitize_text` round-trip locked in `tests/test_ai_route.py::test_ai_analyze_desanitizes_output_before_returning`. All 11 BUILD-PLAN-listed M12 files present. Establishes the milestone-closure convention for subsequent milestones.
+
 ### Milestone 13 — Web UI + transparency / drill-down integration
 
 **Dependencies.** Milestones 5–11, 12.
