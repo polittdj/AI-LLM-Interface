@@ -1130,6 +1130,256 @@ for M11 on the authority of the tool's internal cross-skill
 reconciliation pass. Any downstream milestone that surfaces a
 sourced contradiction must flag it for M11 re-scoring review.
 
+## 2.25 Amendment AM15 — Milestone 15 introduction: inference-backend abstraction (doc-only)
+
+  Date: 2026-05-14
+  Type: BUILD-PLAN.md-only amendment (no code, no tests modified
+    in this amendment; code and tests land in subsequent
+    Milestone 15 implementation PRs)
+  Preceded by: AM14 (PR #44, commit 16caeb9)
+  Changes:
+    Introduces Milestone 15 — "Inference-backend abstraction" —
+    as a net-new milestone slotted AFTER Milestone 14
+    (Integration tests, regression tests, CI). Milestone 14
+    scope is unchanged. Milestone 15 establishes a formal
+    pluggable inference-backend contract so the AI narrative
+    layer can switch between local-runtime backends (Ollama,
+    llama-cpp-python) and remote backends (Claude API) by
+    env-flag, with each backend a swappable implementation of
+    a single Protocol. The milestone lands READY-but-INACTIVE:
+    Ollama remains the active backend for CUI per §2.2;
+    LlamaCppBackend ships as a stub with skipped tests, no new
+    runtime dependencies, no behavior change. The point is
+    option value, not behavior change.
+
+    Milestone 15 scope:
+
+    (a) Define a formal InferenceBackend Protocol in
+        app/ai/router.py (or a new app/ai/backend.py if router
+        circular-imports). Both OllamaClient and ClaudeClient
+        already implicitly satisfy the interface (is_available()
+        -> bool; generate(prompt: str) -> Iterator[str]).
+        Formalize as a typing.Protocol with explicit method
+        signatures, docstrings naming the contract (generate
+        must yield string chunks; raises ClientUnavailable on
+        transport failure), and a backend_id classmethod
+        returning the canonical string ("ollama" | "claude" |
+        "llamacpp"). Mark with @runtime_checkable so isinstance
+        checks are valid at the select_client gate.
+
+    (b) Refactor OllamaClient and ClaudeClient to formally
+        declare the Protocol. No behavior changes — existing
+        implementations already satisfy the interface; this
+        makes the contract enforceable by mypy/pyright and
+        visible to readers.
+
+    (c) Create app/ai/llamacpp_client.py implementing
+        LlamaCppBackend as a stub: is_available() always
+        returns False with a comment "llama-cpp-python not
+        installed; M15 stub"; generate() raises
+        NotImplementedError("LlamaCppBackend is a stub.
+        Install llama-cpp-python and set
+        INFERENCE_BACKEND=llamacpp to activate."). Constructor
+        takes a model_path argument defaulting to
+        Config.LLAMACPP_MODEL_PATH (a new optional config
+        field defaulting to None). The point is the file
+        exists, the import works, the type hierarchy is in
+        place.
+
+    (d) Add an INFERENCE_BACKEND environment variable with
+        allowed values "ollama" (default), "claude", "llamacpp"
+        — wired into app/ai/router.py's select_client(
+        classification) function. The router stays
+        classification-driven (CUI → local, unclassified →
+        cloud per §2.2), but within "local" the backend choice
+        is now env-driven. Default behavior unchanged:
+        INFERENCE_BACKEND unset → Ollama for CUI. Invalid
+        values raise ConfigError at startup, not at request
+        time.
+
+    (e) Add INFERENCE_BACKEND_ENDPOINT and
+        INFERENCE_BACKEND_MODEL optional environment overrides
+        per Config, replacing the hard-coded constants in
+        OllamaClient (verified at app/ai/ollama_client.py:18-19
+        as OLLAMA_DEFAULT_ENDPOINT and OLLAMA_DEFAULT_MODEL).
+        Defaults preserve current behavior
+        (http://localhost:11434, schedule-analyst). These land
+        here under the abstraction layer rather than as a
+        retrofit to M12.
+
+    (f) Skipped pytest module tests/test_llamacpp_client.py
+        marked @pytest.mark.skip(reason="LlamaCppBackend is
+        M15 stub; activate when llama-cpp-python installed").
+        Tests describe the contract the stub will satisfy when
+        unstubbed: is_available() returns True iff model_path
+        exists and llama_cpp imports; generate() yields
+        tokens. Skipped so they ship green but document
+        future behavior.
+
+    (g) Live-backend integration test gated on opt-in marker
+        @pytest.mark.live_ollama (registered in pyproject.toml
+        markers section). CI never runs this marker; operators
+        run it locally with pytest -m live_ollama against a
+        running Ollama instance. Documents the realistic
+        round-trip without polluting CI.
+
+    (h) Migration documentation in
+        docs/inference-backend-migration.md: how to switch
+        backends via env flag, how to add a fourth backend
+        (subclass Protocol, register in select_client), how
+        the CUI gating in §2.2 interacts with backend
+        selection (cloud backends remain unavailable for CUI
+        regardless of INFERENCE_BACKEND value).
+
+    (i) §2d-compliant structured logging added to the
+        select_client gate and to each backend's generate()
+        method: backend_id, classification, timing,
+        error-class — never prompt content, never task names,
+        never narrative content. caplog assertions added per
+        backend. M12 shipped the AI surface with zero stdlib
+        logging calls (a deliberate §2d posture per the
+        OllamaClient docstring stating "the route boundary is
+        responsible for any logging"); M15 introduces the
+        boundary logging under the abstraction layer.
+
+    Acceptance criteria:
+
+    1. typing.Protocol class InferenceBackend exists, is
+       @runtime_checkable, and OllamaClient + ClaudeClient
+       both pass isinstance(client, InferenceBackend) at
+       runtime.
+    2. LlamaCppBackend exists in app/ai/llamacpp_client.py,
+       satisfies the Protocol structurally, is_available()
+       returns False, generate() raises NotImplementedError
+       with the documented message.
+    3. INFERENCE_BACKEND env var supports values
+       {ollama, claude, llamacpp}; default is ollama;
+       invalid values raise ConfigError at startup.
+    4. INFERENCE_BACKEND_ENDPOINT and
+       INFERENCE_BACKEND_MODEL env vars override OllamaClient
+       defaults; unset preserves current
+       http://localhost:11434 + schedule-analyst behavior
+       byte-for-byte.
+    5. select_client(classification) routes CUI → local
+       backend (per INFERENCE_BACKEND), unclassified → cloud
+       (Claude). Cloud backends remain unavailable for CUI
+       regardless of INFERENCE_BACKEND value (§2.2
+       enforcement unchanged).
+    6. caplog assertions verify §2d-compliant logging:
+       backend_id + classification + timing + error-class are
+       logged; prompt content / task names / narrative
+       content are NEVER logged. Test
+       tests/test_ai_logging_2d_compliance.py owns these
+       assertions.
+    7. Skipped tests in tests/test_llamacpp_client.py
+       collect-clean and ship green; un-skipping is a future
+       activation step gated on llama-cpp-python being
+       installed.
+    8. docs/inference-backend-migration.md exists, documents
+       env-flag switching, fourth-backend pattern, and CUI
+       interaction.
+    9. Full pytest suite passes with no regressions vs.
+       Milestone 14 baseline.
+
+    File-by-file scope:
+
+    - app/ai/router.py — formal Protocol declaration, env-var
+      wiring, select_client refactor.
+    - app/ai/ollama_client.py — declare Protocol, accept
+      INFERENCE_BACKEND_ENDPOINT + INFERENCE_BACKEND_MODEL
+      env overrides, add §2d logging.
+    - app/ai/claude_client.py — declare Protocol, add §2d
+      logging.
+    - app/ai/llamacpp_client.py — NEW. Stub backend.
+    - app/config.py — add LLAMACPP_MODEL_PATH (Optional[str],
+      default None), INFERENCE_BACKEND (default "ollama"),
+      INFERENCE_BACKEND_ENDPOINT (Optional[str]),
+      INFERENCE_BACKEND_MODEL (Optional[str]). ConfigError
+      raised on invalid INFERENCE_BACKEND value.
+    - tests/test_inference_backend_protocol.py — NEW.
+      Protocol contract tests (isinstance checks, structural
+      compliance).
+    - tests/test_llamacpp_client.py — NEW. All
+      @pytest.mark.skip — documents future behavior.
+    - tests/test_ai_router_env_routing.py — NEW. env-var
+      routing tests for select_client.
+    - tests/test_ai_logging_2d_compliance.py — NEW. caplog
+      assertions per backend.
+    - tests/test_ai_live_ollama.py — NEW. @pytest.mark.
+      live_ollama integration. CI skips; operator opt-in.
+    - pyproject.toml — register markers: live_ollama.
+    - docs/inference-backend-migration.md — NEW. Migration
+      docs.
+
+    Block plan: 3 blocks.
+      Block 1: Protocol + LlamaCppBackend stub + env wiring +
+        Protocol/router tests (no behavior change to existing
+        backends beyond declaring the Protocol).
+      Block 2: Ollama env overrides + §2d logging across all
+        backends + caplog tests.
+      Block 3: Live-Ollama opt-in test + migration docs + M15
+        closure note appended to this milestone block.
+
+  Motivation:
+    The §2.2 architectural decision locks Ollama as the
+    default AI backend but does not formalize the backend
+    contract. M12 wired OllamaClient and ClaudeClient through
+    select_client(classification) but treated the
+    "implements is_available + generate" contract as
+    implicit. As the project nears M14 (integration tests)
+    and considers a future migration path off Ollama for
+    operator deployments without Docker (llama-cpp-python in
+    a venv), the implicit contract becomes load-bearing
+    without being inspectable. Formalizing the Protocol now,
+    before M14's end-to-end test takes a hard dependency on
+    the current shape, prevents lock-in to OllamaClient's
+    accidental API.
+
+    The env-flag mechanism is the migration enabler: when
+    llama-cpp-python becomes the operationally preferred
+    local backend (lighter footprint, no Ollama service),
+    flipping INFERENCE_BACKEND=llamacpp activates the
+    pre-built stub without any code change in the route
+    layer or test layer.
+
+    The hard-coded OllamaClient endpoint/model
+    constants and the zero-stdlib-logging posture on the AI
+    surface are M12 design choices that the abstraction
+    layer subsumes. M12 wired the swap-mock-for-real path;
+    M15 introduces the contract under which those choices
+    become configurable (endpoint/model via env overrides)
+    and observable (§2d structured logging at the boundary).
+
+  Authority:
+    - Build-chat M14 routing decision, 2026-05-14 session:
+      BUILD-PLAN.md M14 (Integration tests, CI) is the
+      authoritative M14; the inference-backend abstraction
+      planned in memory/handoffs since 2026-05-08 is a
+      separate, post-M14 milestone introduced here as M15.
+    - Memory entry "NEXT UP" updated 2026-05-08 EOD:
+      "M14=inference-backend abstraction: InferenceBackend
+      protocol, LlamaCppBackend stub (skipped tests, no
+      dep), INFERENCE_BACKEND env flag
+      (ollama|llamacpp|claude), migration docs" — renumbered
+      to M15 by this amendment to resolve the BUILD-PLAN.md
+      collision.
+    - Code anchors confirming the configurability and
+      observability gaps that M15 closes:
+      app/ai/ollama_client.py:18-19 (OLLAMA_DEFAULT_ENDPOINT
+      and OLLAMA_DEFAULT_MODEL as module constants, not
+      Config reads); zero stdlib logging calls in app/ai/
+      and app/routes/ai_analyze.py (verifiable via grep -n
+      "import logging\|logger" app/ai/ app/routes/
+      ai_analyze.py). M15 scope items (e) and (i) close
+      these gaps under the new contract.
+
+  Block count impact: ADDS Milestone 15 with three blocks.
+  Does NOT modify Milestones 1–14. Milestone 14 (Integration
+  tests, regression tests, CI) executes as written, before
+  Milestone 15. Milestone 15 executes after M14 merges.
+
+---
+
 ## 2.24 Amendment AM14 — §2.22 documentation corrections (doc-only)
 
   Date: 2026-05-01
