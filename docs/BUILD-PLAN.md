@@ -113,7 +113,17 @@ dev server; multi-worker deployment is out of scope.
 2.2 **AI backend: Ollama default, Claude API opt-in.** Ollama
 `schedule-analyst` on `http://localhost:11434`; Claude API
 (`claude-sonnet-4-6`) only for unclassified projects
-(`cui-compliance-constraints §§2b, 2f`).
+(`cui-compliance-constraints §§2b, 2f`). **CUI backend gating
+(AM16 clarification — Codex P2-2 on PR #59):** when
+`SCHEDULEFORENSICS_CLASSIFICATION` indicates CUI mode and
+`INFERENCE_BACKEND=claude`, the application raises
+`ConfigError` at module-import / app-factory time with the
+message *"CUI classification prohibits cloud egress."* No
+silent fallback to Ollama; the operator must explicitly set
+`INFERENCE_BACKEND=ollama` or unset
+`SCHEDULEFORENSICS_CLASSIFICATION`. This rule is mirrored in
+§2.25 AC#3 and AC#5; if any of the three references diverge,
+§2.2 is authoritative.
 
 2.3 **Parser: `win32com` COM automation only.** MPXJ/JPype removed
 from Phase 1 per `mpp-parsing-com-automation §1`.
@@ -1132,6 +1142,20 @@ sourced contradiction must flag it for M11 re-scoring review.
 
 ## 2.25 Amendment AM15 — Milestone 15 introduction: inference-backend abstraction (doc-only)
 
+  **AM15/M15 disambiguation note (added by AM16, 2026-05-19):**
+  Milestone 15 ("Inference-backend abstraction") is a net-new,
+  sequentially-ordered milestone introduced by this amendment.
+  It does NOT rename, renumber, supersede, or otherwise modify
+  any prior milestone. Milestone 14 (Integration tests,
+  regression tests, CI) at §5 / line ≈2742 retains its full
+  original scope and lands BEFORE Milestone 15. The "15"
+  designates the sequential position in the Phase 1 build plan
+  immediately after M14, not a retroactive renumbering. Any
+  reader who recalls earlier handoffs (memory entry "NEXT UP"
+  dated 2026-05-08 named the inference-backend work "M14")
+  should consult §2.25 Authority subsection for the renumbering
+  rationale.
+
   Date: 2026-05-14
   Type: BUILD-PLAN.md-only amendment (no code, no tests modified
     in this amendment; code and tests land in subsequent
@@ -1221,7 +1245,28 @@ sourced contradiction must flag it for M11 re-scoring review.
         markers section). CI never runs this marker; operators
         run it locally with pytest -m live_ollama against a
         running Ollama instance. Documents the realistic
-        round-trip without polluting CI.
+        round-trip without polluting CI. **Exclusion mechanism
+        (AM16 clarification — Codex P2-1 on PR #59):** marker
+        registration alone is insufficient — pytest still
+        collects and runs marker-tagged tests by default.
+        Primary exclusion is configured at the pyproject level
+        via:
+
+        ```toml
+        [tool.pytest.ini_options]
+        addopts = "-m 'not live_ollama'"
+        ```
+
+        Operators opt in for a single invocation by overriding
+        the marker selection on the command line:
+        `pytest -m live_ollama`. Defense-in-depth: live-Ollama
+        test modules also decorate their tests with
+        `@pytest.mark.skipif(not os.environ.get('SF_RUN_LIVE_OLLAMA'),
+        reason="live-Ollama test; set SF_RUN_LIVE_OLLAMA=1 to
+        enable")` so the env-gate enforces the skip even when
+        the addopts default is overridden by a misconfigured
+        local invocation. Both mechanisms must be present;
+        either alone is insufficient.
 
     (h) Migration documentation in
         docs/inference-backend-migration.md: how to switch
@@ -1255,6 +1300,14 @@ sourced contradiction must flag it for M11 re-scoring review.
     3. INFERENCE_BACKEND env var supports values
        {ollama, claude, llamacpp}; default is ollama;
        invalid values raise ConfigError at startup.
+       **CUI gating (AM16 clarification — Codex P2-2 on PR
+       #59):** when `SCHEDULEFORENSICS_CLASSIFICATION`
+       indicates CUI mode AND `INFERENCE_BACKEND=claude`,
+       `ConfigError` is raised at module-import / app-factory
+       time with the message *"CUI classification prohibits
+       cloud egress."* No silent fallback to Ollama. This
+       rule is mirrored in §2.2 and §2.25 AC#5; §2.2 is
+       authoritative on divergence.
     4. INFERENCE_BACKEND_ENDPOINT and
        INFERENCE_BACKEND_MODEL env vars override OllamaClient
        defaults; unset preserves current
@@ -1264,7 +1317,15 @@ sourced contradiction must flag it for M11 re-scoring review.
        backend (per INFERENCE_BACKEND), unclassified → cloud
        (Claude). Cloud backends remain unavailable for CUI
        regardless of INFERENCE_BACKEND value (§2.2
-       enforcement unchanged).
+       enforcement). **AM16 clarification (Codex P2-2 on PR
+       #59):** the §2.2 enforcement mechanism is a startup
+       `ConfigError` raised at module-import / app-factory
+       time when `SCHEDULEFORENSICS_CLASSIFICATION` indicates
+       CUI mode AND `INFERENCE_BACKEND=claude`. The
+       `select_client()` call never reaches the CUI-with-
+       claude branch because the import fails first. This
+       rule is mirrored in §2.2 and §2.25 AC#3; §2.2 is
+       authoritative on divergence.
     6. caplog assertions verify §2d-compliant logging:
        backend_id + classification + timing + error-class are
        logged; prompt content / task names / narrative
@@ -1377,6 +1438,896 @@ sourced contradiction must flag it for M11 re-scoring review.
   Does NOT modify Milestones 1–14. Milestone 14 (Integration
   tests, regression tests, CI) executes as written, before
   Milestone 15. Milestone 15 executes after M14 merges.
+
+---
+
+## 2.26 Milestone 13b — Real metrics provider + drill-down + comparator + driving-path + manipulation views
+
+  Date: 2026-05-19
+  Type: BUILD-PLAN.md-only amendment (no code, no tests modified
+    in this amendment; code and tests land in subsequent
+    Milestone 13b implementation PRs). Part of the AM16 doc-
+    only PR alongside §2.27 (M-Export introduction) and the
+    in-place Codex P2 fixes within §2.2 and §2.25.
+  Preceded by: AM15 (PR #59, commit 192a8a4)
+  Changes:
+    Introduces Milestone 13b as the formal decomposition of
+    Milestone 13 (Web UI + transparency / drill-down
+    integration). M13 already split at build time into M13a
+    ("base UI + DCMA cards + classification toggle + AI-
+    narrative panel") and M13b ("real metrics provider +
+    drill-down + forensic views"), per the §5 "Estimated
+    sessions: 1–2. Flag for decomposition" note on Milestone
+    13 (line ≈2738). M13a shipped the Flask scaffolding,
+    dashboard template with metric cards, classification
+    toggle, and AI-narrative panel. M13b populates that shell
+    with live forensic data: a real-metrics provider that
+    replaces any synthetic dashboard values with computed
+    output from the parsed schedule; per-metric drill-down
+    pages where every offender lives; the comparator view
+    for UniqueID-matched cross-version diffing; the
+    driving-path view tracing SSI focus-point methodology
+    backward to zero-slack predecessors; and the tiered
+    manipulation-findings view bucketing per-UID erosion by
+    severity tier. The split honors the one-session-per-
+    milestone rule (CLAUDE.md §4); M13a alone exhausted a
+    session, and M13b is the sole-focus follow-up.
+
+    M13b operates exclusively on top of M13a's Flask route
+    structure and template inheritance. M13b adds new routes,
+    new view modules, and new templates; it does NOT modify
+    M13a deliverables. The dependency chain is
+    M13a → M13b → M14 (Integration tests) → M15 (Inference-
+    backend abstraction) → M-Export (§2.27). M14's end-to-end
+    integration test treats M13b views as black boxes; M-Export
+    consumes M13b's real-metrics provider read-only.
+
+    Milestone 13b scope:
+
+    (a) Real metrics provider — `app/metrics/dashboard/real_provider.py`
+        — replaces any synthetic / placeholder dashboard values
+        with computed `MetricResult` instances by invoking all
+        14 DCMA metric modules in order on the parsed schedule
+        and (where required) the `CPMResult`. Exports a single
+        class `RealMetricsProvider` with method
+        `provide(schedule, cpm_result, options) -> dict[str, MetricResult]`
+        returning a dict keyed by canonical metric key
+        ("metric_01" through "metric_14"). Provider is strictly
+        read-only (§2.13, §2.17): no mutation of `Schedule` or
+        `CPMResult`. Metrics that raise (e.g.,
+        `MissingCPMResultError` per §2.17) are caught and
+        surfaced as `MetricResult` with `Severity.ERROR` and
+        an explanatory `notes` string, never as a raised
+        exception that would crash the dashboard.
+
+    (b) Per-metric drill-down — new template
+        `app/web/templates/metric_detail.html` and new route
+        `/analyze/<file_id>/metric/<metric_key>` on
+        `app/web/routes.py`. The drill-down page renders the
+        metric's name, threshold metadata, and a sortable /
+        filterable Tabulator.js table of every offender
+        (UniqueID, name, field value, threshold, delta). The
+        table consumes `MetricResult.offenders` directly; no
+        re-derivation. Drill-down lands the Metric 9 and
+        Metric 14 narrative enrichment text deferred at M7
+        (per §9.1 ledger, line ≈2948 — "Metric 9 / Metric 14
+        offender-value narrative enrichment"). Narrative text
+        is embedded in the drill-down template, NOT on the
+        M13a dashboard cards: Metric 9 narrative renders the
+        offender list with date-delta phrasing ("forecast date
+        X precedes status date Y") per
+        `dcma-14-point-assessment §4.9` /
+        `forensic-manipulation-patterns §3.2`; Metric 14
+        narrative renders baseline-vs-actual pairing
+        ("baseline-due-by-status-date count N, actual hit count
+        M, BEI = M/N") per `dcma-14-point-assessment §4.14`.
+
+    (c) Comparator view — new Python view module
+        `app/web/views/comparator_view.py` (or
+        `app/web/routes/comparator_routes.py` — module location
+        matches existing app structure at build time) and new
+        template `app/web/templates/comparator.html`. Route:
+        `/analyze/<file_a_id>/<file_b_id>/compare`. Consumes
+        the M9 `ComparatorResult` from
+        `app/engine/comparator.py` read-only. Renders a
+        Tabulator.js table grouped by `ComparatorTaskDelta`
+        kind (ADDED_IN_B, DELETED_FROM_A, MODIFIED_IN_BOTH,
+        UNCHANGED_BUT_ON_CRITICAL_PATH per M9). Cross-version
+        matching is UniqueID-only (§2.7); names are display-
+        only.
+
+    (d) Driving-path view — new Python view module
+        `app/web/views/driving_path_view.py` and new template
+        `app/web/templates/driving_path.html`. Route:
+        `/analyze/<file_id>/driving-path` (GET serves a focus-
+        point selection form; POST traces and renders the
+        result). Consumes the M10 `DrivingPathResult` from
+        `app/engine/driving_path.py` read-only. Renders the
+        adjacency-map (`nodes: dict[int, DrivingPathNode]`,
+        `edges: list[DrivingPathEdge]`,
+        `non_driving_predecessors`) per §2.18 / §2.20 — no
+        path is dropped on multi-branch backward walk; the
+        three-bucket partition (driving, non-driving,
+        constraint-driven) is preserved in the visual layout.
+        Period A slack rule (§2.9) is enforced server-side;
+        the template renders the rule banner.
+
+    (e) Manipulation view — new Python view module
+        `app/web/views/manipulation_view.py` and new template
+        `app/web/templates/manipulation.html`. Route:
+        `/analyze/<file_a_id>/<file_b_id>/manipulation`.
+        Consumes the M11 `ManipulationScoringResult` /
+        `ManipulationScoringSummary` from
+        `app/contracts/manipulation_scoring.py` read-only.
+        Renders three collapsible sections (Tier 1 / HIGH,
+        Tier 2 / MEDIUM, Tier 3 / LOW) per `SeverityTier`
+        enum. Each per-UID row surfaces UniqueID, name,
+        Period A / B slack (days per §2.19), slack delta,
+        constraint type, detector contributions
+        (`ManipulationScoringResult.rationale`), and slack
+        state (`SlackState` enum: JOINED_PRIMARY,
+        ERODING_TOWARD_PRIMARY, STABLE, RECOVERING).
+
+    (f) Classification toggle partial extraction — extract
+        `app/web/templates/classification_toggle.html` (already
+        a standalone template per M13a file scope at line
+        ≈2727) into a Jinja2 partial via
+        `app/web/templates/partials/classification_toggle.html`
+        and `{% include %}` from every page that surfaces it
+        (dashboard, comparator, driving-path, manipulation,
+        metric_detail). Eliminates copy-paste drift across
+        templates. The `app/web/static/js/classification.js`
+        double-confirm logic (M13a) is referenced unchanged.
+
+    (g) JS lib placeholders — new directory
+        `app/web/static/js/lib/` with stub modules
+        `comparator.js`, `driving_path.js`, `manipulation.js`.
+        Each stub exports a placeholder `init*Lib()` function
+        documenting the future interactivity (Tabulator
+        wiring, SVG manipulation, tooltip handlers). Stubs are
+        loaded by the corresponding M13b templates and log a
+        "module loaded" message; full implementation is
+        deferred to M14+ or a future UI iteration. Stubs
+        prevent template-side `<script>` 404s while the lib
+        surface stabilizes.
+
+    Acceptance criteria (per block):
+
+    BLOCK 1 — Real metrics provider + per-metric drill-down:
+
+    1. `RealMetricsProvider.provide(schedule, cpm_result,
+       options)` returns a dict with exactly 14 keys
+       ("metric_01"..."metric_14"), each a `MetricResult`
+       with a valid `Severity` and (where applicable) an
+       offenders list. Mutation-invariance test (per §2.13)
+       asserts `schedule` and `cpm_result` are byte-equal
+       before and after `provide()`.
+
+    2. A metric raising `MissingCPMResultError` (or any
+       exception declared in `app.metrics.exceptions`) is
+       surfaced as `MetricResult(severity=Severity.ERROR,
+       notes=<message>)`, never re-raised. Test:
+       `tests/test_metrics_real_provider.py::test_provider_graceful_error`.
+
+    3. Route `/analyze/<file_id>/metric/<metric_key>` returns
+       HTTP 200 with `metric_detail.html` rendered. Invalid
+       `file_id` returns 404; invalid `metric_key` returns
+       400. Test: `tests/test_web_routes.py::test_metric_detail_routes`.
+
+    4. `metric_detail.html` renders a Tabulator.js table with
+       one row per offender in
+       `MetricResult.offenders`, each row showing UniqueID,
+       name, field value (days per §2.19 for duration fields),
+       and threshold.
+
+    5. Metric 9 drill-down renders the constraint / invalid-
+       date narrative text from
+       `dcma-14-point-assessment §4.9` /
+       `forensic-manipulation-patterns §3.2`. Metric 14
+       drill-down renders the BEI / baseline-execution
+       narrative text from `dcma-14-point-assessment §4.14`.
+       Narratives are template-side enrichment; the metric
+       modules themselves are unchanged from M7 (closing the
+       §9.1 ledger entry).
+
+    6. `drilldown.js` attaches Tabulator click handlers with
+       no browser console errors. Sortable, filterable
+       columns work without API calls.
+
+    BLOCK 2 — Comparator view + driving-path view:
+
+    7. Route `/analyze/<file_a_id>/<file_b_id>/compare`
+       returns HTTP 200 with `comparator.html` rendered.
+       Same `file_a_id` and `file_b_id` returns 400. Test:
+       `tests/test_web_routes.py::test_comparator_route`.
+
+    8. Comparator table groups rows by `ComparatorTaskDelta`
+       kind; each row shows UniqueID, name, field, Period A
+       value, Period B value, delta (formatted human-
+       readably: "+2 days", "2026-05-15 → 2026-05-20", etc.).
+       UniqueID-only matching is verified by a synthetic
+       fixture where Period A and Period B contain the same
+       task name with different UniqueIDs.
+
+    9. Route `/analyze/<file_id>/driving-path` (GET) returns
+       a form with a Focus Point UniqueID selector. POST with
+       a valid `focus_uid` renders `driving_path.html` with
+       the M10 `DrivingPathResult` adjacency-map. POST with
+       an invalid `focus_uid` returns 400. Test:
+       `tests/test_web_routes.py::test_driving_path_routes`.
+
+    10. Driving-path template renders nodes / edges with
+        three-bucket partition coloring (driving = solid;
+        non-driving = dashed; constraint-driven = red
+        outline) per §2.18 / §2.20. Period A slack rule
+        banner (§2.9) is visible. Fallback adjacency table is
+        rendered for accessibility.
+
+    BLOCK 3 — Manipulation view + classification toggle partial + JS lib stubs:
+
+    11. Route `/analyze/<file_a_id>/<file_b_id>/manipulation`
+        returns HTTP 200 with `manipulation.html` rendered.
+        Test: `tests/test_web_routes.py::test_manipulation_route`.
+
+    12. Manipulation template groups findings into Tier 1 /
+        HIGH, Tier 2 / MEDIUM, Tier 3 / LOW collapsible
+        sections per `SeverityTier`. Each per-UID row
+        surfaces UniqueID, name, Period A / B slack (days per
+        §2.19), slack delta, slack state, detector
+        contributions, and rationale.
+
+    13. `app/web/templates/partials/classification_toggle.html`
+        exists and is included via `{% include %}` from at
+        least the dashboard, comparator, driving-path, and
+        manipulation templates. Test:
+        `tests/test_web_routes.py::test_classification_toggle_partial_present`
+        renders each of the four templates and asserts the
+        toggle markup is present (by unique element ID).
+
+    14. `app/web/static/js/lib/` contains
+        `comparator.js`, `driving_path.js`,
+        `manipulation.js` stubs. Each exports a placeholder
+        `init*Lib()` function. Each stub file carries a
+        header comment documenting the future scope. No
+        runtime errors when the stubs are loaded by their
+        corresponding templates.
+
+    15. Full pytest suite passes with no regressions vs.
+        Milestone 13a baseline.
+
+    File-by-file scope:
+
+    Block 1:
+    - app/metrics/dashboard/__init__.py — NEW. Package marker.
+    - app/metrics/dashboard/real_provider.py — NEW.
+      `RealMetricsProvider` class.
+    - app/web/routes.py — extended with
+      `/analyze/<file_id>/metric/<metric_key>` route handler.
+    - app/web/templates/metric_detail.html — NEW. Drill-down
+      template with Tabulator.js table; Metric 9 / Metric 14
+      narrative sections.
+    - app/web/static/js/drilldown.js — NEW. Table click
+      handlers and sessionStorage drill-state.
+    - tests/test_metrics_real_provider.py — NEW. Provider
+      unit tests (computation, mutation-invariance, graceful-
+      error).
+    - tests/test_web_routes.py — extended with metric_detail
+      route tests + narrative assertions.
+
+    Block 2:
+    - app/web/views/__init__.py — NEW (if not present).
+    - app/web/views/comparator_view.py — NEW. View module
+      consuming `ComparatorResult`.
+    - app/web/views/driving_path_view.py — NEW. View module
+      consuming `DrivingPathResult`.
+    - app/web/routes.py — extended with `/compare` and
+      `/driving-path` routes wiring to the view modules.
+    - app/web/templates/comparator.html — NEW.
+    - app/web/templates/driving_path.html — NEW.
+    - app/web/static/js/comparator.js — NEW (calls into
+      lib/comparator.js stub from Block 3).
+    - app/web/static/js/driving_path.js — NEW (calls into
+      lib/driving_path.js stub from Block 3).
+    - tests/test_web_routes.py — extended with comparator
+      and driving-path route tests.
+
+    Block 3:
+    - app/web/views/manipulation_view.py — NEW.
+    - app/web/routes.py — extended with `/manipulation`
+      route.
+    - app/web/templates/manipulation.html — NEW.
+    - app/web/templates/partials/__init__ marker (if
+      directory needs explicit init) — NEW.
+    - app/web/templates/partials/classification_toggle.html
+      — NEW (extracted from M13a's inline / standalone
+      template).
+    - app/web/static/js/lib/comparator.js — NEW stub.
+    - app/web/static/js/lib/driving_path.js — NEW stub.
+    - app/web/static/js/lib/manipulation.js — NEW stub.
+    - tests/test_web_routes.py — extended with manipulation
+      route tests, classification-toggle partial inclusion
+      test, and JS lib stub load tests.
+
+    Test coverage requirements:
+
+    - Real-metrics provider: ≥ 85% line coverage on
+      `app/metrics/dashboard/real_provider.py`. Mutation-
+      invariance is asserted via `model_dump_json()` hash
+      comparison before / after each `provide()` call (the
+      M6 / M7 pattern; see `tests/conftest.py` fixture
+      helpers).
+    - Route tests: every M13b route has at least one happy-
+      path test (HTTP 200 + rendered template assertion) and
+      at least one negative test (404 / 400 / invalid input).
+    - Fixture pattern: extends `tests/conftest.py` synthetic
+      `ScheduleData` factory + `CPMResult` factory; no real
+      `.mpp` data (per `cui-compliance-constraints §2e`).
+      A new `manipulation_scoring_fixture` produces a
+      `ManipulationScoringSummary` with at least one Tier 1,
+      one Tier 2, and one Tier 3 finding so the template
+      grouping is exercised.
+    - Manual UI verification (per §7.7) is explicit for
+      Block 2 and Block 3: comparator and driving-path views
+      require browser-exercised paths beyond type-check +
+      pytest.
+
+    Cross-references TO §2.27 (M-Export):
+
+    - M-Export Block 1 (DOCX) depends on M13b Block 1
+      (real-metrics provider + drill-down). The DOCX
+      generator consumes `RealMetricsProvider.provide()`
+      output and the M13b drill-down narrative text for
+      Metric 9 / Metric 14.
+    - M-Export Block 2 (XLSX) depends additionally on M13b
+      Block 2 (comparator + driving-path). The XLSX Driving-
+      Path sheet consumes the M13b driving-path view's
+      adjacency-map serialization.
+    - M-Export Block 3 (PDF) depends on all M13b blocks
+      (Block 1 narratives, Block 2 comparator/driving-path,
+      Block 3 manipulation). M-Export Block 3 must NOT begin
+      until M13b Block 3 has merged.
+
+    M14 (Integration tests, §5 line ≈2742) treats M13b views
+    as black boxes: M14's end-to-end test exercises the
+    upload → parse → metrics → drill-down → comparator →
+    driving-path → manipulation → export pipeline via the
+    Flask test client, but M14 does not re-test M13b
+    internals.
+
+  Block plan: 3 blocks.
+    Block 1: Real-metrics provider + per-metric drill-down
+      + Metric 9 / Metric 14 narrative enrichment in drill-
+      down templates.
+    Block 2: Comparator view + driving-path view (separate
+      Python view modules + templates).
+    Block 3: Manipulation view + classification_toggle.html
+      partial extraction + JS lib placeholders.
+
+  Motivation:
+    Milestone 13 was always flagged as a decomposition
+    candidate (§5 line ≈2738 "Estimated sessions: 1–2.
+    Flag for decomposition into 'base UI + DCMA cards' (13a)
+    and 'comparator + driving path + manipulation + AI panel'
+    (13b) at build time"). The 13a / 13b split shipped at
+    build time when the M13 session under-ran on the UI
+    skeleton alone. This amendment formalizes the M13b scope
+    that was previously distributed across the M13 acceptance
+    criteria (line ≈2697 forward), giving M13b its own
+    block-by-block AC list and file scope.
+
+    The Metric 9 / Metric 14 narrative enrichment placement
+    inside drill-down templates (not dashboard cards) closes
+    the §9.1 ledger entry at line ≈2948 and respects the
+    rendering separation: dashboards are at-a-glance
+    indicators (`dcma-14-point-assessment §6 Rule 1`); the
+    narrative explanation lives one click deeper where an
+    analyst is committed to reading the per-task evidence.
+
+    The classification-toggle partial extraction at Block 3
+    removes a copy-paste hazard: M13a placed
+    `classification_toggle.html` as a standalone template,
+    but the M13b views (comparator, driving-path,
+    manipulation) all need the toggle, and copy-paste
+    inclusion drift across templates is the standard origin
+    of double-confirm regression bugs.
+
+    The JS lib stubs at Block 3 reserve a layout for future
+    UI interactivity (Tabulator event wiring, SVG zoom/pan
+    for driving-path, manipulation tooltip handlers) without
+    committing to a specific framework or implementation.
+    This honors the §2.4 "vanilla JS, no build step"
+    architectural decision while leaving room for the lib
+    layer to evolve.
+
+  Authority:
+    - §5 Milestone 13 (line ≈2697): existing M13 scope and
+      decomposition flag.
+    - §9.1 ledger entry (line ≈2948): Metric 9 / Metric 14
+      narrative enrichment deferred from M7 to M13 (UI).
+    - §2.13 / §2.17: read-only consumption of `Schedule` and
+      `CPMResult` in the metrics layer.
+    - §2.18 / §2.20: driving-path three-bucket partition;
+      no path dropped on multi-branch walk.
+    - §2.7: UniqueID-only cross-version matching.
+    - §2.9: Period A slack rule for but-for analysis.
+    - §2.19: days-only UX convention for all user-visible
+      durations.
+    - `dcma-14-point-assessment §§4.9, 4.14`: Metric 9 / 14
+      narrative templates.
+    - `forensic-manipulation-patterns §3.2`: invalid-date
+      cross-version vocabulary.
+    - CLAUDE.md §4: one-session-per-milestone rule; §6.f
+      M13b sub-session decomposition.
+    - CLAUDE.md §8: tool-to-user voice for any user-visible
+      narrative copy in templates.
+
+  Block count impact: ADDS Milestone 13b with three blocks.
+  Does NOT modify Milestones 1–13a or 14–15. Milestone 13b
+  executes after M13a merges and before M14 begins.
+
+---
+
+## 2.27 M-Export — Forensic report exports: DOCX, XLSX, PDF (build-fresh)
+
+  Date: 2026-05-19
+  Type: BUILD-PLAN.md-only amendment (no code, no tests modified
+    in this amendment; code and tests land in subsequent
+    M-Export implementation PRs). Part of the AM16 doc-only
+    PR alongside §2.26 (Milestone 13b introduction) and the
+    in-place Codex P2 fixes within §2.2 and §2.25.
+  Preceded by: §2.26 (Milestone 13b introduction) within
+    this same AM16.
+  Changes:
+    Introduces M-Export — "Forensic report exports: DOCX,
+    XLSX, PDF (build-fresh)" — as a net-new milestone landing
+    AFTER Milestone 15 (Inference-backend abstraction, §2.25).
+    M-Export delivers the three export modules whose
+    technology choices are frozen by §2.5 (python-docx for
+    DOCX, openpyxl for XLSX, reportlab for PDF) but whose
+    implementation has been deferred since the §5
+    milestone-overview table. M-Export consumes the M13b
+    real-metrics provider, drill-down narratives, comparator,
+    driving-path, and manipulation views read-only and
+    serializes their contents into analyst-deliverable
+    reports.
+
+    **Build-fresh decision LOCKED (AM16):** the archive
+    directory `archive/prior-build-2026-04-16/app/export/`
+    contains a prior-build export implementation. That code
+    is NOT ported, NOT consulted as reference, and NOT
+    salvaged. M-Export writes all three export modules from
+    first principles bound to the M13b view contracts. The
+    rationale: the prior code was written before the
+    driving-path three-bucket partition (§2.18 / §2.20), the
+    manipulation-scoring state machine (§2.22), the days-only
+    UX convention (§2.19), and the M13b drill-down narrative
+    placement. Porting any of it risks carrying forward
+    obsolete contract shapes, narrative style mismatches, and
+    forensic terminology drift. A build-fresh implementation
+    binds against the current contracts and ships a
+    forensically defensible export surface from day one.
+
+    M-Export scope:
+
+    (a) DOCX export — `app/export/docx_report.py` (Block 1,
+        MERGES FIRST). Dependency: `python-docx` (added to
+        `requirements.txt` in this block; see "Dependency-
+        merge order" below). Generates a forensic report with
+        these sections in this order: Cover (analyst
+        metadata, schedule file names, status dates, report
+        generation timestamp, tool-and-brand footer);
+        Executive Summary (total-score interpretation and
+        per-tier finding counts); DCMA 14-Point Breakdown
+        (14 metrics, one section each, with computed_value,
+        threshold, severity, and the offender list with
+        UniqueID + name + field value per §6); Driving Path
+        Narrative (SSI focus-point tiers from
+        `driving-slack-and-paths §6`: Critical, Near-Critical,
+        Secondary, Tertiary — slack values in days per
+        §2.19; Period A slack rule per §2.9); Constraint
+        Manipulation Findings (Metric 9 narrative — same text
+        from M13b drill-down template; M11 per-UID
+        `ManipulationScoringResult` with `SlackState`
+        transition and `SeverityTier` per §2.22(d) state
+        machine); Relationship Density Findings (Metric 14
+        narrative — same text from M13b drill-down template);
+        Appendices (glossary of forensic terms; schedule
+        metadata; column-definition table). Tool-to-user
+        voice per CLAUDE.md §8: neutral, professional,
+        specification-grade; never colloquial, never
+        advocative.
+
+    (b) XLSX export — `app/export/xlsx_export.py` (Block 2,
+        rebases on Block 1). Dependency: `openpyxl` (added to
+        `requirements.txt` in this block, after python-docx).
+        Generates a multi-sheet workbook in this sheet order:
+        DCMA-14 (14 rows + header — Metric ID, name,
+        computed_value, threshold, direction, severity,
+        offender count); Driving-Path (one row per task —
+        UniqueID, Task ID, name, slack_days per §2.19,
+        classification tier, driving predecessors as
+        semicolon-separated UIDs); Constraint-Manipulation
+        (one row per `ManipulationScoringResult` — UniqueID,
+        name, `SeverityTier`, `SlackState`, score, Period A /
+        B slack in days, constraint type, rationale);
+        Relationship-Density (one row per task in either
+        period — UniqueID, name, predecessor/successor counts
+        per period, relationship-change summary from M9
+        `ComparatorResult`); Raw-Metrics (one row per offender
+        across all 14 metrics — metric_id, name, offender
+        UniqueID + name, offending field, offending value,
+        threshold, severity); Task-List (one row per task
+        with UniqueID, Task ID, name, WBS, status, start,
+        finish, baseline_finish, slack_days, critical flag,
+        constraint type, resource count). UniqueID is the
+        leftmost column on Task-List for cross-version
+        reference per §2.7. All duration cells render as
+        formatted text strings with "days" suffix per §2.19;
+        no raw minutes, no raw hours. All sheets have frozen
+        panes on the header row.
+
+    (c) PDF export — `app/export/pdf_report.py` (Block 3,
+        rebases on Block 2). Dependency: `reportlab` (added
+        to `requirements.txt` in this block, after openpyxl).
+        Generates a PDF mirroring the DOCX section structure
+        (Cover, Executive Summary, DCMA-14-Point Breakdown,
+        Driving Path Narrative, Constraint Manipulation
+        Findings, Relationship Density Findings, Appendices)
+        with PDF-native page breaks via reportlab.platypus,
+        an auto-generated table of contents with section
+        page numbers, and automatic widow / orphan handling
+        for section headers. Phase 1 does NOT ship embedded
+        charts; the "Appendix: Metric Trends" placeholder
+        carries the text *"Chart embedding deferred to Phase 2
+        multi-period analysis."* Voice and content identical
+        to DOCX.
+
+    Acceptance criteria (per block):
+
+    BLOCK 1 — DOCX export (MERGES FIRST):
+
+    1. `app/export/docx_report.py` exports
+       `generate_docx_report(metrics, manipulation_summary,
+       driving_path_results, comparator_result, schedule_a,
+       schedule_b, output_path) -> None` and writes a valid
+       `.docx` to `output_path`. The generated file opens
+       cleanly in a `python-docx` reader and a manual MS Word
+       open.
+
+    2. All required sections are present in order: Cover,
+       Executive Summary, DCMA 14-Point Breakdown (with all
+       14 metrics each as its own subsection), Driving Path
+       Narrative, Constraint Manipulation Findings,
+       Relationship Density Findings, Appendices.
+
+    3. Every metric subsection carries computed_value
+       (formatted in days per §2.19 for duration metrics),
+       threshold, severity, and an offender table with
+       UniqueID + name + field value per §6 (forensic
+       defensibility).
+
+    4. Driving Path Narrative groups tasks by SSI tier and
+       enforces Period A slack rule per §2.9. Slack values
+       are formatted in days.
+
+    5. Constraint Manipulation Findings section embeds the
+       Metric 9 narrative text from
+       `app/web/templates/metric_detail.html` (M13b Block 1
+       deliverable) and the per-UID `ManipulationScoringResult`
+       detail with `SlackState` + `SeverityTier` per §2.22(d).
+
+    6. Relationship Density Findings section embeds the
+       Metric 14 narrative text from M13b drill-down. BEI
+       value, baseline-due window, and offender list per §6.
+
+    7. Appendices include a glossary (UniqueID, total slack,
+       free slack, driving slack, constraint-driven slack,
+       SlackState, SeverityTier, threshold, focus point),
+       schedule metadata (Period A and Period B: file name,
+       status_date, project_start, hours_per_day,
+       working_days_per_week), and a column-definition
+       reference table.
+
+    8. No hardcoded analyst names, file paths, or other PII.
+       Analyst name is optional and read from a config / env
+       var; file names are read from `Schedule.source_file_name`
+       (contract field already present by M13b).
+
+    9. `python-docx` is pinned in `requirements.txt`. Block 1
+       merges before Block 2 and Block 3 begin
+       implementation; this is the dependency-merge order
+       (see "Dependency-merge order" below).
+
+    10. Tool-to-user voice per CLAUDE.md §8 — neutral,
+        professional, specification-grade. A linting test
+        (`tests/test_export_docx.py::test_voice_is_neutral`)
+        asserts no colloquial or advocative phrasing
+        (block-list: "obviously", "clearly bad", "amazing",
+        "terrible", "wow").
+
+    11. No cloud egress; no temp files written outside the
+        analyst-specified `output_path` or `app/export/`
+        scratch. CUI compliance preserved per
+        `cui-compliance-constraints §§2a, 2c`.
+
+    BLOCK 2 — XLSX export (rebases on Block 1):
+
+    12. `app/export/xlsx_export.py` exports
+        `generate_xlsx_export(metrics, manipulation_summary,
+        driving_path_results, comparator_result, schedule_a,
+        schedule_b, output_path) -> None` and writes a valid
+        `.xlsx` to `output_path`. Workbook opens cleanly in
+        `openpyxl` and a manual Excel open.
+
+    13. Workbook contains exactly six sheets in this order:
+        DCMA-14, Driving-Path, Constraint-Manipulation,
+        Relationship-Density, Raw-Metrics, Task-List.
+
+    14. DCMA-14 sheet: 14 data rows + 1 header row. Columns:
+        Metric ID, Metric Name, Computed Value, Threshold,
+        Direction, Severity, Offender Count. Duration cells
+        format as "X days" strings per §2.19.
+
+    15. Driving-Path sheet: one row per task. Columns:
+        UniqueID, Task ID, Task Name, WBS, Slack Days
+        (Period B), Classification Tier, Driving Predecessors.
+        Period A slack rule enforced server-side per §2.9.
+
+    16. Constraint-Manipulation sheet: one row per
+        `ManipulationScoringResult`. Columns: UniqueID, Task
+        Name, SeverityTier, SlackState, Score, Period A
+        Slack (days), Period B Slack (days), Constraint Type,
+        Rationale.
+
+    17. Relationship-Density sheet: one row per task in
+        either period. Columns: UniqueID, Task Name,
+        Predecessor Count (A), Predecessor Count (B),
+        Successor Count (A), Successor Count (B),
+        Relationship Changes.
+
+    18. Raw-Metrics sheet: one row per offender across all
+        14 metrics. Columns: Metric ID, Metric Name, Offender
+        UniqueID, Offender Name, Offending Field, Offending
+        Value, Threshold, Severity.
+
+    19. Task-List sheet: one row per task. UniqueID is the
+        leftmost column (column A). Columns: UniqueID, Task
+        ID, Task Name, WBS, Status, Start Date, Finish Date,
+        Baseline Finish, Total Slack (days), Critical Flag,
+        Constraint Type, Resource Count.
+
+    20. All sheets have frozen panes on the header row.
+
+    21. `openpyxl` is pinned in `requirements.txt`. Block 2
+        merges after Block 1.
+
+    22. No cloud egress; no temp files outside output_path
+        per CUI compliance.
+
+    BLOCK 3 — PDF export (rebases on Block 2):
+
+    23. `app/export/pdf_report.py` exports
+        `generate_pdf_report(metrics, manipulation_summary,
+        driving_path_results, comparator_result, schedule_a,
+        schedule_b, output_path) -> None` and writes a valid
+        `.pdf` to `output_path`. PDF opens cleanly in a
+        reportlab-reader / PyPDF2 round-trip and a manual
+        PDF reader open.
+
+    24. PDF section structure mirrors DOCX exactly (Cover,
+        Executive Summary, DCMA 14-Point Breakdown, Driving
+        Path Narrative, Constraint Manipulation Findings,
+        Relationship Density Findings, Appendices).
+
+    25. Auto-generated table of contents lists every major
+        section with its page number.
+
+    26. Page breaks are automatic per reportlab page height;
+        section headers do not orphan at the bottom of a
+        page (widow / orphan control via
+        `keepWithNext`-style platypus flows).
+
+    27. Phase 1 ships NO embedded charts. The "Appendix:
+        Metric Trends" subsection carries the placeholder
+        text exactly: *"Chart embedding deferred to Phase 2
+        multi-period analysis."* This is a non-negotiable
+        Phase 1 scope boundary.
+
+    28. `reportlab` is pinned in `requirements.txt`. Block 3
+        merges after Block 2.
+
+    29. PDF page count > 0; text extraction via PyPDF2
+        succeeds. Tested in
+        `tests/test_export_pdf.py::test_pdf_extractable`.
+
+    30. No cloud egress; no temp files outside output_path
+        per CUI compliance.
+
+    31. Full pytest suite passes with no regressions vs.
+        Milestone 15 baseline.
+
+    File-by-file scope:
+
+    Block 1 (DOCX):
+    - app/export/__init__.py — NEW. Re-exports
+      `generate_docx_report`, `generate_xlsx_export`,
+      `generate_pdf_report` (the latter two re-export added
+      in Blocks 2 / 3).
+    - app/export/docx_report.py — NEW. DOCX generator.
+    - app/export/docx_styles.py — NEW. python-docx style /
+      paragraph / table helpers.
+    - app/export/common.py — NEW. Shared utilities:
+      schedule-metadata extraction, days-formatting helper
+      (delegates to `app.engine.duration.minutes_to_working_days`
+      per §2.16), section-ordering template, glossary text.
+    - requirements.txt — ADD `python-docx` (pinned).
+    - .gitignore — extended (if needed) to ignore generated
+      `.docx` files outside the explicit output path per
+      `cui-compliance-constraints §2c`.
+    - tests/test_export_docx.py — NEW. Section presence,
+      offender citation, duration formatting, voice linting,
+      CUI compliance.
+    - tests/fixtures/export_fixtures.py — NEW (or extension
+      of `tests/conftest.py`). Synthetic schedules + metrics
+      + manipulation results + driving-path results for
+      export testing.
+
+    Block 2 (XLSX):
+    - app/export/xlsx_export.py — NEW. Workbook generator.
+    - app/export/xlsx_styles.py — NEW. openpyxl header,
+      number-format, column-width, frozen-pane helpers.
+    - requirements.txt — ADD `openpyxl` (pinned); Block 2
+      rebases on Block 1's `python-docx` entry.
+    - tests/test_export_xlsx.py — NEW. Sheet structure, row
+      counts, UniqueID column position, duration formatting,
+      frozen panes.
+
+    Block 3 (PDF):
+    - app/export/pdf_report.py — NEW. PDF generator
+      (reportlab.platypus + reportlab.lib.styles).
+    - app/export/pdf_styles.py — NEW. reportlab paragraph,
+      table, color, font helpers.
+    - requirements.txt — ADD `reportlab` (pinned); Block 3
+      rebases on Block 2's `openpyxl` entry.
+    - tests/test_export_pdf.py — NEW. Section presence, ToC,
+      page-break sanity, placeholder-text presence, PDF
+      validity round-trip.
+    - docs/export-formats.md — NEW. Analyst-facing guide to
+      export structures, field definitions, section
+      meanings.
+
+    Test coverage requirements:
+
+    - Block 1 (DOCX): ≥ 10 tests covering section presence,
+      offender citation by UniqueID + name, days-formatting,
+      narrative-text inclusion for Metric 9 and Metric 14
+      (read from M13b drill-down template text), voice
+      neutrality, CUI compliance. Synthetic fixture with at
+      least 3 offenders per metric and at least one Tier 1 /
+      2 / 3 manipulation finding so every report section is
+      exercised.
+    - Block 2 (XLSX): ≥ 12 tests covering all six sheets,
+      UniqueID leftmost-column on Task-List, days-formatting
+      in duration cells, frozen-pane presence, cross-sheet
+      UniqueID consistency (Task-List UIDs appear in
+      Driving-Path and Raw-Metrics for the same fixture).
+    - Block 3 (PDF): ≥ 12 tests covering section presence,
+      ToC generation, page-break sanity, placeholder text
+      verbatim, days-formatting, PyPDF2 round-trip, CUI
+      compliance. Fixture reuse from Block 1 / 2 — no new
+      fixtures.
+
+    Dependency-merge order (LOCKED):
+
+    Block 1 (python-docx) merges first. Block 2 (openpyxl)
+    rebases on Block 1 and merges second. Block 3
+    (reportlab) rebases on Block 2 and merges third. The
+    `requirements.txt` serialization is strict:
+
+    Pre-AM16 baseline → +python-docx (Block 1) →
+    +openpyxl (Block 2) → +reportlab (Block 3).
+
+    This ordering is non-negotiable because each block adds
+    exactly one dependency line, and rebasing in a different
+    order produces ambiguous merge conflicts on
+    `requirements.txt`. The pinning policy follows §2.5:
+    versions match the project's existing pinning convention
+    (latest stable at merge time, pinned exact, no `>=`).
+
+    Cross-references TO §2.26 (Milestone 13b):
+
+    - M-Export Block 1 (DOCX) depends on M13b Block 1
+      (real-metrics provider + drill-down). DOCX consumes
+      `RealMetricsProvider.provide()` output and the M13b
+      drill-down narrative text for Metric 9 / Metric 14.
+      M-Export Block 1 must NOT begin until M13b Block 1
+      has merged.
+    - M-Export Block 2 (XLSX) depends on M13b Block 1
+      (real-metrics + drill-down) AND M13b Block 2
+      (comparator + driving-path). The Driving-Path sheet
+      consumes the M13b driving-path view's adjacency-map;
+      the Constraint-Manipulation sheet consumes M11
+      `ManipulationScoringResult` already wired through
+      M13b Block 3.
+    - M-Export Block 3 (PDF) depends on all M13b blocks
+      because the PDF mirrors the full DOCX structure plus
+      the M13b manipulation-view findings. PDF Block 3 must
+      NOT begin until M13b Block 3 has merged.
+
+  Block plan: 3 blocks.
+    Block 1: DOCX export — `app/export/docx_report.py`,
+      `python-docx` dependency, MERGES FIRST.
+    Block 2: XLSX export — `app/export/xlsx_export.py`,
+      `openpyxl` dependency, rebases on Block 1.
+    Block 3: PDF export — `app/export/pdf_report.py`,
+      `reportlab` dependency, rebases on Block 2.
+
+  Motivation:
+    §2.5 froze the export-stack technology choice
+    (python-docx, openpyxl, reportlab) but the §5 milestone-
+    overview table did not assign an implementation
+    milestone. Build-chat 2026-05-19 session confirmed
+    M-Export lands AFTER M15 (Inference-backend abstraction)
+    because exports consume the M11 / M13b view contracts
+    and are insulated from any backend abstraction changes.
+    M-Export was previously planned to port the prior-build
+    code at `archive/prior-build-2026-04-16/app/export/`;
+    AM16 locks the build-fresh decision because the prior
+    code was written before §2.18 / §2.20 (driving-path
+    three-bucket partition), §2.19 (days-only UX), §2.22
+    (manipulation-scoring state machine), and the M13b
+    drill-down narrative placement — porting would carry
+    forward obsolete contract shapes and require non-trivial
+    rewrites anyway. Building fresh binds against the
+    current contracts on day one and ships a clean
+    forensically-defensible export surface.
+
+    The build-fresh decision is auditable: a Block 1
+    pre-merge audit checks for any import or copy from the
+    archive directory. Any match fails the block.
+
+  Authority:
+    - §2.5: export-stack technology choice (python-docx,
+      openpyxl, reportlab).
+    - §2.7: UniqueID-only cross-version matching (Task-List
+      column ordering, Raw-Metrics offender ID).
+    - §2.9: Period A slack rule for driving-path narrative.
+    - §2.13 / §2.17: read-only consumption of `Schedule` and
+      `CPMResult`.
+    - §2.16: `minutes_to_working_days` engine helper for
+      days-formatting.
+    - §2.18 / §2.20: driving-path three-bucket partition;
+      no path dropped on multi-branch backward walk.
+    - §2.19: days-only UX convention for all user-visible
+      durations.
+    - §2.22(d): manipulation-scoring state machine
+      (`SlackState`, `SeverityTier`).
+    - §2.26 (this AM): M13b deliverables on which M-Export
+      depends.
+    - §5 Milestone 13 / 13b / 14 / 15: prior-milestone
+      contracts consumed read-only.
+    - §6: forensic defensibility (offenders cited by
+      UniqueID + name).
+    - §7.4: end-to-end integration test scope (exports
+      exercised by M14 e2e).
+    - CLAUDE.md §8: tool-to-user voice for export narrative
+      content.
+    - `dcma-14-point-assessment §§4.1–4.14`: per-metric
+      narrative and threshold semantics.
+    - `driving-slack-and-paths §6`: TotalFloat tier
+      classification.
+    - `forensic-manipulation-patterns §§9–10`: cross-version
+      erosion vocabulary and red-flag tiers.
+    - `cui-compliance-constraints §§2a, 2c`: no cloud
+      egress, no commit of generated reports.
+    - Build-chat 2026-05-19 session: sequencing post-M15;
+      build-fresh decision LOCKED; no archive code port.
+
+  Block count impact: ADDS M-Export with three blocks.
+  Does NOT modify Milestones 1–15 or M13b (§2.26). M-Export
+  executes after M15 merges; within M-Export, the blocks are
+  strictly sequenced (Block 1 → 2 → 3) per the
+  dependency-merge order.
 
 ---
 
