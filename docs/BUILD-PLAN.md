@@ -1444,11 +1444,12 @@ sourced contradiction must flag it for M11 re-scoring review.
 ## 2.26 Milestone 13b — Real metrics provider + drill-down + comparator + driving-path + manipulation views
 
   Date: 2026-05-19
-  Type: BUILD-PLAN.md-only amendment (no code, no tests modified
-    in this amendment; code and tests land in subsequent
-    Milestone 13b implementation PRs). Part of the AM16 doc-
-    only PR alongside §2.27 (M-Export introduction) and the
-    in-place Codex P2 fixes within §2.2 and §2.25.
+  Type: Milestone introduction (BUILD-PLAN.md doc-only; no
+    code, no tests modified in this introduction; code and
+    tests land in subsequent Milestone 13b implementation
+    PRs). Delivered as part of the AM16 doc-only PR
+    alongside §2.27 (M-Export introduction) and the in-place
+    Codex P2 fixes within §2.2 and §2.25.
   Preceded by: AM15 (PR #59, commit 192a8a4)
   Changes:
     Introduces Milestone 13b as the formal decomposition of
@@ -1870,11 +1871,12 @@ sourced contradiction must flag it for M11 re-scoring review.
 ## 2.27 M-Export — Forensic report exports: DOCX, XLSX, PDF (build-fresh)
 
   Date: 2026-05-19
-  Type: BUILD-PLAN.md-only amendment (no code, no tests modified
-    in this amendment; code and tests land in subsequent
-    M-Export implementation PRs). Part of the AM16 doc-only
-    PR alongside §2.26 (Milestone 13b introduction) and the
-    in-place Codex P2 fixes within §2.2 and §2.25.
+  Type: Milestone introduction (BUILD-PLAN.md doc-only; no
+    code, no tests modified in this introduction; code and
+    tests land in subsequent M-Export implementation PRs).
+    Delivered as part of the AM16 doc-only PR alongside
+    §2.26 (Milestone 13b introduction) and the in-place
+    Codex P2 fixes within §2.2 and §2.25.
   Preceded by: §2.26 (Milestone 13b introduction) within
     this same AM16.
   Changes:
