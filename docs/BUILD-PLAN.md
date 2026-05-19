@@ -1459,7 +1459,7 @@ sourced contradiction must flag it for M11 re-scoring review.
     narrative panel") and M13b ("real metrics provider +
     drill-down + forensic views"), per the §5 "Estimated
     sessions: 1–2. Flag for decomposition" note on Milestone
-    13 (line ≈2738). M13a shipped the Flask scaffolding,
+    13 (§5 Milestone 13). M13a shipped the Flask scaffolding,
     dashboard template with metric cards, classification
     toggle, and AI-narrative panel. M13b populates that shell
     with live forensic data: a real-metrics provider that
@@ -1511,7 +1511,7 @@ sourced contradiction must flag it for M11 re-scoring review.
         table consumes `MetricResult.offenders` directly; no
         re-derivation. Drill-down lands the Metric 9 and
         Metric 14 narrative enrichment text deferred at M7
-        (per §9.1 ledger, line ≈2948 — "Metric 9 / Metric 14
+        (per §9.1 ledger — "Metric 9 / Metric 14
         offender-value narrative enrichment"). Narrative text
         is embedded in the drill-down template, NOT on the
         M13a dashboard cards: Metric 9 narrative renders the
@@ -1571,8 +1571,8 @@ sourced contradiction must flag it for M11 re-scoring review.
 
     (f) Classification toggle partial extraction — extract
         `app/web/templates/classification_toggle.html` (already
-        a standalone template per M13a file scope at line
-        ≈2727) into a Jinja2 partial via
+        a standalone template per §5 Milestone 13 file-by-file
+        scope) into a Jinja2 partial via
         `app/web/templates/partials/classification_toggle.html`
         and `{% include %}` from every page that surfaces it
         (dashboard, comparator, driving-path, manipulation,
@@ -1788,7 +1788,7 @@ sourced contradiction must flag it for M11 re-scoring review.
       Block 3 manipulation). M-Export Block 3 must NOT begin
       until M13b Block 3 has merged.
 
-    M14 (Integration tests, §5 line ≈2742) treats M13b views
+    M14 (Integration tests, §5 Milestone 14) treats M13b views
     as black boxes: M14's end-to-end test exercises the
     upload → parse → metrics → drill-down → comparator →
     driving-path → manipulation → export pipeline via the
@@ -1806,23 +1806,24 @@ sourced contradiction must flag it for M11 re-scoring review.
 
   Motivation:
     Milestone 13 was always flagged as a decomposition
-    candidate (§5 line ≈2738 "Estimated sessions: 1–2.
+    candidate (§5 Milestone 13 "Estimated sessions: 1–2.
     Flag for decomposition into 'base UI + DCMA cards' (13a)
     and 'comparator + driving path + manipulation + AI panel'
     (13b) at build time"). The 13a / 13b split shipped at
     build time when the M13 session under-ran on the UI
-    skeleton alone. This amendment formalizes the M13b scope
+    skeleton alone. Milestone 13b formalizes the scope
     that was previously distributed across the M13 acceptance
-    criteria (line ≈2697 forward), giving M13b its own
-    block-by-block AC list and file scope.
+    criteria (§5 Milestone 13 Acceptance criteria block),
+    giving M13b its own block-by-block AC list and file scope.
 
     The Metric 9 / Metric 14 narrative enrichment placement
     inside drill-down templates (not dashboard cards) closes
-    the §9.1 ledger entry at line ≈2948 and respects the
-    rendering separation: dashboards are at-a-glance
-    indicators (`dcma-14-point-assessment §6 Rule 1`); the
-    narrative explanation lives one click deeper where an
-    analyst is committed to reading the per-task evidence.
+    the §9.1 ledger entry (Metric 9 / Metric 14 narrative
+    enrichment row) and respects the rendering separation:
+    dashboards are at-a-glance indicators
+    (`dcma-14-point-assessment §6 Rule 1`); the narrative
+    explanation lives one click deeper where an analyst is
+    committed to reading the per-task evidence.
 
     The classification-toggle partial extraction at Block 3
     removes a copy-paste hazard: M13a placed
@@ -1841,10 +1842,11 @@ sourced contradiction must flag it for M11 re-scoring review.
     layer to evolve.
 
   Authority:
-    - §5 Milestone 13 (line ≈2697): existing M13 scope and
-      decomposition flag.
-    - §9.1 ledger entry (line ≈2948): Metric 9 / Metric 14
-      narrative enrichment deferred from M7 to M13 (UI).
+    - §5 Milestone 13 (Acceptance criteria block): existing
+      M13 scope and decomposition flag.
+    - §9.1 ledger entry (Metric 9 / Metric 14 narrative
+      enrichment row): Metric 9 / Metric 14 narrative
+      enrichment deferred from M7 to M13 (UI).
     - §2.13 / §2.17: read-only consumption of `Schedule` and
       `CPMResult` in the metrics layer.
     - §2.18 / §2.20: driving-path three-bucket partition;
@@ -3703,24 +3705,54 @@ comparator → driving path → manipulation engine → Ollama-mocked AI →
 DOCX/XLSX/PDF export. Regression-test sweep covering every defensive
 acceptance criterion in Milestones 1–13. GitHub Actions workflow
 running `ruff` lint, `mypy` (skipping `win32com` on non-Windows), and
-pytest with coverage. Targets: ≥80% `app/engine/` and `app/ai/`; ≥60%
-`app/web/`.
+pytest with coverage. `CPMOptions.auto_synthesize_calendar` default
+flips from `True` to `False`, with a fixture sweep across the
+M4 / M5 / M6 test data so every fixture carries an explicit calendar
+(absorbing the work previously recorded as the §9.1 "Post-M14 cleanup
+session" ledger entry pre-AM17). Targets: ≥80% `app/engine/` and
+`app/ai/`; ≥60% `app/web/`.
+
+M14 is structured into three sequential blocks:
+
+- Block 1 — Conftest factory + end-to-end test.
+- Block 2 — CI hardening: mypy + ruff format + sweep.
+- Block 3 — Calendar default flip + fixture sweep.
 
 **Acceptance criteria.**
+
+Block 1 — Conftest factory + end-to-end test:
 
 1. `pytest -q` passes end-to-end with zero real `.mpp` files and no
    JVM/COM dependencies on the CI runner. The parser is monkey-patched
    per `cui-compliance-constraints §2e`.
-2. Regression tests referenced in every prior milestone's "Test
+2. The always-100 manipulation bug regression test lives here or in
+   Milestone 11 and is run in CI.
+
+Block 2 — CI hardening: mypy + ruff format + sweep:
+
+3. Regression tests referenced in every prior milestone's "Test
    strategy" section exist and are named consistently
    (`tests/test_*_regression.py` or similar).
-3. The always-100 manipulation bug regression test lives here or in
-   Milestone 11 and is run in CI.
 4. CI workflow runs on every push and every PR; a red run blocks
    merge (configured in branch protection rules, if available, or
-   enforced by review discipline).
+   enforced by review discipline). The workflow runs `ruff` lint,
+   `mypy` (skipping `win32com` on non-Windows), and pytest with
+   coverage per the Deliverables paragraph.
 5. Coverage report is uploaded as a CI artifact; thresholds above are
    advisory in Phase 1, enforced in a later phase.
+
+Block 3 — Calendar default flip + fixture sweep:
+
+6. `CPMOptions.auto_synthesize_calendar` default flips from `True`
+   to `False`. (Sourced verbatim from the §9.1 "Post-M14 cleanup
+   session" Item column pre-AM17:
+   "`CPMOptions.auto_synthesize_calendar` default flip T→F".)
+7. Existing M4 / M5 / M6 fixtures carry explicit calendars after the
+   wide fixture sweep so the new default does not regress any prior-
+   milestone tests. (Sourced verbatim from the §9.1 "Post-M14 cleanup
+   session" Reason column pre-AM17: "Existing M6 fixtures do not
+   universally carry explicit calendars; flipping the default at M7
+   time would force a wide fixture sweep.")
 
 **Test strategy.** The milestone's test strategy is itself the test
 strategy of the whole project codified — every prior milestone's
@@ -3728,11 +3760,20 @@ tests collectively run here.
 
 **File-by-file scope.**
 
-- `.github/workflows/ci.yml` — lint + test + coverage upload.
-- `pyproject.toml` — ruff + mypy config.
-- `tests/test_end_to_end.py` — full-pipeline integration test.
+Block 1:
 - `tests/conftest.py` — shared fixtures (synthetic `ScheduleData`
   factory, sanitized-temp-dir fixture).
+- `tests/test_end_to_end.py` — full-pipeline integration test.
+
+Block 2:
+- `.github/workflows/ci.yml` — lint + test + coverage upload.
+- `pyproject.toml` — ruff + mypy config.
+
+Block 3:
+- Engine module owning `CPMOptions.auto_synthesize_calendar` —
+  default-value flip from `True` to `False`.
+- `tests/fixtures/` and per-milestone fixture modules (M4 / M5 / M6
+  scope) — explicit-calendar sweep.
 
 **Skills referenced.** `cui-compliance-constraints` (§2e — synthetic
 fixtures only, §2d — no CUI in logs).
@@ -3896,7 +3937,6 @@ out-of-scope but none block any Phase 1 milestone from shipping.
 |--------------------------------------------------------|----------------|-----------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------|
 | Metric 1b "Dangling Logic" (SS-only / FF-only)         | M5 (Minor 2)   | Post-M10 — requires per-relation drivership the engine exposes after M10 driving-path plumbing lands | Defensible SS-only / FF-only detection needs per-relation drivership context. Tracked as backlog.                                    |
 | DCMA Metric 3 — 09NOV09 5-day MSP/OpenPlan carve-out   | M5             | Post-Phase-1 (P6/XER ingestion work)    | Needs per-file tool-provenance detection (MSP / OpenPlan / P6). The Phase 1 parser is MPP-only, so the carve-out is latent.          |
-| `CPMOptions.auto_synthesize_calendar` default flip T→F | M4 / M5 / M6   | Post-M14 cleanup session                | Existing M6 fixtures do not universally carry explicit calendars; flipping the default at M7 time would force a wide fixture sweep.  |
 | Metric 12 CPT +600-WD `model_copy` probe               | M7             | Phase 2 cross-check                     | Phase 1 ships the structural zero-slack-traversal variant (see M7 deliverables); the +600-WD probe is available as a future check.   |
 | Metric 9 / Metric 14 offender-value narrative enrichment | M7 (audit minors) | M13 (UI) or a dedicated narrative-layer sweep | M7 shipped structurally complete offender lists (UniqueID + name + machine-parseable value). Human-readable offender narratives (date-delta phrasing for M9; baseline-vs-actual pairing for M14) are a narrative-layer concern landing with the UI drill-down. |
 
