@@ -1485,43 +1485,179 @@ sourced contradiction must flag it for M11 re-scoring review.
 
     Milestone 13b scope:
 
-    (a) Real metrics provider — `app/metrics/dashboard/real_provider.py`
-        — replaces any synthetic / placeholder dashboard values
-        with computed `MetricResult` instances by invoking all
-        14 DCMA metric modules in order on the parsed schedule
-        and (where required) the `CPMResult`. Exports a single
-        class `RealMetricsProvider` with method
-        `provide(schedule, cpm_result, options) -> dict[str, MetricResult]`
-        returning a dict keyed by canonical metric key
-        ("metric_01" through "metric_14"). Provider is strictly
-        read-only (§2.13, §2.17): no mutation of `Schedule` or
-        `CPMResult`. Metrics that raise (e.g.,
-        `MissingCPMResultError` per §2.17) are caught and
-        surfaced as `MetricResult` with `Severity.ERROR` and
-        an explanatory `notes` string, never as a raised
-        exception that would crash the dashboard.
+    **AM18 Block 1 split (doc-only, 2026-05-20).** AM18 re-scoped
+    Block 1 against origin/main reality (see the "AM18 rationale"
+    sub-section at the end of §2.26 and
+    `docs/audit/AM18-cross-reference-matrix.md`). Block 1 is now
+    two blocks — **Block 1a** (real-metrics provider + unit tests;
+    parser-independent; ships immediately against synthetic
+    fixtures) and **Block 1b** (per-metric drill-down + Metric 9 /
+    Metric 14 narrative; parser-dependent; deferred behind
+    Milestone 14). Scope items (a) and (b) are restated below as
+    Block 1a and Block 1b.
 
-    (b) Per-metric drill-down — new template
-        `app/web/templates/metric_detail.html` and new route
-        `/analyze/<file_id>/metric/<metric_key>` on
-        `app/web/routes.py`. The drill-down page renders the
-        metric's name, threshold metadata, and a sortable /
-        filterable Tabulator.js table of every offender
-        (UniqueID, name, field value, threshold, delta). The
-        table consumes `MetricResult.offenders` directly; no
-        re-derivation. Drill-down lands the Metric 9 and
-        Metric 14 narrative enrichment text deferred at M7
-        (per §9.1 ledger — "Metric 9 / Metric 14
-        offender-value narrative enrichment"). Narrative text
-        is embedded in the drill-down template, NOT on the
-        M13a dashboard cards: Metric 9 narrative renders the
-        offender list with date-delta phrasing ("forecast date
-        X precedes status date Y") per
-        `dcma-14-point-assessment §4.9` /
-        `forensic-manipulation-patterns §3.2`; Metric 14
-        narrative renders baseline-vs-actual pairing
-        ("baseline-due-by-status-date count N, actual hit count
-        M, BEI = M/N") per `dcma-14-point-assessment §4.14`.
+    (a) **Block 1a — Real metrics provider (parser-independent).**
+        Implement `RealMetricsProvider` in
+        `app/metrics/dashboard/real_provider.py` — a NEW file
+        inside the EXISTING `app/metrics/dashboard/` package
+        (verified at origin/main: the package already ships
+        `MetricsProvider`, `MockMetricsProvider`, and
+        `get_active_provider` from M13a; only `real_provider.py`
+        is new). Do NOT overwrite
+        `app/metrics/dashboard/__init__.py`; EXTEND it to also
+        export `RealMetricsProvider` beside the existing M13a
+        exports. `provide(schedule, cpm_result, options=None) ->
+        dict[str, MetricResult]` takes a pydantic `Schedule`
+        (`app.models.schedule.Schedule`) and an
+        `app.engine.result.CPMResult | None` (a frozen dataclass;
+        `None` permitted) and returns a dict.
+
+        `RealMetricsProvider` is a NEW, distinct dispatch
+        component; it does NOT implement the existing
+        `MetricsProvider` Protocol (whose surface is
+        `is_available() -> bool` and `metrics_for(*, file_id,
+        original_filename) -> DashboardMetrics`, verified in
+        `app/metrics/dashboard/provider.py`). It is the lower-
+        level metrics-dispatch core that an eventual M14 parser-
+        backed provider will consume; the two coexist.
+
+        Behavior:
+        - Returns a dict with EXACTLY 14 keys — the canonical
+          `MetricResult.metric_id` values **"DCMA-1" through
+          "DCMA-14"** (NOT "metric_01"…"metric_14"; the
+          "DCMA-NN" form is what every `run_*` emits and what
+          `tests/test_metrics_integration.py` asserts — the
+          pre-AM18 "metric_01" scheme was spec drift).
+        - Dispatches to all 14 `run_*` module functions in
+          canonical DCMA order (note `run_cpli` / `run_bei`
+          differ from their module names `critical_path_length_
+          index` / `baseline_execution_index`):
+
+        ```text
+        DCMA-1  = run_logic(schedule, options)
+        DCMA-2  = run_leads(schedule, options)
+        DCMA-3  = run_lags(schedule, options)
+        DCMA-4  = run_relationship_types(schedule, options)
+        DCMA-5  = run_hard_constraints(schedule, options)
+        DCMA-6  = run_high_float(schedule, cpm_result, options)
+        DCMA-7  = run_negative_float(schedule, cpm_result, options)
+        DCMA-8  = run_high_duration(schedule, options)
+        DCMA-9  = run_invalid_dates(schedule, options)
+        DCMA-10 = run_resources(schedule, options)
+        DCMA-11 = run_missed_tasks(schedule, options)
+        DCMA-12 = run_critical_path_test(schedule, cpm_result, options)
+        DCMA-13 = run_cpli(schedule, cpm_result, options)
+        DCMA-14 = run_bei(schedule, options)
+        ```
+
+          Ten functions take `(schedule, options)`; four
+          (DCMA-6, 7, 12, 13) additionally take `cpm_result`
+          (signature variance verified against origin/main).
+        - Strictly read-only on `schedule` and `cpm_result`
+          (§2.13, §2.17).
+        - Metrics raising any subclass of
+          `app.metrics.exceptions.MetricError`
+          (`MissingCPMResultError`, `InvalidThresholdError`) are
+          caught and surfaced as a fully-constructed
+          `MetricResult` with `severity = Severity.ERROR` (see
+          contract below). Exceptions NOT subclassing
+          `MetricError` MUST propagate — no bare
+          `except Exception:` in the provider.
+
+        **Error-surfacing contract (AM18 INTRODUCES
+        `Severity.ERROR`).** origin/main `Severity` is a three-
+        member `StrEnum` (PASS / WARN / FAIL). AM18 adds a fourth
+        member `Severity.ERROR` — semantics "the metric could not
+        run; this is not a tripwire finding," distinct from FAIL
+        (ran and exceeded threshold). The enum change ships in
+        `app/metrics/base.py` in the Block 1a *code* PR; AM18 is
+        doc-only and edits no `.py` file. An error-state
+        `MetricResult` populates all six required fields
+        (`MetricResult` is `@dataclass(frozen=True, slots=True)`;
+        required fields verified at origin/main: `metric_id`,
+        `metric_name`, `severity`, `threshold`, `numerator`,
+        `denominator`):
+        - `metric_id`: the "DCMA-NN" string.
+        - `metric_name`: canonical name (e.g. DCMA-1 → "Missing
+          Logic", DCMA-14 → "Baseline Execution Index"),
+          sourceable from each module's `_METRIC_NAME` constant /
+          metric-class `metric_name` attribute.
+        - `severity`: `Severity.ERROR`.
+        - `threshold`: a default `ThresholdConfig` from a
+          provider-internal table. NOTE (origin/main reality):
+          metric modules do NOT expose a class-level `threshold`
+          attribute — each `run_*` builds its `ThresholdConfig`
+          inside the function (inline or via a module-private
+          `_threshold_config`). The provider therefore owns the
+          error-state default-threshold table; Block 1a must not
+          add a `threshold` attribute to the metric modules.
+        - `numerator`: 0; `denominator`: 0; `offenders`: `()`;
+          `computed_value`: `None`.
+        - `notes`: `f"Metric {metric_id} could not run:
+          {exception_type}: {message}"`.
+
+        Forbidden in Block 1a: modifying any `app/metrics/`
+        module other than `base.py`'s `Severity` enum; modifying
+        `app/contracts/*`; removing or renaming the existing
+        `app/metrics/dashboard/__init__.py` exports (EXTEND
+        `__all__`, add the import); creating `app/web/views/`;
+        touching `app/web/dashboard_view.py`; adding any web
+        route (all Block 1b scope).
+
+    (b) **Block 1b — Per-metric drill-down + Metric 9 / Metric 14
+        narrative (parser-dependent; DEFERRED behind Milestone
+        14).** Block 1b is GATED on M14: it does not execute
+        until M14 ships a parser-backed `get_active_provider()`
+        that returns a provider exposing the underlying
+        `Schedule` + `CPMResult` to the view layer (the existing
+        `provider.py` docstring already anticipates "the future
+        real provider will own a cache that maps file_id to the
+        parsed Schedule"). origin/main's web layer holds neither
+        a `Schedule` nor a `CPMResult` (verified: no such
+        reference in `app/web/`), so the drill-down cannot render
+        real forensic data until M14 lands.
+
+        When Block 1b executes (post-M14):
+        - Add the drill-down route to
+          `app/web/dashboard_view.py` by extending the EXISTING
+          Blueprint `dashboard_view_bp` (there is no
+          `app/web/routes.py`; the web layer uses Flask
+          Blueprints — verified). Route:
+          `@dashboard_view_bp.get("/dashboard/<file_id>/metric/<metric_key>")`.
+          Validation: `file_id` via the existing 32-hex regex +
+          session-membership lookup (match the existing
+          `dashboard()` handler at `app/web/dashboard_view.py`);
+          `metric_key` must be one of {"DCMA-1", …, "DCMA-14"}
+          else HTTP 400.
+        - `app/web/templates/metric_detail.html` — NEW. Extends
+          `"base.html"` (verified: `dashboard.html` line 1 uses
+          `{% extends "base.html" %}`). Loads
+          `/static/js/classification_toggle.js` via a `<script>`
+          tag — `classification_toggle` is JavaScript, not a
+          Jinja partial (verified: `dashboard.html` line 257
+          loads it as
+          `<script src="/static/js/classification_toggle.js" defer>`).
+          Loads `/static/js/drilldown.js` at end of body.
+        - `app/web/static/js/drilldown.js` — NEW. Tabulator.js
+          handlers, client-side sort / filter, sessionStorage
+          drill-state, zero console errors, vanilla JS, no build
+          step (§2.4).
+        - Metric 9 (DCMA-9, Invalid Dates) and Metric 14
+          (DCMA-14, BEI) narrative — conditional render in
+          `metric_detail.html`. Metric 9 renders the offender
+          list with date-delta phrasing ("forecast date X
+          precedes status date Y") per
+          `dcma-14-point-assessment §4.9` /
+          `forensic-manipulation-patterns §3.2`; Metric 14
+          renders baseline-vs-actual pairing ("baseline-due-by-
+          status-date count N, actual hit count M, BEI = M/N")
+          per `dcma-14-point-assessment §4.14`. Narrative is
+          template-side enrichment, NOT on the M13a dashboard
+          cards.
+        - The §9.1 ledger row "Metric 9 / Metric 14 offender-
+          value narrative enrichment" is deleted at the END of
+          Block 1b (NOT Block 1a). The ledger stays open until
+          the narrative actually ships.
 
     (c) Comparator view — new Python view module
         `app/web/views/comparator_view.py` (or
@@ -1594,46 +1730,90 @@ sourced contradiction must flag it for M11 re-scoring review.
 
     Acceptance criteria (per block):
 
-    BLOCK 1 — Real metrics provider + per-metric drill-down:
+    BLOCK 1a — Real metrics provider + unit tests
+    (parser-independent; ships now against synthetic fixtures):
 
-    1. `RealMetricsProvider.provide(schedule, cpm_result,
-       options)` returns a dict with exactly 14 keys
-       ("metric_01"..."metric_14"), each a `MetricResult`
-       with a valid `Severity` and (where applicable) an
-       offenders list. Mutation-invariance test (per §2.13)
-       asserts `schedule` and `cpm_result` are byte-equal
-       before and after `provide()`.
+    AC 1a-1. `RealMetricsProvider.provide()` returns a dict with
+       exactly the 14 canonical keys "DCMA-1" … "DCMA-14".
 
-    2. A metric raising `MissingCPMResultError` (or any
-       exception declared in `app.metrics.exceptions`) is
-       surfaced as `MetricResult(severity=Severity.ERROR,
-       notes=<message>)`, never re-raised. Test:
+    AC 1a-2. All 14 values are `MetricResult` instances with a
+       valid `Severity` (PASS, WARN, FAIL, or ERROR).
+
+    AC 1a-3. Mutation invariance (§2.13): `schedule` and
+       `cpm_result` are unchanged across `provide()` on a fixture
+       that exercises at least one CPMResult-consuming metric
+       (DCMA-6, 7, 12, or 13). Because `Schedule` is a pydantic
+       `BaseModel` and `CPMResult` is a frozen dataclass, the
+       snapshot uses `schedule.model_dump_json()` for the
+       schedule and `dataclasses.asdict(cpm_result)` for the
+       CPMResult, compared equal before and after. The pattern is
+       inline in the test — no mutation helper exists in
+       `tests/conftest.py` (verified at origin/main).
+
+    AC 1a-4. When a metric raises `MissingCPMResultError` (e.g.
+       DCMA-6 with `cpm_result=None`), `provide()` returns a
+       `MetricResult` with `severity=Severity.ERROR` and `notes`
+       containing the exception message; `provide()` does not
+       re-raise. Test:
        `tests/test_metrics_real_provider.py::test_provider_graceful_error`.
 
-    3. Route `/analyze/<file_id>/metric/<metric_key>` returns
-       HTTP 200 with `metric_detail.html` rendered. Invalid
-       `file_id` returns 404; invalid `metric_key` returns
-       400. Test: `tests/test_web_routes.py::test_metric_detail_routes`.
+    AC 1a-5. When a metric raises an exception that does NOT
+       subclass `MetricError` (e.g. a monkeypatched
+       `RuntimeError`), `provide()` propagates it. Guardrail
+       against AC 1a-4 being misread as "swallow everything".
 
-    4. `metric_detail.html` renders a Tabulator.js table with
-       one row per offender in
-       `MetricResult.offenders`, each row showing UniqueID,
-       name, field value (days per §2.19 for duration fields),
-       and threshold.
+    AC 1a-6. The `Severity` enum has a fourth member `ERROR`
+       alongside PASS / WARN / FAIL; existing PASS / WARN / FAIL
+       semantics are unchanged. No existing metric module emits
+       `Severity.ERROR` (only the provider does) — verifiable by
+       grep: no `Severity.ERROR` in any `app/metrics/<non-base>.py`.
 
-    5. Metric 9 drill-down renders the constraint / invalid-
-       date narrative text from
-       `dcma-14-point-assessment §4.9` /
-       `forensic-manipulation-patterns §3.2`. Metric 14
-       drill-down renders the BEI / baseline-execution
-       narrative text from `dcma-14-point-assessment §4.14`.
-       Narratives are template-side enrichment; the metric
-       modules themselves are unchanged from M7 (closing the
-       §9.1 ledger entry).
+    AC 1a-7. ≥ 85% line coverage on
+       `app/metrics/dashboard/real_provider.py`.
 
-    6. `drilldown.js` attaches Tabulator click handlers with
-       no browser console errors. Sortable, filterable
+    AC 1a-8. No regression vs. the pytest baseline (sandbox:
+       1557 passed, 6 skipped). New tests in
+       `tests/test_metrics_real_provider.py` add to the passed
+       count; the skip count is unchanged.
+
+    BLOCK 1b — Per-metric drill-down + Metric 9 / Metric 14
+    narrative (parser-dependent; DEFERRED behind Milestone 14):
+
+    Block 1b ACs are placeholders, to be re-verified against
+    M14's final parser-cache shape before Block 1b executes. They
+    restate the pre-AM18 Block 1 ACs 3–6 with the route module
+    replaced by `app/web/dashboard_view.py` and the route path by
+    `/dashboard/<file_id>/metric/<metric_key>`.
+
+    AC 1b-1. Route
+       `@dashboard_view_bp.get("/dashboard/<file_id>/metric/<metric_key>")`
+       returns HTTP 200 with `metric_detail.html` rendered.
+       Invalid `file_id` → 404; `metric_key` not in
+       {"DCMA-1" … "DCMA-14"} → 400.
+
+    AC 1b-2. `metric_detail.html` renders a Tabulator.js table
+       with one row per offender in `MetricResult.offenders`,
+       each row showing UniqueID, name, field value (days per
+       §2.19 for duration fields), and threshold.
+
+    AC 1b-3. Metric 9 drill-down renders the invalid-date
+       narrative per `dcma-14-point-assessment §4.9` /
+       `forensic-manipulation-patterns §3.2`; Metric 14 drill-
+       down renders the BEI narrative per
+       `dcma-14-point-assessment §4.14`. Narratives are template-
+       side enrichment; the metric modules are unchanged from M7.
+
+    AC 1b-4. `drilldown.js` attaches Tabulator click handlers
+       with zero browser console errors; sortable / filterable
        columns work without API calls.
+
+    AC 1b-5. `metric_detail.html` extends `"base.html"` and loads
+       `classification_toggle.js` via a `<script>` tag (not a
+       Jinja `{% include %}`).
+
+    AC 1b-6. The §9.1 ledger row "Metric 9 / Metric 14 offender-
+       value narrative enrichment" is removed at the end of
+       Block 1b.
 
     BLOCK 2 — Comparator view + driving-path view:
 
@@ -1698,20 +1878,36 @@ sourced contradiction must flag it for M11 re-scoring review.
 
     File-by-file scope:
 
-    Block 1:
-    - app/metrics/dashboard/__init__.py — NEW. Package marker.
+    Block 1a (provider + tests; parser-independent):
+    - app/metrics/base.py — MODIFIED. `Severity` enum gains an
+      `ERROR` member; PASS / WARN / FAIL untouched.
+    - app/metrics/dashboard/__init__.py — MODIFIED. `__all__`
+      extended with "RealMetricsProvider" + a new import line;
+      existing M13a exports (`MetricsProvider`,
+      `MockMetricsProvider`, `get_active_provider`) unchanged.
+      (NOT "NEW" — the package and its `__init__.py` already
+      exist at origin/main.)
     - app/metrics/dashboard/real_provider.py — NEW.
       `RealMetricsProvider` class.
-    - app/web/routes.py — extended with
-      `/analyze/<file_id>/metric/<metric_key>` route handler.
+    - tests/test_metrics_real_provider.py — NEW. Provider unit
+      tests (14-key DCMA dispatch, mutation invariance, graceful
+      `MetricError` surfacing, non-`MetricError` propagation).
+    - tests/test_metrics_base.py — MODIFIED. Extend the
+      `TestSeverity` test to cover `ERROR` (file exists at
+      origin/main with PASS / WARN / FAIL assertions).
+
+    Block 1b (drill-down; parser-dependent, DEFERRED behind M14):
+    - app/web/dashboard_view.py — MODIFIED. Extend the existing
+      `dashboard_view_bp` Blueprint with
+      `/dashboard/<file_id>/metric/<metric_key>` (no new
+      blueprint; no `app/web/routes.py`; no `app/web/views/`).
     - app/web/templates/metric_detail.html — NEW. Drill-down
-      template with Tabulator.js table; Metric 9 / Metric 14
-      narrative sections.
-    - app/web/static/js/drilldown.js — NEW. Table click
-      handlers and sessionStorage drill-state.
-    - tests/test_metrics_real_provider.py — NEW. Provider
-      unit tests (computation, mutation-invariance, graceful-
-      error).
+      template extending `base.html`; Tabulator.js table; Metric
+      9 / Metric 14 narrative sections; loads
+      `classification_toggle.js` and `drilldown.js` via
+      `<script>`.
+    - app/web/static/js/drilldown.js — NEW. Table click handlers
+      and sessionStorage drill-state.
     - tests/test_web_routes.py — extended with metric_detail
       route tests + narrative assertions.
 
@@ -1753,10 +1949,10 @@ sourced contradiction must flag it for M11 re-scoring review.
 
     - Real-metrics provider: ≥ 85% line coverage on
       `app/metrics/dashboard/real_provider.py`. Mutation-
-      invariance is asserted via `model_dump_json()` hash
-      comparison before / after each `provide()` call (the
-      M6 / M7 pattern; see `tests/conftest.py` fixture
-      helpers).
+      invariance is asserted per AC 1a-3 above: inline in
+      the test (no conftest helper), `model_dump_json()` for
+      `schedule`, `dataclasses.asdict()` for `cpm_result`
+      (frozen dataclass), compared equal before and after.
     - Route tests: every M13b route has at least one happy-
       path test (HTTP 200 + rendered template assertion) and
       at least one negative test (404 / 400 / invalid input).
@@ -1867,6 +2063,84 @@ sourced contradiction must flag it for M11 re-scoring review.
   Block count impact: ADDS Milestone 13b with three blocks.
   Does NOT modify Milestones 1–13a or 14–15. Milestone 13b
   executes after M13a merges and before M14 begins.
+
+  AM18 rationale (doc-only, 2026-05-20):
+
+    Block 1 rewrite. STEP 1 anchor verification on 2026-05-19
+    surfaced six structural divergences between the pre-AM18
+    §2.26 Block 1 text and origin/main: (1) the
+    `app/metrics/dashboard/` package already exists with M13a
+    content, so `real_provider.py` extends it rather than
+    creating it; (2) `Severity` had no `ERROR` member, yet the
+    Block 1 text referenced `Severity.ERROR`; (3) `MetricResult`
+    is a frozen dataclass with six required fields, so an error
+    result must be fully constructed; (4) the web layer holds no
+    `Schedule` / `CPMResult`; (5) there is no `app/web/routes.py`
+    — the web layer uses Flask Blueprints (`dashboard_view_bp`);
+    (6) `classification_toggle` is JavaScript, not a Jinja
+    partial. AM18 rewrites Block 1 against that reality and
+    splits it into Block 1a (parser-independent, ships now) and
+    Block 1b (parser-dependent, deferred behind M14). Verbatim
+    evidence — commands, output, and per-divergence verdicts —
+    is recorded in `docs/audit/AM18-cross-reference-matrix.md`.
+
+    Why `Severity.ERROR` is fidelity-correct. A forensic metric
+    has two failure modes a tool must not conflate: it ran and
+    exceeded its tripwire threshold (FAIL), or it could not run
+    at all (missing `CPMResult`, invalid threshold). Acumen Fuse
+    and SSI both distinguish "metric errored / not computed" from
+    "metric failed". Collapsing can't-run into FAIL would
+    manufacture a tripwire finding the underlying analysis never
+    made. `Severity.ERROR` preserves that distinction. The enum
+    change is implementation; it ships in the Block 1a code PR,
+    not in this doc-only amendment.
+
+    Why Block 1b is deferred to M14. The drill-down renders
+    per-offender forensic evidence, which requires a parsed
+    `Schedule` and a computed `CPMResult`. origin/main's web
+    layer has neither — `get_active_provider()` is hardcoded to
+    `MockMetricsProvider`, and the real parser is M14 territory.
+    Shipping a drill-down wired to mock output would render
+    theatrical numbers to a forensic analyst, violating the
+    fidelity-first principle. Block 1b therefore waits for M14 to
+    land a parser-backed provider exposing a real `Schedule` +
+    `CPMResult`.
+
+    Drift surfaced for AM19+ (NOT fixed here). AM18's sweep of
+    §2.27, M14, and M15 found one MATERIAL-DRIFT section:
+    **§2.27 (M-Export)** asserts file names are read from
+    `Schedule.source_file_name` "(contract field already present
+    by M13b)" (AC 8), but no `source_file_name` attribute exists
+    on `Schedule` — or anywhere in `app/` — at origin/main;
+    `Schedule` exposes `name`. §2.27 AC 8 needs an AM19+
+    correction (add the field in code, or cite the actual
+    source-of-truth for file names). M14 and the cross-reference
+    sweep returned MINOR DRIFT only — M14: the "synthetic
+    `ScheduleData` factory" wording names a type that does not
+    exist (the model is `Schedule`; this is a doc-wide shorthand
+    also used in §7.2 / §7.4). M15: `ClientUnavailable` is named
+    in the inference-backend contract but exists nowhere in
+    `app/` and is absent from M15's file-by-file scope, and the
+    AM16 disambiguation note cites Milestone 14 at "§5 / line
+    ≈2742" while M14 is at line 3963. AM18 also surfaced residual
+    drift inside §2.26 itself: the PRESERVED Block 2 / Block 3
+    file-by-file scope still prescribes `app/web/routes.py` and
+    `app/web/views/` (the Divergence-5 pattern Block 1 corrected)
+    and §2.26 item (c) attributes `ComparatorResult` to
+    `app/engine/comparator.py` rather than its definition site
+    `app/engine/delta.py`, both recorded in
+    `docs/audit/AM18-cross-reference-matrix.md` (§7 "Residual
+    §2.26 drift" and §8 closing note) and deferred to AM19+. Per
+    the AM18 scope boundary these are surfaced here and in the
+    matrix file; fixes ship in AM19+.
+
+    Execution sequence. M13b Block 1a (provider + tests +
+    `Severity.ERROR` enum change) executes immediately after AM18
+    merges. M13b Blocks 2 and 3 (comparator / driving-path views,
+    manipulation views) remain as originally scoped and consume
+    `RealMetricsProvider` output. M13b Block 1b is parked behind
+    M14, which then unblocks it. The M-Export sequence
+    (Block 1 → 2 → 3, §2.27) starts after M15.
 
 ---
 
