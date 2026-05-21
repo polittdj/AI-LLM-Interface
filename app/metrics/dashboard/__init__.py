@@ -16,13 +16,19 @@ Public entrypoints:
   for Block 2 UI verification.
 * :func:`get_active_provider` — module-level resolver consumed by the
   view layer; tests override via monkeypatch.
+* :class:`RealMetricsProvider` — parser-independent dispatcher (M13b
+  Block 1a) that runs all 14 DCMA metrics over a constructed Schedule
+  plus optional CPMResult. Distinct from the :class:`MetricsProvider`
+  Protocol surface; the two coexist.
 """
 
 from app.metrics.dashboard.mock_provider import MockMetricsProvider
 from app.metrics.dashboard.provider import MetricsProvider, get_active_provider
+from app.metrics.dashboard.real_provider import RealMetricsProvider
 
 __all__ = [
     "MetricsProvider",
     "MockMetricsProvider",
     "get_active_provider",
+    "RealMetricsProvider",
 ]
