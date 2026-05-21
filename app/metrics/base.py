@@ -40,16 +40,26 @@ from app.models.schedule import Schedule
 
 
 class Severity(StrEnum):
-    """Three-state severity ordering used by every metric.
+    """Severity tiers used by every metric.
 
-    The values match the BUILD-PLAN §5 M5 deliverable ("Severity
-    enum (PASS/WARN/FAIL)") and are stringly-typed so they survive
-    JSON/JSONLines export without bespoke encoders.
+    The first three values match the BUILD-PLAN §5 M5 deliverable
+    ("Severity enum (PASS/WARN/FAIL)") and are stringly-typed so they
+    survive JSON/JSONLines export without bespoke encoders.
+
+    PASS / WARN / FAIL = metric ran and produced a finding at that
+    threshold tier. ERROR = metric could not run (raised a declared
+    MetricError); the result is not a tripwire finding. Per AM18
+    §2.26, ERROR is emitted only by the dashboard dispatch provider
+    (``app.metrics.dashboard.real_provider``) when it surfaces a
+    declared :class:`~app.metrics.exceptions.MetricError` as a
+    result rather than re-raising — no individual metric module
+    emits it.
     """
 
     PASS = "PASS"
     WARN = "WARN"
     FAIL = "FAIL"
+    ERROR = "ERROR"
 
 
 @dataclass(frozen=True, slots=True)
