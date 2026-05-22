@@ -2142,6 +2142,53 @@ sourced contradiction must flag it for M11 re-scoring review.
     M14, which then unblocks it. The M-Export sequence
     (Block 1 → 2 → 3, §2.27) starts after M15.
 
+  AM19 rationale (doc-only, 2026-05-22):
+    MetricSeverity.ERROR bridge. M13b Block 1a shipped the engine-side
+    `Severity.ERROR` member (§2.26 AC 1a-6), the canonical "metric
+    could not run" state surfaced by `real_provider` per the §2.26
+    error-surfacing contract. The dashboard contract
+    (`app.contracts.dashboard_metrics.MetricSeverity`) has only four
+    members (PASS / WARN / FAIL / NOT_APPLICABLE) and `MetricCard` is a
+    strict, frozen pydantic model that rejects unknown values. With no
+    `ERROR` tier on the contract side, the first ERROR result reaching
+    the card layer raises a validation error — the M14 Block 1 end-to-
+    end test trips on it. AM19 adds a fifth contract member
+    `ERROR = "error"` and a name-based converter so the engine state
+    survives to the UI.
+    Why parity, not collapse. The discarded alternative folded
+    `Severity.ERROR` into the existing `MetricSeverity.NOT_APPLICABLE`
+    tier. That destroys the §2.26 forensic signal at the UI: an analyst
+    could no longer distinguish "the metric crashed" (ERROR) from "the
+    metric had no applicable input" (NOT_APPLICABLE). Acumen Fuse and
+    SSI both keep errored / not-computed distinct from did-not-apply;
+    collapsing them manufactures a clean "N/A" the underlying analysis
+    never produced. Parity preserves the distinction.
+    Why name-based, not value-based. `Severity` values are uppercase
+    (`"PASS"` … `"ERROR"`); `MetricSeverity` values are lowercase
+    (`"pass"` … `"error"`). A `.value`-equality converter would map
+    nothing and fail silently. The converter maps by member name:
+    PASS→PASS, WARN→WARN, FAIL→FAIL, ERROR→ERROR.
+    Where the code lands. AM19 is doc-only. The contract member, the
+    converter (`app/metrics/dashboard/severity_bridge.py`), the
+    exhaustiveness + explicit-mapping tests
+    (`tests/test_severity_bridge.py`), and the renderer ERROR tier
+    (`dashboard.css` vars/classes + `dashboard.html` conditional) all
+    ship in the M14 Block 1 code PR that satisfies the new AC 3. The AC
+    renumber (former Block 2/3 ACs 3–7 become 4–8) is documented in
+    `docs/audit/AM19-cross-reference-matrix.md`.
+    Drift NOT addressed here (re-deferred to AM20+). AM18's rationale
+    parked five items on "AM19+"; AM19 is bridge-only and re-defers all
+    five: §2.27 AC 8's nonexistent `Schedule.source_file_name`
+    (MATERIAL; `Schedule` exposes `name`); the M14 "synthetic
+    `ScheduleData`" shorthand naming a type that does not exist (the
+    model is `Schedule`); M15's `ClientUnavailable` named but absent
+    from `app/`; the AM16 stale citation of M14 at "§5 / line ≈2742"
+    (M14 sits near line 3963); and §2.26's own residual
+    `app/web/routes.py` / `app/web/views/` scope plus the
+    `ComparatorResult` → `app/engine/comparator.py` mis-attribution
+    (definition site is `app/engine/delta.py`). These re-defer to
+    AM20+ and are listed in `docs/audit/AM19-cross-reference-matrix.md`.
+
 ---
 
 ## 2.27 M-Export — Forensic report exports: DOCX, XLSX, PDF (build-fresh)
@@ -4001,27 +4048,47 @@ Block 1 — Conftest factory + end-to-end test:
    per `cui-compliance-constraints §2e`.
 2. The always-100 manipulation bug regression test lives here or in
    Milestone 11 and is run in CI.
+3. The dashboard contract bridges the engine-side error state to the
+   card layer. `app.contracts.dashboard_metrics.MetricSeverity` gains a
+   fifth member `ERROR = "error"` (lowercase value, matching its
+   siblings). A name-based converter
+   `severity_to_metric_severity(Severity) -> MetricSeverity` lives at
+   `app/metrics/dashboard/severity_bridge.py`, mapping PASS→PASS,
+   WARN→WARN, FAIL→FAIL, ERROR→ERROR by member name — not by `.value`
+   (`Severity` values are uppercase, `MetricSeverity` values are
+   lowercase, so a value-equality bridge would silently map nothing).
+   `tests/test_severity_bridge.py` parametrizes over `list(Severity)`
+   and asserts every member maps to a valid `MetricSeverity`, plus an
+   explicit-mapping test asserting the four equalities. The renderer
+   gains an ERROR tier: `dashboard.css` adds `--color-severity-error-bg`
+   / `--color-severity-error-fg`, `.severity-badge--error`, and a
+   `.metric-card--error` border-left rule; `dashboard.html` extends the
+   `card.severity.value` conditional that already branches on
+   `"not_applicable"` to also handle `"error"`. Engine-side
+   `Severity.ERROR` already shipped in M13b Block 1a (§2.26 AC 1a-6);
+   this AC adds only the contract-side mirror, converter, and renderer.
+   Added by AM19 (doc-only); the code lands in this Block 1 PR.
 
 Block 2 — CI hardening: mypy + ruff format + sweep:
 
-3. Regression tests referenced in every prior milestone's "Test
+4. Regression tests referenced in every prior milestone's "Test
    strategy" section exist and are named consistently
    (`tests/test_*_regression.py` or similar).
-4. CI workflow runs on every push and every PR; a red run blocks
+5. CI workflow runs on every push and every PR; a red run blocks
    merge (configured in branch protection rules, if available, or
    enforced by review discipline). The workflow runs `ruff` lint,
    `mypy` (skipping `win32com` on non-Windows), and pytest with
    coverage per the Deliverables paragraph.
-5. Coverage report is uploaded as a CI artifact; thresholds above are
+6. Coverage report is uploaded as a CI artifact; thresholds above are
    advisory in Phase 1, enforced in a later phase.
 
 Block 3 — Calendar default flip + fixture sweep:
 
-6. `CPMOptions.auto_synthesize_calendar` default flips from `True`
+7. `CPMOptions.auto_synthesize_calendar` default flips from `True`
    to `False`. (Sourced verbatim from the §9.1 "Post-M14 cleanup
    session" Item column pre-AM17:
    "`CPMOptions.auto_synthesize_calendar` default flip T→F".)
-7. Existing M4 / M5 / M6 fixtures carry explicit calendars after the
+8. Existing M4 / M5 / M6 fixtures carry explicit calendars after the
    wide fixture sweep so the new default does not regress any prior-
    milestone tests. (Sourced verbatim from the §9.1 "Post-M14 cleanup
    session" Reason column pre-AM17: "Existing M6 fixtures do not
