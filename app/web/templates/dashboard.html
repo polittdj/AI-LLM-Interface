@@ -201,6 +201,8 @@
               aria-label="Status: {{ card.severity.value | replace('_', ' ') }}">
           {% if card.severity.value == "not_applicable" %}
             N/A
+          {% elif card.severity.value == "error" %}
+            ERROR
           {% else %}
             {{ card.severity.value | upper }}
           {% endif %}
