@@ -69,6 +69,7 @@ class MetricSeverity(StrEnum):
     WARN = "warn"
     FAIL = "fail"
     NOT_APPLICABLE = "not_applicable"
+    ERROR = "error"
 
 
 class MetricCategory(StrEnum):

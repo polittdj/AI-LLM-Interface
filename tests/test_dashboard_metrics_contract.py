@@ -96,6 +96,7 @@ def test_metric_severity_members() -> None:
         "warn",
         "fail",
         "not_applicable",
+        "error",
     }
 
 
