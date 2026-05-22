@@ -30,6 +30,8 @@
   --color-severity-fail-fg: #8a0014;
   --color-severity-na-bg: #ececec;
   --color-severity-na-fg: #444444;
+  --color-severity-error-bg: #f0e6ee;
+  --color-severity-error-fg: #4a2545;
   --color-mock-banner-bg: #fff3b0;
   --color-mock-banner-fg: #4d3a00;
   --color-mock-banner-border: #c79100;
@@ -199,6 +201,10 @@
   border-left-color: var(--color-severity-na-fg);
 }
 
+.metric-card--error {
+  border-left-color: var(--color-severity-error-fg);
+}
+
 .card-name {
   margin: 0 0 var(--space-sm) 0;
   font-size: 1rem;
@@ -242,6 +248,11 @@
 .severity-badge--not_applicable {
   color: var(--color-severity-na-fg);
   background-color: var(--color-severity-na-bg);
+}
+
+.severity-badge--error {
+  color: var(--color-severity-error-fg);
+  background-color: var(--color-severity-error-bg);
 }
 
 .card-thresholds {

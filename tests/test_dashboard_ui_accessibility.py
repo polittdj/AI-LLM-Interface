@@ -342,6 +342,8 @@ def test_color_token_presence_check_on_dashboard_css() -> None:
         "--color-severity-fail-fg:",
         "--color-severity-na-bg:",
         "--color-severity-na-fg:",
+        "--color-severity-error-bg:",
+        "--color-severity-error-fg:",
     )
     for token in required_tokens:
         assert token in text, f"missing CSS token: {token}"
