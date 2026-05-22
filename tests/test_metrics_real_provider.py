@@ -181,11 +181,16 @@ def test_no_severity_error_in_metric_modules() -> None:
 
     Freezes the invariant: no individual metric module may emit
     Severity.ERROR. Walks app/metrics/ recursively.
+
+    severity_bridge.py is permitted because it CONSUMES Severity.ERROR
+    as a mapping key (engine→contract bridge) and never emits it; the
+    invariant pins the sole EMITTER (real_provider.py).
     """
     metrics_root = pathlib.Path(__file__).resolve().parents[1] / "app" / "metrics"
     allowed = {
         metrics_root / "base.py",
         metrics_root / "dashboard" / "real_provider.py",
+        metrics_root / "dashboard" / "severity_bridge.py",
     }
     offenders = [
         str(path)
