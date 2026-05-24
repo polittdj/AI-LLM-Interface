@@ -18,19 +18,27 @@ of tokens, each token being:
 * ``sign`` is ``+`` or ``-``. ``-`` is a "lead" (Gotcha 5; DCMA
   Metric 2 forensic signal).
 * ``lag_number`` is the lag magnitude (integer or decimal).
-* ``unit`` (optional, default ``"d"``) is one of:
+* ``unit`` (optional, default ``"d"``) names the lag unit. MS Project
+  renders it as a terse code *or* as a full / abbreviated English word
+  in the live Predecessors column; every spelling below
+  (case-insensitive, singular or plural) normalizes to one canonical
+  code:
 
-  * ``m`` — minutes
-  * ``h`` — hours
-  * ``d`` — working days
-  * ``w`` — working weeks
-  * ``mo`` — working months (treated as 20 working days)
-  * ``em``, ``eh``, ``ed``, ``ew``, ``emo`` — *elapsed* units
-    (calendar units, 24 h/day, 7 d/week)
+  * ``m`` — minutes (``m``, ``min``, ``mins``, ``minute``, ``minutes``)
+  * ``h`` — hours (``h``, ``hr``, ``hrs``, ``hour``, ``hours``)
+  * ``d`` — working days (``d``, ``day``, ``days``)
+  * ``w`` — working weeks (``w``, ``wk``, ``wks``, ``week``, ``weeks``)
+  * ``mo`` — working months, 20 working days (``mo``, ``mon``,
+    ``mons``, ``month``, ``months``)
+  * ``em``, ``eh``, ``ed``, ``ew``, ``emo`` — *elapsed* units (calendar
+    units, 24 h/day, 7 d/week); each accepts the matching word forms
+    prefixed with ``e`` (e.g. ``eday`` / ``edays``, ``eweek`` /
+    ``eweeks``).
 
   Working units use the project default calendar's ``hours_per_day``
   and ``working_days_per_week`` because that is what MS Project does
-  when it renders the column.
+  when it renders the column. An unrecognized unit word raises
+  :class:`CorruptScheduleError` (fail-fast, parser gotcha P5).
 
 The parser is pure: no I/O, no COM, no win32com. It is unit-tested
 on Linux CI per AC A2.
@@ -66,7 +74,11 @@ _TOKEN_PATTERN: Final[re.Pattern[str]] = re.compile(
     (?:
         (?P<sign>[+-])\s*
         (?P<num>\d+(?:\.\d+)?)\s*
-        (?P<unit>emo|em|eh|ed|ew|mo|m|h|d|w)?
+        # Any alphabetic run. MS Project renders lag units as English
+        # words ("1 day", "2 wks") as well as terse codes; the exact
+        # spelling is validated and normalized against
+        # _UNIT_NORMALIZATION after the match (fail-fast on unknowns).
+        (?P<unit>[A-Za-z]+)?
     )?
     \s*$
     """,
@@ -109,6 +121,27 @@ class CalendarUnits:
 # ---------------------------------------------------------------------------
 # Unit conversion
 # ---------------------------------------------------------------------------
+
+# MS Project renders lag units as full or abbreviated English words in
+# the live Predecessors column ("1 day", "5 days", "2 wks", "3 mons"),
+# not only the terse codes the column also accepts. Every recognized
+# spelling (lowercased) maps to one of the canonical codes that
+# :func:`_lag_to_minutes` already understands. Unknown spellings fall
+# through to the fail-fast path in :func:`parse_predecessor_string`.
+_UNIT_NORMALIZATION: Final[dict[str, str]] = {
+    # working units
+    "m": "m", "min": "m", "mins": "m", "minute": "m", "minutes": "m",
+    "h": "h", "hr": "h", "hrs": "h", "hour": "h", "hours": "h",
+    "d": "d", "day": "d", "days": "d",
+    "w": "w", "wk": "w", "wks": "w", "week": "w", "weeks": "w",
+    "mo": "mo", "mon": "mo", "mons": "mo", "month": "mo", "months": "mo",
+    # elapsed units (24 h/day, 7 d/week)
+    "em": "em", "emin": "em", "emins": "em", "eminute": "em", "eminutes": "em",
+    "eh": "eh", "ehr": "eh", "ehrs": "eh", "ehour": "eh", "ehours": "eh",
+    "ed": "ed", "eday": "ed", "edays": "ed",
+    "ew": "ew", "ewk": "ew", "ewks": "ew", "eweek": "ew", "eweeks": "ew",
+    "emo": "emo", "emon": "emo", "emons": "emo", "emonth": "emo", "emonths": "emo",
+}
 
 
 def _lag_to_minutes(value: float, unit: str | None, units: CalendarUnits) -> int:
@@ -225,6 +258,13 @@ def parse_predecessor_string(
         sign = match.group("sign")
         num = match.group("num")
         unit = match.group("unit")
+        if unit is not None:
+            canonical = _UNIT_NORMALIZATION.get(unit.lower())
+            if canonical is None:
+                raise CorruptScheduleError(
+                    f"unparseable predecessor token: {cleaned!r}"
+                )
+            unit = canonical
         if num is None:
             lag_minutes = 0
         else:
