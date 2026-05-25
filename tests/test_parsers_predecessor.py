@@ -321,3 +321,126 @@ class TestMoreLagUnits:
         )
         # 30 * 24 * 60 = 43200
         assert rels[0].lag_minutes == 43200
+
+
+# An id_map covering the Task IDs referenced by the full-word lag
+# tokens below. These tokens are taken from live MS Project
+# Predecessors columns, where lag units render as English words
+# ("+1 day", "+5 days", "2 wks", "3 mons") rather than the terse
+# codes every earlier test fed in.
+WORD_FORM_ID_MAP = {
+    2: 200,
+    4: 400,
+    5: 4217,
+    7: 700,
+    8: 800,
+    9: 900,
+    11: 1100,
+    27: 2700,
+    30: 3000,
+}
+
+
+class TestFullWordLagUnits:
+    """MS Project renders lag units as full/abbreviated English words
+    in the real Predecessors column. With the default Standard
+    calendar (8h day, 5d week) one working day is 480 minutes.
+    """
+
+    def test_full_word_day_singular_ff(self) -> None:
+        rels = parse_predecessor_string(
+            "27FF+1 day", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert len(rels) == 1
+        r = rels[0]
+        assert r.predecessor_unique_id == 2700
+        assert r.relation_type is RelationType.FF
+        assert r.lag_minutes == 480
+
+    def test_full_word_days_plural_fs(self) -> None:
+        rels = parse_predecessor_string(
+            "30FS+5 days", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert len(rels) == 1
+        assert rels[0].relation_type is RelationType.FS
+        assert rels[0].lag_minutes == 2400  # 5 * 480
+
+    def test_abbrev_weeks_ss(self) -> None:
+        rels = parse_predecessor_string(
+            "5SS+2 wks", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert rels[0].relation_type is RelationType.SS
+        assert rels[0].lag_minutes == 4800  # 2 weeks * 5 * 480
+
+    def test_full_word_day_lead(self) -> None:
+        rels = parse_predecessor_string(
+            "9FS-1 day", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert rels[0].lag_minutes == -480
+
+    def test_abbrev_months_fs_default(self) -> None:
+        rels = parse_predecessor_string(
+            "11+3 mons", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert rels[0].relation_type is RelationType.FS
+        assert rels[0].lag_minutes == 28800  # 3 * 20 * 480
+
+    def test_full_word_elapsed_days(self) -> None:
+        rels = parse_predecessor_string(
+            "4FS+2 edays", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert rels[0].lag_minutes == 2880  # 2 * 24 * 60
+
+
+class TestTerseUnitsNoRegression:
+    """The terse/elapsed grammar, FS default, and lead sign must be
+    unchanged by the full-word widening.
+    """
+
+    def test_terse_days(self) -> None:
+        rels = parse_predecessor_string(
+            "2FS+3d", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert rels[0].relation_type is RelationType.FS
+        assert rels[0].lag_minutes == 1440
+
+    def test_terse_week_lead(self) -> None:
+        rels = parse_predecessor_string(
+            "4SS-1w", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert rels[0].relation_type is RelationType.SS
+        assert rels[0].lag_minutes == -2400
+
+    def test_terse_month(self) -> None:
+        rels = parse_predecessor_string(
+            "5FF+1mo", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert rels[0].relation_type is RelationType.FF
+        assert rels[0].lag_minutes == 9600
+
+    def test_bare_id_fs_zero_lag(self) -> None:
+        rels = parse_predecessor_string(
+            "7", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert rels[0].relation_type is RelationType.FS
+        assert rels[0].lag_minutes == 0
+
+    def test_empty_string_returns_empty(self) -> None:
+        rels = parse_predecessor_string(
+            "", successor_unique_id=999, id_map=WORD_FORM_ID_MAP
+        )
+        assert rels == []
+
+
+class TestUnknownWordUnitFailsFast:
+    """Widening the grammar must not turn it into a catch-all — a
+    genuinely unknown unit word still fails fast.
+    """
+
+    def test_unknown_word_unit_raises(self) -> None:
+        with pytest.raises(CorruptScheduleError):
+            parse_predecessor_string(
+                "8FS+1 fortnight",
+                successor_unique_id=999,
+                id_map=WORD_FORM_ID_MAP,
+            )
