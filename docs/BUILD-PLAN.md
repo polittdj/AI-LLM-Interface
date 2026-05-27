@@ -2750,7 +2750,57 @@ sourced contradiction must flag it for M11 re-scoring review.
       promise recorded)
 
 ---
+## 2.28 Amendment AM20 — M4 AC1 reconciliation: synthetic-substitute disclosure + comparison-scope extension flag (doc-only)
 
+**Date:** 2026-05-27
+
+**Type:** Doc-only
+
+**Preceded by:** AM19 (PR #65, commit fd2165f). AM19 deferred five drift items to "AM20+" tracked in `docs/audit/AM19-cross-reference-matrix.md`; "AM20+" is read here as "AM20 or later" — a deferral pool, not a name lock (consistent with AM18→AM19's prior use of "AM19+"). AM20 addresses an M4 AC 1 doc-drift surfaced during the PR #69 post-merge characterization (2026-05-27, three read-only passes); the five AM19-deferred items remain tracked in the AM19 cross-reference matrix and are intended for subsequent amendments.
+
+**Changes:**
+
+Two clarifications to Milestone 4 — CPM engine, both attached to existing M4 AC 1 in `docs/BUILD-PLAN.md`. AC 1 text itself is preserved verbatim; a single cross-reference annotation is added at the end of AC 1 pointing readers to this amendment (see "Cross-reference annotation" below).
+
+1. **De-facto-substitute disclosure.** AC 1 literally specifies a synthetic 20-task schedule validated against MS Project's `Critical` flag task-for-task. No 20-task test exists in the repository. Active synthetic coverage is `tests/test_engine_cpm_status_aware.py:112` (`test_status_aware_critical_path_excludes_completed_tasks`), a 5-task flat Finish-to-Start chain that compares `compute_cpm(schedule).critical_path_uids` directly against `{t.unique_id for t in tasks if t.is_critical_from_msp}`. The literal task-for-task probe against a real (non-synthetic) schedule is deferred to on-workstation MS Project–required verification per `app/engine/README.md` L122–127 and BUILD-PLAN §7. AM20 records this state; it does NOT retire the aspirational 20-task criterion.
+
+2. **Comparison-scope extension flag.** `app/engine/critical_scope.py` (introduced in PR #69, commit 96b718d) defines `scope_critical_to_leaf_incomplete`, which narrows a previously-computed `critical_path_uids` set to UIDs whose `Task` is both `is_summary = False` AND `percent_complete < 100.0`. This is a **tool-original comparison-scoping extension**, not a parity restatement of the cited `driving-slack-and-paths` skill §4 contract. §4 (`.claude/skills/driving-slack-and-paths/SKILL.md` L95–107) specifies whole-schedule scope — "Run a **forward pass** and a **backward pass** on the full extracted schedule network" (L99) — and is silent on leaf/summary/rollup: the words "leaf", "summary", and "rollup" do not appear anywhere in §4. The module itself names the summary exclusion as "the genuinely new behavior here" (`app/engine/critical_scope.py` module docstring, L12). Per the Fidelity Promise (tool-original extensions must be flagged as extensions, not claimed as parity), AM20 records the following bindings:
+
+   - `CPMResult.critical_path_uids` (the engine output, produced by `app/engine/cpm.py`) remains the §4 whole-schedule parity surface. AC 1's "task-for-task" claim attaches to this surface, not to any leaf-scoped view of it.
+   - `scope_critical_to_leaf_incomplete` (`app/engine/critical_scope.py`) is a downstream COMPARISON scoper applied AFTER the engine has produced `critical_path_uids`. It is NOT engine output and its result is NOT a parity claim against MSP. Its `is_summary = False` clause is the tool-original extension; its `percent_complete < 100.0` clause is redundant with `app/engine/cpm.py` L513 and is a defensive-redundant guard, not a new behavior.
+   - The future `validate_against_msp` real-file harness (deferred per `app/engine/README.md` L122–127 and BUILD-PLAN §7) MUST, when implemented and run, report BOTH the whole-schedule task-for-task match against MSP's `Critical` flag AND the leaf-incomplete-scoped match. Reporting only the leaf-scoped match would silently substitute the tool-original comparison view for the §4 parity claim. The whole-schedule match is the parity surface; the leaf-incomplete match is the comparison-view extension; both must be visible to the reader of the harness output.
+
+**Cross-reference annotation added to AC 1:**
+
+After AC 1's closing line (`If they disagree, the test fails.`), at AC 1's existing indentation:
+
+   (See §2.28 Amendment AM20 for the de-facto-substitute disclosure and comparison-scope extension flag.)
+
+**Motivation:**
+
+Two fidelity-discipline gaps surfaced during the PR #69 post-merge read-only characterization (2026-05-27, three passes):
+
+(a) **AC 1 doc-drift.** The literal criterion implies an active 20-task synthetic test; none exists. A reader of BUILD-PLAN would reasonably believe AC 1 is closed by a specific test that the repository does not contain. The 5-task substitute closes a related-but-narrower property (status-aware critical-path filtering excludes completed tasks), not the full literal AC 1. The aspirational text is preserved; the substitute is disclosed.
+
+(b) **Extension-vs-parity confusion.** The PR #69 fidelity-probe finding ("LEAF MATCH True 41/41, 37/37" on Project2 and Project5 .mpp files) is a partial fidelity claim. A whole-schedule task-for-task comparison would also include MSP's `Critical` flag on summary tasks (which MSP rolls up from its children-critical logic). Whether `critical_path_uids` matches MSP on summary tasks is currently unverified. Calling the leaf-scoped match "parity" — or letting `scope_critical_to_leaf_incomplete` stand as if it were §4 — would substitute a tool-original extension for the §4 parity claim and violate the Fidelity Promise.
+
+**Open item explicitly NOT resolved by AM20 (deferred to a subsequent amendment + workstation probe):** the **summary-fidelity verdict** — whether `CPMResult.critical_path_uids`, taken whole-schedule, matches MSP's `Critical` flag on summary tasks. Resolution requires extending the existing fidelity probe against the same Project2/Project5 .mpp files to compare the full whole-schedule critical sets (engine output ↔ MSP `Critical` flag, summaries included) and reporting any divergence. This is a separate single-concept amendment + workstation probe, to be drafted after the data is collected. Until resolved, the §4 parity claim attached to `critical_path_uids` is asserted at the leaf level (empirically validated, PR #69 fidelity probe) and unverified at the summary level.
+
+**Authority:** `.claude/skills/driving-slack-and-paths/SKILL.md` §4 L99 (whole-schedule scope: "the full extracted schedule network"); §4 L102 (MSP-validation requirement, no scope carve-out). Fidelity Promise: tool-original extensions flagged as extensions, not claimed as parity.
+
+**Block count impact:** None. Doc-only amendment. No code, no test, no AC-numbering change. Milestone 4 AC count unchanged.
+
+**Refs:**
+
+- PR #69 (squash commit 96b718d) — introduced `scope_critical_to_leaf_incomplete`.
+- `app/engine/critical_scope.py` — the comparison scoper; module docstring L12 self-flags as "the genuinely new behavior here".
+- `app/engine/cpm.py` L513 — the whole-schedule critical-path keep-condition `(ts_min <= 0) and (t.percent_complete < 100.0)` owned by `compute_cpm`.
+- `tests/test_engine_cpm_status_aware.py:112` — active 5-task substitute (`test_status_aware_critical_path_excludes_completed_tasks`).
+- `app/engine/README.md` L122–127 — real-file MSP-validation deferral.
+- `.claude/skills/driving-slack-and-paths/SKILL.md` L95–107 — §4 cited by AC 1.
+- `docs/BUILD-PLAN.md` M4 AC 1 (the synthetic 20-task task-for-task criterion against MS Project's `Critical` flag) — original criterion body preserved verbatim by this amendment; one cross-reference annotation appended.
+
+---
 ## 3. Starting State
 
 ### 3.1 Greenfield wipe
@@ -3071,6 +3121,7 @@ non-cyclic subgraph gets best-effort numbers. Immutable inputs —
    engine's critical-path output matches MS Project's own `Critical`
    flag task-for-task (`driving-slack-and-paths §4` MSP-validation
    requirement). If they disagree, the test fails.
+   (See §2.28 Amendment AM20 for the de-facto-substitute disclosure and comparison-scope extension flag.)
 2. Driving slack per relationship type returns the SSI worked-example
    values from `driving-slack-and-paths §2.4`: Pred 2 (FS → Pred 3,
    lag 0) DS = 2; Pred 1 (SS → Pred 2, lag 0) DS = 4.
