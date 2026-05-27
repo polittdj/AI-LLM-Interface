@@ -3133,7 +3133,7 @@ non-cyclic subgraph gets best-effort numbers. Immutable inputs —
 5. A schedule with a self-referential cycle does not crash; the cycle
    UIDs are listed in `cycles_detected` and non-cyclic tasks receive
    float values.
-7. No mutation of input `ScheduleData` — `model_copy` is used for the
+6. No mutation of input `ScheduleData` — `model_copy` is used for the
    +600-day probe needed by DCMA CPT (Milestone 7).
 
 **Test strategy.** Unit tests per relationship type, per constraint
