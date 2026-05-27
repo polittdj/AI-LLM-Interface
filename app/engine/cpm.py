@@ -503,7 +503,14 @@ def _build_task_results(
         else:
             fs_min = ts_min
 
-        on_critical = ts_min <= 0
+        # M4 AC1: classify membership to match MS Project's own Critical
+        # flag, which excludes completed tasks (BUILD-PLAN §5 Milestone 4;
+        # driving-slack-and-paths §4). A finished task can no longer drive
+        # the project finish, so MSP drops it from the critical path even
+        # at zero/negative total slack. ts_min and the ES/EF/LS/LF dates are
+        # untouched — completed tasks still propagate their finish to
+        # successors; only critical-path membership changes here.
+        on_critical = (ts_min <= 0) and (t.percent_complete < 100.0)
         on_near = (not on_critical) and (0 < ts_min <= near_crit_min)
 
         out[uid] = TaskCPMResult(
