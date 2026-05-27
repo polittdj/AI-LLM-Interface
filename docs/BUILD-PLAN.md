@@ -2760,7 +2760,7 @@ sourced contradiction must flag it for M11 re-scoring review.
 
 **Changes:**
 
-Two clarifications to Milestone 4 — CPM engine, both attached to existing AC 1 (`docs/BUILD-PLAN.md` L3070–3073). AC 1 text itself is preserved verbatim; a single cross-reference annotation is added at the end of AC 1 pointing readers to this amendment (see "Cross-reference annotation" below).
+Two clarifications to Milestone 4 — CPM engine, both attached to existing M4 AC 1 in `docs/BUILD-PLAN.md`. AC 1 text itself is preserved verbatim; a single cross-reference annotation is added at the end of AC 1 pointing readers to this amendment (see "Cross-reference annotation" below).
 
 1. **De-facto-substitute disclosure.** AC 1 literally specifies a synthetic 20-task schedule validated against MS Project's `Critical` flag task-for-task. No 20-task test exists in the repository. Active synthetic coverage is `tests/test_engine_cpm_status_aware.py:112` (`test_status_aware_critical_path_excludes_completed_tasks`), a 5-task flat Finish-to-Start chain that compares `compute_cpm(schedule).critical_path_uids` directly against `{t.unique_id for t in tasks if t.is_critical_from_msp}`. The literal task-for-task probe against a real (non-synthetic) schedule is deferred to on-workstation MS Project–required verification per `app/engine/README.md` L122–127 and BUILD-PLAN §7. AM20 records this state; it does NOT retire the aspirational 20-task criterion.
 
@@ -2772,7 +2772,7 @@ Two clarifications to Milestone 4 — CPM engine, both attached to existing AC 1
 
 **Cross-reference annotation added to AC 1:**
 
-After `docs/BUILD-PLAN.md` L3073 (end of AC 1 as currently written), at AC 1's existing indentation, insert one line:
+After AC 1's closing line (`If they disagree, the test fails.`), at AC 1's existing indentation:
 
    (See §2.28 Amendment AM20 for the de-facto-substitute disclosure and comparison-scope extension flag.)
 
@@ -2798,7 +2798,7 @@ Two fidelity-discipline gaps surfaced during the PR #69 post-merge read-only cha
 - `tests/test_engine_cpm_status_aware.py:112` — active 5-task substitute (`test_status_aware_critical_path_excludes_completed_tasks`).
 - `app/engine/README.md` L122–127 — real-file MSP-validation deferral.
 - `.claude/skills/driving-slack-and-paths/SKILL.md` L95–107 — §4 cited by AC 1.
-- `docs/BUILD-PLAN.md` L3070–3073 — M4 AC 1 literal text (preserved unchanged by this amendment).
+- `docs/BUILD-PLAN.md` M4 AC 1 (the synthetic 20-task task-for-task criterion against MS Project's `Critical` flag) — original criterion body preserved verbatim by this amendment; one cross-reference annotation appended.
 
 ---
 ## 3. Starting State
