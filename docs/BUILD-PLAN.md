@@ -2784,7 +2784,7 @@ Two fidelity-discipline gaps surfaced during the PR #69 post-merge read-only cha
 
 (b) **Extension-vs-parity confusion.** The PR #69 fidelity-probe finding ("LEAF MATCH True 41/41, 37/37" on Project2 and Project5 .mpp files) is a partial fidelity claim. A whole-schedule task-for-task comparison would also include MSP's `Critical` flag on summary tasks (which MSP rolls up from its children-critical logic). Whether `critical_path_uids` matches MSP on summary tasks is currently unverified. Calling the leaf-scoped match "parity" — or letting `scope_critical_to_leaf_incomplete` stand as if it were §4 — would substitute a tool-original extension for the §4 parity claim and violate the Fidelity Promise.
 
-**Open item explicitly NOT resolved by AM20 (deferred to a subsequent amendment + workstation probe):** the **summary-fidelity verdict** — whether `CPMResult.critical_path_uids`, taken whole-schedule, matches MSP's `Critical` flag on summary tasks. Resolution requires extending the existing fidelity probe against the same Project2/Project5 .mpp files to compare the full whole-schedule critical sets (engine output ↔ MSP `Critical` flag, summaries included) and reporting any divergence. This is a separate single-concept amendment + workstation probe, to be drafted after the data is collected. Until resolved, the §4 parity claim attached to `critical_path_uids` is asserted at the leaf level (empirically validated, PR #69 fidelity probe) and unverified at the summary level.
+**Open item explicitly NOT resolved by AM20 (deferred to a subsequent amendment + workstation probe):** the **summary-fidelity verdict** — whether `CPMResult.critical_path_uids`, taken whole-schedule, matches MSP's `Critical` flag on summary tasks. Resolution requires extending the existing fidelity probe against the same Project2/Project5 .mpp files to compare the full whole-schedule critical sets (engine output ↔ MSP `Critical` flag, summaries included) and reporting any divergence. This is a separate single-concept amendment + workstation probe, to be drafted after the data is collected. Until resolved, the §4 parity claim attached to `critical_path_uids` is asserted at the leaf level (empirically validated, PR #69 fidelity probe) and unverified at the summary level. (Resolved by §2.29 Amendment AM21: leaf-level parity confirmed empirically; summary-level divergence confirmed and characterized as arithmetic-accidental. See AM21.)
 
 **Authority:** `.claude/skills/driving-slack-and-paths/SKILL.md` §4 L99 (whole-schedule scope: "the full extracted schedule network"); §4 L102 (MSP-validation requirement, no scope carve-out). Fidelity Promise: tool-original extensions flagged as extensions, not claimed as parity.
 
@@ -2801,6 +2801,59 @@ Two fidelity-discipline gaps surfaced during the PR #69 post-merge read-only cha
 - `docs/BUILD-PLAN.md` M4 AC 1 (the synthetic 20-task task-for-task criterion against MS Project's `Critical` flag) — original criterion body preserved verbatim by this amendment; one cross-reference annotation appended.
 
 ---
+## 2.29 Amendment AM21 — M4 AC1 summary-fidelity verdict: leaf-parity confirmed, summary-divergence is arithmetic-accident, AM20 line-28 extended (doc-only)
+
+**Date:** 2026-05-28
+
+**Type:** Doc-only
+
+**Preceded by:** AM20 (PR #70, commit 9544379). AM20 explicitly deferred the **summary-fidelity verdict** — whether `CPMResult.critical_path_uids`, taken whole-schedule, matches MS Project's `Critical` flag on summary tasks — to "a subsequent amendment + workstation probe, to be drafted after the data is collected." AM21 records that verdict from the collected data. The five AM19-deferred drift items remain tracked in `docs/audit/AM19-cross-reference-matrix.md` and are unaffected by AM21.
+
+**Changes:**
+
+Resolves the AM20-deferred summary-fidelity open item for Milestone 4 AC 1, and extends one binding AM20 recorded. No M4 AC text is altered; one cross-reference annotation is appended to AM20 §2.28 pointing readers to this verdict (see "Cross-reference annotation" below).
+
+1. **Summary-fidelity verdict: OPTION B (divergence at summary level), with leaf-level parity confirmed.** A workstation MSP-fidelity probe (COM parser, on-host MS Project, 2026-05-28) compared `compute_cpm(schedule).critical_path_uids` against `{t.unique_id for t in tasks if t.is_critical_from_msp}` on the Project2 and Project5 .mpp files, partitioned by `is_summary`. Findings:
+
+   - **Leaf level — exact parity, both files.** The engine critical set and MSP's `Critical`-flag set are identical when restricted to leaf (`is_summary = False`) tasks: Project2 41/41, Project5 37/37, zero engine-only and zero MSP-only leaf UIDs in either file. This empirically confirms the §4 whole-schedule parity claim **at the leaf level**, upgrading the PR #69 "LEAF MATCH" finding from a partial claim to a verified one on this sample.
+   - **Summary level — engine flags zero, MSP flags several.** MSP flagged 6 summary UIDs critical in Project2 (24, 32, 47, 77, 93, 137) and 4 in Project5 (47, 77, 93, 137); the engine flagged **zero** summaries critical in both. The divergence is **one-directional**: every engine critical UID is also an MSP critical UID (zero engine-only UIDs at any level). The engine is a strict subset of MSP's critical set, differing only by MSP's summary rollups. The engine never over-flags.
+
+2. **Mechanism of the summary divergence: arithmetic accident, NOT a deliberate engine filter.** A read-only code characterization (NEW session, SHA-pinned to origin/main 9544379, 2026-05-28) established that summary tasks are **not** excluded upstream. They enter `topological_order` (`app/engine/cpm.py` L96), are sourced into the per-task loop as `schedule.tasks` (`app/engine/cpm.py` L129), survive the Kahn queue (`app/engine/topology.py` L182–188 — filtered only by in-degree and cycle membership, never by `is_summary`), enter the per-task loop at `app/engine/cpm.py` L474, and reach the keep-condition at L513. They fail it because the engine has **no summary-rollup concept**: it treats every node as a stand-alone activity with its own `duration_minutes`. For a summary with no own logic links, the forward/backward passes yield `ts_min = working_minutes_between(es, ls, cal) = project_span − summary.duration_minutes`, strictly positive for any summary shorter than the full project span. A positive `ts_min` fails L513's `(ts_min <= 0)` conjunct, so the summary is never marked critical. The observed zero-summary critical set is therefore an **arithmetic consequence of the engine's lack of summary rollup**, not an enforced invariant. Independent grep confirms zero `is_summary` tokens anywhere in `app/engine/cpm.py`.
+
+3. **Extension of AM20 §2.28 binding (the `scope_critical_to_leaf_incomplete` characterization).** AM20 recorded: *"Its `is_summary = False` clause is the tool-original extension; its `percent_complete < 100.0` clause is redundant with `app/engine/cpm.py` L513 and is a defensive-redundant guard, not a new behavior."* AM21 affirms both clause-characterizations as **accurate as written** and extends them with the load-bearing analysis AM20 did not have:
+
+   - The `percent_complete < 100.0` clause is redundant **on the engine-output path** specifically, because `critical_path_uids` is built from `on_critical` (`app/engine/cpm.py` L142–144, L524), which already requires `percent_complete < 100.0` at L513. AM20's "redundant" claim holds for that path. The clause is **not** redundant if the function is fed a UID set from a non-engine source (e.g. MSP's own `Critical` flag set), which AM20's wording did not explicitly scope.
+   - The `is_summary = False` clause is **redundant on the Project2/Project5 empirical sample** (the engine's arithmetic alone produced zero-summary critical sets, so the filter had nothing to remove) but **load-bearing in the limit** and therefore **not deletable**. Because summary exclusion is arithmetic-accidental rather than enforced, a schedule whose engine-computed summary `ts_min` falls to ≤ 0 would put that summary into `critical_path_uids`, and `scope_critical_to_leaf_incomplete`'s `is_summary` clause would be the **sole** mechanism removing it — the engine has no equivalent. Analytically identified (empirically unobserved in this sample) trigger cases: a root summary whose `duration_minutes` equals the project span (`ts_min = 0`); a summary carrying explicit predecessor logic; a summary under a hard constraint (MSO/MFO) forcing computed LS down to ES.
+
+**Cross-reference annotation added to AM20 §2.28:** see the appended parenthetical in §2.28's "Open item explicitly NOT resolved by AM20" paragraph.
+
+**Motivation:**
+
+AM20 left the summary-fidelity verdict unverified and flagged that asserting parity without it would violate the Fidelity Promise. The workstation probe + code characterization collected the data AM20 required. Recording the verdict closes the open item honestly: the engine's leaf-level parity is now verified, and the summary-level divergence is shown to be benign in direction (engine under-flags, never over-flags) but rooted in a latent engine limitation (no summary rollup) rather than a deliberate design choice. Naming the mechanism prevents a future reader from assuming the engine deliberately excludes summaries — an assumption that would mask the limitation recorded in the backlog item below.
+
+**Scope and evidential limits (stated to avoid overclaiming):**
+
+- **Sample size n = 2, possibly correlated.** Project2 and Project5 share four identical MSP-critical summary UIDs (47, 77, 93, 137) and identical task counts (144), suggesting they may be versions of a single underlying project rather than independent schedules. The findings are "verified on two files of likely-common origin," not broadly validated across diverse schedules.
+- **Root-summary edge case is analytically identified, empirically unobserved.** No summary with `ts_min ≤ 0` occurred in Project2/Project5. The `ts_min = 0` root-summary trigger and the constraint/logic triggers are derived from the engine's arithmetic, not demonstrated on a live file.
+
+**Backlog item recorded by AM21 (engine limitation, NOT a doc-only fix):**
+
+`app/engine/cpm.py` has no summary-rollup model; it computes each summary's slack from the summary's own `duration_minutes` as if it were a stand-alone activity. On any schedule where a summary's engine-computed `ts_min ≤ 0` (root summary spanning the project, or a summary with explicit logic/hard constraint), the engine will emit that summary into `critical_path_uids`, and only the comparison-layer `scope_critical_to_leaf_incomplete` filter will exclude it. Decision deferred to a future engineering amendment: (Option 1) add a summary-rollup model so summary criticality is derived from children, matching MSP; or (Option 2) document the comparison-layer filter as the permanent summary-exclusion contract and add a guard/test asserting no summary ever appears in `critical_path_uids`. Not resolved here.
+
+**Authority:** Workstation MSP-fidelity probe (2026-05-28, COM parser on-host MS Project) for the empirical verdict; read-only code characterization (NEW session, SHA-pinned origin/main 9544379, 2026-05-28) for the mechanism and clause adjudication; `.claude/skills/driving-slack-and-paths/SKILL.md` §4 L99 (whole-schedule scope) for the parity surface AM20 and AM21 both reference. Fidelity Promise: extensions flagged as extensions; verified claims distinguished from analytically-derived ones.
+
+**Block count impact:** None. Doc-only amendment. No code, no test, no AC-numbering change. Milestone 4 AC count unchanged.
+
+**Refs:**
+
+- AM20 (§2.28, PR #70, squash commit 9544379) — recorded the deferred summary-fidelity open item AM21 resolves, and the `scope_critical_to_leaf_incomplete` clause bindings AM21 extends.
+- `app/engine/cpm.py` L96 (`topological_order` call), L129 (per-task loop task-list source = `schedule.tasks`), L142–144 (`critical_path_uids` construction from `on_critical_path`), L474 (per-task loop), L488 (`ts_min` computation), L513 (keep-condition `(ts_min <= 0) and (t.percent_complete < 100.0)`), L524 (`on_critical_path` set).
+- `app/engine/topology.py` L182–188 — Kahn queue, no `is_summary` filter.
+- `app/engine/critical_scope.py` — `scope_critical_to_leaf_incomplete`; module docstring L12 self-flags the summary exclusion as "the genuinely new behavior here".
+- `tests/test_engine_cpm_status_aware.py:112` — active 5-task leaf-only substitute (carries no summary coverage; consistent with the summary gap recorded here).
+
+---
+
 ## 3. Starting State
 
 ### 3.1 Greenfield wipe
