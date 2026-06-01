@@ -2897,7 +2897,9 @@ AM21 adopted the clean leaf-parity result over a conflicting probe without recor
 
 - AM21 (§2.29, PR #71, squash commit 8e91f2e) — recorded the leaf-parity verdict AM22 confirms as deterministic and the summary findings AM22 leaves unchanged.
 - H27 (withdrawn by this amendment) — proposed CPM critical-set non-determinism hazard, non-reproducing.
-- `cross_process_probe.py` — workstation-only scratch determinism harness; not part of the committed repository tree.---
+- `cross_process_probe.py` — workstation-only scratch determinism harness; not part of the committed repository tree.
+
+---
 
 ## 3. Starting State
 
