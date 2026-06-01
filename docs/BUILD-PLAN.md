@@ -2815,7 +2815,7 @@ Resolves the AM20-deferred summary-fidelity open item for Milestone 4 AC 1, and 
 
 1. **Summary-fidelity verdict: OPTION B (divergence at summary level), with leaf-level parity confirmed.** A workstation MSP-fidelity probe (COM parser, on-host MS Project, 2026-05-28) compared `compute_cpm(schedule).critical_path_uids` against `{t.unique_id for t in tasks if t.is_critical_from_msp}` on the Project2 and Project5 .mpp files, partitioned by `is_summary`. Findings:
 
-   - **Leaf level — exact parity, both files.** The engine critical set and MSP's `Critical`-flag set are identical when restricted to leaf (`is_summary = False`) tasks: Project2 41/41, Project5 37/37, zero engine-only and zero MSP-only leaf UIDs in either file. This empirically confirms the §4 whole-schedule parity claim **at the leaf level**, upgrading the PR #69 "LEAF MATCH" finding from a partial claim to a verified one on this sample.
+   - **Leaf level — exact parity, both files.** The engine critical set and MSP's `Critical`-flag set are identical when restricted to leaf (`is_summary = False`) tasks: Project2 41/41, Project5 37/37, zero engine-only and zero MSP-only leaf UIDs in either file. This empirically confirms the §4 whole-schedule parity claim **at the leaf level**, upgrading the PR #69 "LEAF MATCH" finding from a partial claim to a verified one on this sample.(Leaf-parity determinism of this verdict confirmed cross-process by §2.30 Amendment AM22, 2026-06-01; proposed hazard H27 withdrawn.)
    - **Summary level — engine flags zero, MSP flags several.** MSP flagged 6 summary UIDs critical in Project2 (24, 32, 47, 77, 93, 137) and 4 in Project5 (47, 77, 93, 137); the engine flagged **zero** summaries critical in both. The divergence is **one-directional**: every engine critical UID is also an MSP critical UID (zero engine-only UIDs at any level). The engine is a strict subset of MSP's critical set, differing only by MSP's summary rollups. The engine never over-flags.
 
 2. **Mechanism of the summary divergence: arithmetic accident, NOT a deliberate engine filter.** A read-only code characterization (NEW session, SHA-pinned to origin/main 9544379, 2026-05-28) established that summary tasks are **not** excluded upstream. They enter `topological_order` (`app/engine/cpm.py` L96), are sourced into the per-task loop as `schedule.tasks` (`app/engine/cpm.py` L129), survive the Kahn queue (`app/engine/topology.py` L182–188 — filtered only by in-degree and cycle membership, never by `is_summary`), enter the per-task loop at `app/engine/cpm.py` L474, and reach the keep-condition at L513. They fail it because the engine has **no summary-rollup concept**: it treats every node as a stand-alone activity with its own `duration_minutes`. For a summary with no own logic links, the forward/backward passes yield `ts_min = working_minutes_between(es, ls, cal) = project_span − summary.duration_minutes`, strictly positive for any summary shorter than the full project span. A positive `ts_min` fails L513's `(ts_min <= 0)` conjunct, so the summary is never marked critical. The observed zero-summary critical set is therefore an **arithmetic consequence of the engine's lack of summary rollup**, not an enforced invariant. Independent grep confirms zero `is_summary` tokens anywhere in `app/engine/cpm.py`.
@@ -2853,6 +2853,51 @@ AM20 left the summary-fidelity verdict unverified and flagged that asserting par
 - `tests/test_engine_cpm_status_aware.py:112` — active 5-task leaf-only substitute (carries no summary coverage; consistent with the summary gap recorded here).
 
 ---
+## 2.30 Amendment AM22 — M4 AC1 leaf-parity determinism verdict: cross-process stability confirmed, probe-1 mismatch identified as measurement artifact, H27 withdrawn (doc-only)
+
+**Date:** 2026-06-01 (cross-process probe); precursor in-process probe 2026-05-29
+
+**Type:** Doc-only
+
+**Preceded by:** AM21 (§2.29, PR #71, squash commit 8e91f2e). AM21 recorded the leaf-parity verdict — "Project2 41/41, Project5 37/37, zero engine-only and zero MSP-only leaf UIDs in either file" — from a single 2026-05-28 workstation probe. A separate exploratory run during the same period ("probe 1") had reported a 2-engine-only + 2-MSP-only leaf mismatch on Project2, conflicting with the clean result AM21 adopted. AM22 records the determinism investigation that resolved that conflict. AM22 does not alter, soften, or correct AM21's verdict; it strengthens its evidential basis and withdraws the hazard the conflict had raised.
+
+**Changes:**
+
+Records a determinism verdict for the M4 AC1 leaf-parity claim. No M4 AC text is altered; no AM21 finding is changed. One cross-reference annotation is appended to AM21 §2.29 (see "Cross-reference annotation" below).
+
+1. **Cross-process determinism — CONFIRMED, both files.** A cross-process determinism probe (COM parser, on-host MS Project, 2026-06-01) invoked a one-shot parse + `compute_cpm` as **K = 10 independent Python processes per file**, each preceded by a WINPROJ kill so every iteration opened a fresh MS Project COM connection. Each process emitted one canonical line capturing the sorted engine critical set, its leaf/summary partition, and the leaf-scoped MSP `Critical` set. For both Project2 and Project5, the **10 lines were byte-identical (distinct count = 1)**. Because each invocation ran in a separate process, the result is independent of any in-process COM-connection caching — the cross-invocation condition that produced the original probe-1/probe-2 disagreement is exercised directly and shows zero variation. The interpreter path was constant across all runs (rules out an interpreter-swap confound).
+
+2. **Leaf-parity verdict reproduced exactly and shown stable.** Across all 20 independent invocations, the engine leaf set and the leaf-scoped MSP `Critical` set were identical — Project2 41/41, Project5 37/37, zero engine-only and zero MSP-only leaf UIDs — and the engine flagged zero summaries critical in every run. This is the same result AM21 §2.29(1) recorded, now demonstrated as deterministic rather than single-shot. **AM21's leaf-parity claim is vindicated, not overstated.**
+
+3. **Engine determinism (precursor, in-process, 2026-05-29).** A prior in-process probe established that `compute_cpm` is deterministic on frozen Project2 input: 100 recomputations (same-object and deepcopy-per-iteration variants) yielded a single distinct critical set of size 41; an in-process N = 10 re-parse loop held the engine, MSP, and summary sets constant. The 2026-06-01 cross-process loop subsumes and extends this from "stable within one process" to "stable across independent processes."
+
+4. **Probe-1 mismatch identified as a measurement artifact.** The 2-engine-only + 2-MSP-only leaf mismatch reported by probe 1 on Project2 did not reproduce in any of the 20 cross-process invocations, nor in the 110 in-process computations of finding 3. It is therefore identified as a measurement artifact of that single run — most plausibly a transient COM read anomaly during a wedged or partially-initialized MS Project session, a failure mode independently observed this period (the `"…Visible can not be set"` COM wedge). Stated without overclaim: a rare race is not mathematically excluded by a finite sample, but the mismatch is unreproduced across 20 cross-process and 110 in-process computations and is treated as non-substantive.
+
+5. **Hazard H27 — WITHDRAWN.** The proposed hazard "CPM critical-set non-determinism / cross-invocation instability," raised by the probe-1/probe-2 conflict, is withdrawn as non-reproducing.
+
+**Cross-reference annotation added to AM21 §2.29:** the leaf-parity bullet of §2.29 finding (1) carries an appended parenthetical pointing to this verdict.
+
+**Motivation:**
+
+AM21 adopted the clean leaf-parity result over a conflicting probe without recording that the conflict had existed or that determinism had not yet been tested. The verdict happened to be correct, but its basis was thinner than stated. AM22 preserves the conflict and its resolution: a future reader who encounters a transient COM anomaly will find that cross-process determinism was tested (20 independent invocations, two files) and confirmed, rather than re-opening the question from scratch.
+
+**Scope and evidential limits (stated to avoid overclaiming):**
+
+- **Same n = 2, likely-correlated sample as AM21.** Project2 and Project5 are probably versions of one underlying schedule (AM21 §2.29 scope note; corroborated here — Project5's 37 critical leaves are exactly Project2's 41 minus four early UIDs). Determinism is demonstrated on these two files, not proven for arbitrary schedules.
+- **Leaf scope re-verified; summary counts carried, not re-measured.** The cross-process probe measured the engine critical set and the **leaf-scoped** MSP `Critical` set only. It did **not** re-measure the MSP-flagged summary set. AM21 §2.29(1)'s summary findings (MSP flags 6 summaries in Project2 / 4 in Project5; engine flags zero) stand as recorded by AM21; AM22 re-verifies only the leaf-parity and engine-zero-summary halves of that verdict.
+- **Determinism, not mechanism.** AM22 confirms the stability of the verdict. It does not revisit AM21 §2.29(2)'s arithmetic-accident mechanism analysis or §2.29(3)'s clause adjudication, both of which stand unchanged.
+
+**Backlog item:** None added. AM21's no-summary-rollup backlog item (§2.29) is unaffected and remains open.
+
+**Authority:** Cross-process MSP-fidelity determinism probe (2026-06-01, COM parser on-host MS Project, K = 10 independent Python processes per file, Project2 and Project5); in-process determinism precursor (2026-05-29, `compute_cpm` ×100 same-object + deepcopy, in-process re-parse N = 10). Workstation-only, CUI, not CI-runnable. Fidelity Promise: measured claims distinguished from carried ones; the finite-sample limit on the artifact conclusion stated explicitly.
+
+**Block count impact:** None. Doc-only amendment. No code, no test, no AC-numbering change. Milestone 4 AC count unchanged.
+
+**Refs:**
+
+- AM21 (§2.29, PR #71, squash commit 8e91f2e) — recorded the leaf-parity verdict AM22 confirms as deterministic and the summary findings AM22 leaves unchanged.
+- H27 (withdrawn by this amendment) — proposed CPM critical-set non-determinism hazard, non-reproducing.
+- `cross_process_probe.py` — workstation-only scratch determinism harness; not part of the committed repository tree.---
 
 ## 3. Starting State
 
