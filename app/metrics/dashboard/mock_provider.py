@@ -317,8 +317,8 @@ def _healthy_cards() -> tuple[MetricCard, ...]:
             value=0.0,
             value_display="0%",
             threshold_pass="0%",
-            threshold_warn="0-5%",
-            threshold_fail="> 5%",
+            threshold_warn=None,
+            threshold_fail="> 0%",
             tooltip=(
                 "Percentage of tasks with negative total float. Any "
                 "negative float means the schedule cannot complete on "
@@ -545,8 +545,8 @@ def _borderline_cards() -> tuple[MetricCard, ...]:
             value=4.8,
             value_display="4.8%",
             threshold_pass="0%",
-            threshold_warn="0-5%",
-            threshold_fail="> 5%",
+            threshold_warn=None,
+            threshold_fail="> 0%",
             tooltip=(
                 "Percentage of tasks with negative total float. Any "
                 "negative float fails the DCMA-7 pass threshold."
@@ -770,8 +770,8 @@ def _manipulation_cards() -> tuple[MetricCard, ...]:
             value=11.2,
             value_display="11.2%",
             threshold_pass="0%",
-            threshold_warn="0-5%",
-            threshold_fail="> 5%",
+            threshold_warn=None,
+            threshold_fail="> 0%",
             tooltip=(
                 "Percentage of tasks with negative total float. Any "
                 "negative float means the schedule cannot complete on "
