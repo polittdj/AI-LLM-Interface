@@ -266,6 +266,20 @@ class CPMEngine:
                 es_final = subtract_working_minutes(
                     ef_final, task.duration_minutes, cal
                 )
+            elif task.constraint_type == ConstraintType.START_NO_EARLIER_THAN:
+                # Re-derive EF from the (possibly floored) ES so an SNET
+                # delay propagates to successors and the EF = ES + duration
+                # invariant holds. Mirrors the MSO arm.
+                ef_final = add_working_minutes(
+                    es_final, task.duration_minutes, cal
+                )
+            elif task.constraint_type == ConstraintType.FINISH_NO_EARLIER_THAN:
+                # Re-derive ES from the (possibly floored) EF so an FNET
+                # delay holds the ES = EF - duration invariant. Mirrors the
+                # MFO arm.
+                es_final = subtract_working_minutes(
+                    ef_final, task.duration_minutes, cal
+                )
 
             if outcome.violation is not None:
                 violations.append(outcome.violation)

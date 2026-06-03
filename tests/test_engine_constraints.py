@@ -166,23 +166,25 @@ def test_fnlt_backward_narrows_lf(cal: Calendar) -> None:
     assert out.late_finish == _dt(22, 16)
 
 
-def test_snet_backward_breach_emits_violation(cal: Calendar) -> None:
-    """SNET breach in the backward pass is uncommon but emitted."""
+def test_snet_backward_no_violation_or_clamp(cal: Calendar) -> None:
+    """SNET has no backward-pass effect: LS/LF pass through unchanged
+    from the successor-derived inputs and no violation is emitted (the
+    forward pass already floored ES)."""
     t = _task(ConstraintType.START_NO_EARLIER_THAN, _dt(25, 10))
     out = apply_backward_constraint(t, _dt(20), _dt(20, 16), cal)
-    assert out.violation is not None
-    assert out.violation.kind == "SNET_BREACHED_BACKWARD"
-    assert out.violation.constraint_date is not None
-    assert out.violation.computed_date == _dt(20)
+    assert out.violation is None
+    assert out.late_start == _dt(20)
+    assert out.late_finish == _dt(20, 16)
 
 
-def test_fnet_backward_breach_emits_violation(cal: Calendar) -> None:
+def test_fnet_backward_no_violation_or_clamp(cal: Calendar) -> None:
+    """FNET has no backward-pass effect, symmetric to SNET: LS/LF pass
+    through unchanged and no violation is emitted."""
     t = _task(ConstraintType.FINISH_NO_EARLIER_THAN, _dt(25, 16))
     out = apply_backward_constraint(t, _dt(20), _dt(20, 16), cal)
-    assert out.violation is not None
-    assert out.violation.kind == "FNET_BREACHED_BACKWARD"
-    assert out.violation.constraint_date is not None
-    assert out.violation.computed_date == _dt(20, 16)
+    assert out.violation is None
+    assert out.late_start == _dt(20)
+    assert out.late_finish == _dt(20, 16)
 
 
 # ---- Malformed inputs ------------------------------------------

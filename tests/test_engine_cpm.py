@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from app.engine.calendar_math import add_working_minutes, subtract_working_minutes
 from app.engine.cpm import CPMEngine, compute_cpm
 from app.engine.exceptions import CircularDependencyError, MissingCalendarError
 from app.engine.options import CPMOptions
@@ -442,6 +443,91 @@ def test_mfo_override_successor_emits_backward_violation() -> None:
     assert overrides
     assert overrides[0].unique_id == 1
     assert overrides[0].constraint_date == p_mfo
+
+
+def test_snet_forward_floor_rederives_partner_finish() -> None:
+    """SNET floor that delays ES must re-derive EF so the EF = ES +
+    duration invariant holds and no artificial negative float appears.
+
+    Predecessor A finishes Tue 4/21 08:00, so B's predecessor-driven
+    start is Tue 4/21. The SNET = Fri 4/24 floors ES three working days
+    later; before the fix, EF stayed stale at the pre-floor value (EF <
+    ES), the delay never propagated, and the backward-derived LS landed
+    earlier than the floored ES, yielding artificial negative total
+    slack.
+    """
+    cal = Calendar(name="Standard")
+    snet_date = datetime(2026, 4, 24, 8, tzinfo=UTC)  # Friday
+    s = Schedule(
+        project_calendar_hours_per_day=8.0,
+        name="snet-floor",
+        project_start=ANCHOR,
+        tasks=[
+            Task(unique_id=1, task_id=1, name="A", duration_minutes=480),
+            Task(
+                unique_id=2, task_id=2, name="B", duration_minutes=480,
+                constraint_type=ConstraintType.START_NO_EARLIER_THAN,
+                constraint_date=snet_date,
+            ),
+        ],
+        relations=[
+            Relation(predecessor_unique_id=1, successor_unique_id=2),
+        ],
+        calendars=[cal],
+    )
+    result = compute_cpm(s)
+    b = result.tasks[2]
+
+    # SNET floored ES to the constraint date.
+    assert b.early_start == snet_date
+    # EF re-derived from the floored ES — EF = ES + duration via calendar.
+    assert b.early_finish is not None and b.early_start is not None
+    assert b.early_finish == add_working_minutes(
+        b.early_start, 480, cal
+    )
+    # No artificial negative float from the stale-EF bug.
+    assert b.total_slack_minutes >= 0
+
+
+def test_fnet_forward_floor_rederives_partner_start() -> None:
+    """Symmetric to the SNET case: an FNET floor that delays EF must
+    re-derive ES so the ES = EF - duration invariant holds.
+
+    Before the fix, ES stayed at the predecessor-driven start while EF
+    was floored to the FNET date, leaving a gap larger than the task's
+    duration (ES = EF - duration was violated).
+    """
+    cal = Calendar(name="Standard")
+    fnet_date = datetime(2026, 4, 27, 8, tzinfo=UTC)  # Monday
+    s = Schedule(
+        project_calendar_hours_per_day=8.0,
+        name="fnet-floor",
+        project_start=ANCHOR,
+        tasks=[
+            Task(unique_id=1, task_id=1, name="A", duration_minutes=480),
+            Task(
+                unique_id=2, task_id=2, name="B", duration_minutes=480,
+                constraint_type=ConstraintType.FINISH_NO_EARLIER_THAN,
+                constraint_date=fnet_date,
+            ),
+        ],
+        relations=[
+            Relation(predecessor_unique_id=1, successor_unique_id=2),
+        ],
+        calendars=[cal],
+    )
+    result = compute_cpm(s)
+    b = result.tasks[2]
+
+    # FNET floored EF to the constraint date.
+    assert b.early_finish == fnet_date
+    # ES re-derived from the floored EF — ES = EF - duration via calendar.
+    assert b.early_finish is not None and b.early_start is not None
+    assert b.early_start == subtract_working_minutes(
+        b.early_finish, 480, cal
+    )
+    # No artificial negative float from the stale-ES bug.
+    assert b.total_slack_minutes >= 0
 
 
 def test_fnlt_breach_emits_violation_not_exception() -> None:

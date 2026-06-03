@@ -179,10 +179,10 @@ def apply_backward_constraint(
     Symmetric to :func:`apply_forward_constraint` for the backward pass.
 
     Returns:
-        :class:`BackwardConstraintOutcome`; SNET/FNET breaches are
-        recorded as soft violations (the forward pass has already
-        respected them; a backward-pass breach would be uncommon but
-        still emitted rather than raised).
+        :class:`BackwardConstraintOutcome`. SNET/FNET have no backward
+        effect (module table; the forward pass already floored the early
+        date), so their arms are inert and never emit a violation; LS/LF
+        flow purely from successors.
     """
     ct = task.constraint_type
     ls = ls_from_successors
@@ -210,31 +210,17 @@ def apply_backward_constraint(
         if d < lf:
             lf = d
     elif ct == ConstraintType.START_NO_EARLIER_THAN:
-        d = snap_forward(_require_date(task), cal)
-        if ls < d:
-            violation = ConstraintViolation(
-                unique_id=task.unique_id,
-                kind="SNET_BREACHED_BACKWARD",
-                constraint_date=d,
-                computed_date=ls,
-                detail=(
-                    f"backward pass late start {ls.isoformat()} earlier than "
-                    f"SNET {d.isoformat()}"
-                ),
-            )
+        # SNET has no backward-pass effect (module table; driving-slack-
+        # and-paths §4): the forward pass already floored ES, so LS/LF
+        # flow purely from successors. A late start earlier than the SNET
+        # date is not a violation — it simply means the task carries float.
+        # The arm is kept (inert) so SNET tasks do not fall through to the
+        # unknown-constraint raise below.
+        pass
     elif ct == ConstraintType.FINISH_NO_EARLIER_THAN:
-        d = snap_forward(_require_date(task), cal)
-        if lf < d:
-            violation = ConstraintViolation(
-                unique_id=task.unique_id,
-                kind="FNET_BREACHED_BACKWARD",
-                constraint_date=d,
-                computed_date=lf,
-                detail=(
-                    f"backward pass late finish {lf.isoformat()} earlier than "
-                    f"FNET {d.isoformat()}"
-                ),
-            )
+        # FNET has no backward-pass effect either — symmetric to SNET
+        # above. Kept inert for the same fall-through reason.
+        pass
     else:
         raise InvalidConstraintError(task.unique_id, f"unknown constraint {ct!r}")
 
