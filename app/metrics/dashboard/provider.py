@@ -63,14 +63,25 @@ class MetricsProvider(Protocol):
 def get_active_provider() -> MetricsProvider:
     """Return the currently active provider.
 
-    Block 2 hardcodes this to :class:`MockMetricsProvider` because
-    no real parser exists. When the real parser lands, this function
-    will consult :class:`app.config.Config` and return either the
-    mock or real provider. Tests override this via
-    ``monkeypatch.setattr``.
+    Defaults to :class:`MockMetricsProvider`. The opt-in real pipeline is
+    selected only when :meth:`app.config.Config.is_real_parser_enabled`
+    is on (env ``SCHEDULE_PARSER_ENABLED``, default OFF) AND the
+    parser-backed provider reports :meth:`is_available` on this host
+    (Windows + ``win32com``); otherwise the mock is returned. The flag
+    being unset therefore preserves the prior behavior exactly. Tests
+    override this via ``monkeypatch.setattr``.
     """
+    from app.config import Config
     from app.metrics.dashboard.mock_provider import MockMetricsProvider
 
+    if Config.is_real_parser_enabled():
+        from app.metrics.dashboard.parser_backed_provider import (
+            ParserBackedMetricsProvider,
+        )
+
+        provider = ParserBackedMetricsProvider()
+        if provider.is_available():
+            return provider
     return MockMetricsProvider()
 
 

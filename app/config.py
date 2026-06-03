@@ -57,6 +57,18 @@ class Config:
         router uses this to gate construction of cloud-bound clients."""
         return cls.CUI_SAFE_MODE
 
+    @staticmethod
+    def is_real_parser_enabled() -> bool:
+        """Return True iff the opt-in real .mpp parser pipeline is enabled.
+
+        Mirrors :meth:`is_cui_safe_mode` as a boolean predicate. Default
+        OFF: the dashboard stays on the mock provider unless
+        ``SCHEDULE_PARSER_ENABLED`` is set to a truthy value (``1`` /
+        ``true`` / ``yes`` / ``on``, case-insensitive). Opt-in so existing
+        behavior and tests are unchanged when the flag is unset."""
+        raw = os.environ.get("SCHEDULE_PARSER_ENABLED", "").strip().lower()
+        return raw in {"1", "true", "yes", "on"}
+
     @classmethod
     def resolve_secret_key(cls) -> str:
         """Resolve the Flask SECRET_KEY for this app.
