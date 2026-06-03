@@ -203,8 +203,8 @@ _PRESENTATION: dict[str, _CardPresentation] = {
         display_name="Negative Float",
         value_format=_FMT_PERCENT_1DP,
         threshold_pass="0%",
-        threshold_warn="0-5%",
-        threshold_fail="> 5%",
+        threshold_warn=None,
+        threshold_fail="> 0%",
         tooltip=(
             "Percentage of tasks with negative total float. Any negative "
             "float means the schedule cannot complete on time without "
