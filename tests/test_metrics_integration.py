@@ -8,6 +8,7 @@ in the suite (no regression on the 573-test M5 baseline).
 
 from __future__ import annotations
 
+from app.engine.cpm import compute_cpm
 from app.engine.result import CPMResult
 from app.metrics import (
     MetricResult,
@@ -310,7 +311,11 @@ class TestFourteenMetricIntegration:
         assert {o.unique_id for o in r.offenders} == {3}
 
     def test_critical_path_test_passes_on_linear_chain(self) -> None:
-        sched, cpm = m7_integration_schedule()
+        # m7 hand-builds a dateless CPMResult (critical_path_uids only),
+        # so the 06A401a driving trace cannot compute and CPT degrades to
+        # WARN. Feed CPT a date-bearing CPM from the real engine instead.
+        sched, _ = m7_integration_schedule()
+        cpm = compute_cpm(sched)
         r = run_critical_path_test(sched, cpm)
         assert r.severity is Severity.PASS
 
