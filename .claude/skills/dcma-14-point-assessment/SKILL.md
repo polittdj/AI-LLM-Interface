@@ -123,11 +123,10 @@ Each subsection gives the formula, threshold, rationale, and forensic interpreta
 
 ### 4.12 Check 12 — Critical Path Test (CPT)
 
-- **Formula.** DECM metric **06A401a** — compare the two critical-path definitions and count the tasks they disagree on. Let the *constraint-method* critical path be every task the total-float pass marks critical (total slack ≤ 0), and the *driving / longest-path* critical path be the tasks reached by tracing the driving path backward from the project-finish Focus Point (`driving-slack-and-paths §§4–5`). Then `X` = the number of tasks on the constraint-method critical path that are **not** on the driving critical path. The network passes iff `X = 0`; any `X ≥ 1` task is critical only by constraint or float artefact, not by drivership [DECM 06A401a].
-- **Threshold.** Boolean pass/fail — no percentage. PASS iff `X = 0`.
-- **Manual cross-check.** The canonical DCMA hand procedure — add a delay (canonical value: **+600 working days**) to a critical task's remaining duration, re-run CPM on a copy, and confirm the project finish moves by the full delay; a finish that moves by less (or not at all) fails [RW p.14] — is the *equivalent manual* verification, **not** the automated metric. This tool ships the 06A401a set-difference (one read-only driving-path trace vs. the total-float critical set) and reserves the mutation-based +600-WD propagation probe for manual confirmation.
-- **Rationale.** A well-connected network propagates delay end-to-end, so its total-float critical path and its driving/longest path coincide. Divergence (`X ≥ 1`) indicates open-ended successors, broken logic, or hard constraints that pin a task onto the total-float path without it actually driving the finish.
-- **Forensic read.** A CPT failure is rarely the whole story — always trace each offending task's driving path (`driving-slack-and-paths §5`) to see why it is total-float-critical yet off the driving path, commonly constraint-faked criticality from a MUST_START_ON / MUST_FINISH_ON pin.
+- **Formula.** Select a task on the critical path, add a delay (canonical value: 600 working days) to its remaining duration, re-run CPM, and compare the new project finish to the original. If the project finish moves by the full delay amount, the network passed; if it moves by less (or not at all), the network failed [RW p.14].
+- **Threshold.** Boolean pass/fail — no percentage.
+- **Rationale.** A well-connected network must propagate delay end-to-end. Failure indicates open-ended successors, broken logic, or hard constraints that pin the finish.
+- **Forensic read.** A CPT failure is rarely the whole story — always trace the test task's driving path (`driving-slack-and-paths §5`) to identify where propagation stopped.
 
 ### 4.13 Check 13 — Critical Path Length Index (CPLI)
 
