@@ -27,18 +27,21 @@ ledger):
 
 **Endpoint convention.**
 
-* **Project start milestone:** the unique task with
-  ``is_milestone=True`` and no incoming predecessor relation.
-* **Project finish milestone:** the unique task with
-  ``is_milestone=True`` and no outgoing successor relation.
+* **Project start endpoint:** a task with no incoming predecessor
+  relation (a source). A milestone source is *preferred* when one
+  exists, but a plain task qualifies.
+* **Project finish endpoint:** a task with no outgoing successor
+  relation (a sink). A milestone sink is *preferred* when one
+  exists, but a plain task qualifies.
 
 When multiple endpoint candidates exist (e.g., the schedule has
-several detached milestones), the earliest-by-``early_start`` wins
-for start and the latest-by-``early_finish`` wins for finish. When
-neither a start milestone nor a finish milestone can be identified
-— typically a schedule without bracketing milestones — the metric
-returns an indicator-only WARN rather than raising; downstream
-narrative flags the inspection gap.
+several detached sources), the tie-break favours a milestone first,
+then the earliest-by-``early_start`` for start / the latest-by-
+``early_finish`` for finish, then ``unique_id``. When no source can
+be identified (every task has a predecessor) or no sink can be
+identified (every task has a successor), the metric returns an
+indicator-only WARN rather than raising; downstream narrative flags
+the inspection gap.
 
 **Traversal.** Backward BFS from the finish milestone, following
 each predecessor whose task is critical
@@ -113,12 +116,15 @@ def _find_endpoints(
     schedule: Schedule,
     cpm_result: CPMResult,
 ) -> tuple[int | None, int | None]:
-    """Identify the project start and finish milestone UIDs.
+    """Identify the project start and finish endpoint UIDs.
 
-    Start milestone = ``is_milestone=True`` with no incoming
-    relation. Finish milestone = ``is_milestone=True`` with no
-    outgoing relation. Ties broken by CPM early_start (min for start,
-    max for finish).
+    Start endpoint = any task with no incoming relation (a source);
+    finish endpoint = any task with no outgoing relation (a sink).
+    Milestones are *preferred* but not required: the tie-break
+    favours a milestone first, then CPM early_start (min for start,
+    max for finish), then ``unique_id``. Returns ``(None, None)``
+    when either side has no candidate, so the caller falls back to
+    the indicator-only WARN.
     """
     pred_map = _predecessors_map(schedule)
     succ_map = _successors_map(schedule)
@@ -126,8 +132,6 @@ def _find_endpoints(
     start_candidates: list[Task] = []
     finish_candidates: list[Task] = []
     for t in schedule.tasks:
-        if not t.is_milestone:
-            continue
         if not pred_map.get(t.unique_id):
             start_candidates.append(t)
         if not succ_map.get(t.unique_id):
@@ -145,13 +149,21 @@ def _find_endpoints(
             return tc.early_finish
         return t.early_finish or t.finish or datetime.min
 
-    start_uid: int | None = None
-    finish_uid: int | None = None
-    if start_candidates:
-        start_uid = min(start_candidates, key=_early_start).unique_id
-    if finish_candidates:
-        finish_uid = max(finish_candidates, key=_early_finish).unique_id
-    return start_uid, finish_uid
+    if not start_candidates or not finish_candidates:
+        return None, None
+
+    # Milestones are *preferred*, not required: the leading key element
+    # sorts milestone candidates ahead of plain tasks, then the existing
+    # CPM early-date order, then unique_id for a stable tie-break.
+    start = min(
+        start_candidates,
+        key=lambda t: (0 if t.is_milestone else 1, _early_start(t), t.unique_id),
+    )
+    finish = max(
+        finish_candidates,
+        key=lambda t: (1 if t.is_milestone else 0, _early_finish(t), t.unique_id),
+    )
+    return start.unique_id, finish.unique_id
 
 
 def _is_critical(uid: int, cpm_result: CPMResult) -> bool:
@@ -208,9 +220,8 @@ def run_critical_path_test(
             offenders=(),
             computed_value=None,
             notes=(
-                "project endpoint milestones not identifiable "
-                "(requires start + finish milestones with no "
-                "predecessor / successor respectively)"
+                "project endpoints not identifiable (no task without "
+                "a predecessor, or no task without a successor)"
             ),
         )
 

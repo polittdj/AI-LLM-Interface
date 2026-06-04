@@ -9,16 +9,24 @@ BUILD-PLAN recommendation for Metric 12).
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 
+from app.engine.result import CPMResult, TaskCPMResult
 from app.metrics import Severity
 from app.metrics.critical_path_test import (
     CriticalPathTestMetric,
     run_critical_path_test,
 )
 from app.metrics.exceptions import MissingCPMResultError
+from app.models.calendar import Calendar
+from app.models.relation import Relation
+from app.models.schedule import Schedule
+from app.models.task import Task
 from tests._utils import cpm_result_snapshot
 from tests.fixtures.metric_schedules import (
+    ANCHOR,
     cpt_finish_not_critical_schedule,
     cpt_gap_fail_schedule,
     cpt_linear_pass_schedule,
@@ -76,13 +84,22 @@ class TestMissingCPMResult:
             run_critical_path_test(sched, None)
 
 
-class TestNoEndpoints:
-    def test_schedule_without_milestones_returns_warn(self) -> None:
+class TestStructuralEndpoints:
+    def test_schedule_without_milestones_uses_structural_endpoints(self) -> None:
+        # Pre-change this fixture WARNed (no bracketing milestones).
+        # Endpoint detection is now structural: task 1 is the only
+        # source, task 2 the only sink, and the critical 1→2 chain
+        # connects them — so the metric resolves real endpoints and
+        # PASSes instead of returning the indicator-only WARN.
         sched, cpm = cpt_no_endpoints_schedule()
         r = run_critical_path_test(sched, cpm)
-        assert r.severity is Severity.WARN
-        assert r.computed_value is None
-        assert "endpoint milestones not identifiable" in r.notes
+        assert r.severity is Severity.PASS
+        assert r.numerator == 1
+        assert r.denominator == 1
+        assert r.computed_value == 100.0
+        assert r.offenders == ()
+        assert "start_uid=1" in r.notes
+        assert "finish_uid=2" in r.notes
 
 
 class TestFinishNotCritical:
@@ -124,3 +141,74 @@ class TestBaseMetricWrapper:
         a = run_critical_path_test(sched, cpm)
         b = CriticalPathTestMetric().run(sched, cpm_result=cpm)
         assert a == b
+
+
+def _milestone_preferred_start_schedule() -> tuple[Schedule, CPMResult]:
+    """Two no-predecessor sources compete for the start endpoint: a
+    plain task (uid 10) with the *earlier* early_start and a start
+    milestone (uid 100) with a later one. Both feed T1 → Finish and
+    every task is critical, so the chain resolves. The milestone-first
+    tie-break must keep uid 100 as the start endpoint despite uid 10's
+    earlier date."""
+    tasks = [
+        Task(
+            unique_id=100,
+            task_id=100,
+            name="Start",
+            duration_minutes=0,
+            is_milestone=True,
+        ),
+        Task(unique_id=10, task_id=10, name="EarlyTask", duration_minutes=480),
+        Task(unique_id=1, task_id=1, name="T1", duration_minutes=480),
+        Task(
+            unique_id=200,
+            task_id=200,
+            name="Finish",
+            duration_minutes=0,
+            is_milestone=True,
+        ),
+    ]
+    relations = [
+        Relation(predecessor_unique_id=100, successor_unique_id=1),
+        Relation(predecessor_unique_id=10, successor_unique_id=1),
+        Relation(predecessor_unique_id=1, successor_unique_id=200),
+    ]
+    sched = Schedule(
+        project_calendar_hours_per_day=8.0,
+        name="cpt_milestone_preferred_start",
+        project_start=ANCHOR,
+        tasks=tasks,
+        relations=relations,
+        calendars=[Calendar(name="Standard")],
+    )
+    # uid 10 (plain) starts earliest; the start milestone uid 100 later.
+    early = {
+        10: ANCHOR,
+        100: ANCHOR + timedelta(days=5),
+        1: ANCHOR + timedelta(days=6),
+        200: ANCHOR + timedelta(days=7),
+    }
+    cpm = CPMResult(
+        tasks={
+            uid: TaskCPMResult(
+                unique_id=uid,
+                total_slack_minutes=0,
+                on_critical_path=True,
+                early_start=early[uid],
+            )
+            for uid in (100, 10, 1, 200)
+        },
+        critical_path_uids=frozenset({100, 10, 1, 200}),
+    )
+    return sched, cpm
+
+
+class TestMilestonePreference:
+    def test_milestone_start_beats_earlier_plain_source(self) -> None:
+        # uid 10 (plain) has an earlier early_start than the start
+        # milestone uid 100; the milestone-first tie-break must still
+        # report uid 100 as the start endpoint.
+        sched, cpm = _milestone_preferred_start_schedule()
+        r = run_critical_path_test(sched, cpm)
+        assert r.severity is Severity.PASS
+        assert "start_uid=100" in r.notes
