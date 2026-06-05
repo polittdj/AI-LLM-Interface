@@ -2058,183 +2058,59 @@ def missed_tasks_no_status_date_schedule() -> Schedule:
 
 
 # ===========================================================================
-# M7 Block 4 — Metric 12 (Critical Path Test) fixtures
+# Metric 12 (Critical Path Test) fixtures — DECM 06A401a constraint-vs-driving
 # ===========================================================================
 
 
-def cpt_linear_pass_schedule() -> tuple[Schedule, CPMResult]:
-    """Simple linear FS chain bracketed by Start/Finish milestones,
-    every task on critical path (TS=0). CPT should PASS."""
+def cpt_clean_pass_schedule() -> tuple[Schedule, CPMResult]:
+    """DECM 06A401a PASS: a clean linear FS chain bracketed by
+    Start/Finish milestones. Every task is total-float critical (TS=0)
+    *and* on the driving path traced from the project finish, so the
+    constraint set equals the driving set and ``X = 0`` → PASS.
+
+    CPM early/late dates are populated (unlike the prior structural
+    fixtures) because the 06A401a metric traces the driving path, which
+    materialises CPM-dated nodes. Consecutive task boundaries coincide
+    (predecessor early-finish == successor early-start) so every FS link
+    carries zero relationship slack and is a driving edge.
+    """
+    d0 = ANCHOR  # Mon 08:00 on the Standard 8h/day Mon-Fri calendar
+    d1 = ANCHOR + timedelta(days=1)
+    d2 = ANCHOR + timedelta(days=2)
     tasks: list[Task] = [
-        Task(
-            unique_id=100,
-            task_id=100,
-            name="Start",
-            duration_minutes=0,
-            is_milestone=True,
-        )
-    ]
-    for i in range(1, 5):
-        tasks.append(
-            Task(
-                unique_id=i,
-                task_id=i,
-                name=f"T{i}",
-                duration_minutes=480,
-            )
-        )
-    tasks.append(
-        Task(
-            unique_id=200,
-            task_id=200,
-            name="Finish",
-            duration_minutes=0,
-            is_milestone=True,
-        )
-    )
-    relations: list[Relation] = [
-        Relation(predecessor_unique_id=100, successor_unique_id=1),
-        Relation(predecessor_unique_id=1, successor_unique_id=2),
-        Relation(predecessor_unique_id=2, successor_unique_id=3),
-        Relation(predecessor_unique_id=3, successor_unique_id=4),
-        Relation(predecessor_unique_id=4, successor_unique_id=200),
-    ]
-    sched = Schedule(
-        project_calendar_hours_per_day=8.0,
-        name="cpt_linear_pass",
-        project_start=ANCHOR,
-        tasks=tasks,
-        relations=relations,
-        calendars=[_std_cal()],
-    )
-    cpm_tasks = {
-        uid: TaskCPMResult(
-            unique_id=uid,
-            total_slack_minutes=0,
-            on_critical_path=True,
-        )
-        for uid in (100, 1, 2, 3, 4, 200)
-    }
-    cpm = CPMResult(
-        tasks=cpm_tasks,
-        critical_path_uids=frozenset(cpm_tasks.keys()),
-    )
-    return sched, cpm
-
-
-def cpt_gap_fail_schedule() -> tuple[Schedule, CPMResult]:
-    """Linear chain with a float break in the middle — T3 has TS>0,
-    so the backward walk from Finish halts at T4 (whose only
-    predecessor is the non-critical T3). CPT FAIL with T4 as gap."""
-    tasks: list[Task] = [
-        Task(
-            unique_id=100,
-            task_id=100,
-            name="Start",
-            duration_minutes=0,
-            is_milestone=True,
-        )
-    ]
-    for i in range(1, 5):
-        tasks.append(
-            Task(
-                unique_id=i,
-                task_id=i,
-                name=f"T{i}",
-                duration_minutes=480,
-            )
-        )
-    tasks.append(
-        Task(
-            unique_id=200,
-            task_id=200,
-            name="Finish",
-            duration_minutes=0,
-            is_milestone=True,
-        )
-    )
-    relations: list[Relation] = [
-        Relation(predecessor_unique_id=100, successor_unique_id=1),
-        Relation(predecessor_unique_id=1, successor_unique_id=2),
-        Relation(predecessor_unique_id=2, successor_unique_id=3),
-        Relation(predecessor_unique_id=3, successor_unique_id=4),
-        Relation(predecessor_unique_id=4, successor_unique_id=200),
-    ]
-    sched = Schedule(
-        project_calendar_hours_per_day=8.0,
-        name="cpt_gap_fail",
-        project_start=ANCHOR,
-        tasks=tasks,
-        relations=relations,
-        calendars=[_std_cal()],
-    )
-    # T3 carries 480 min of slack — the break. T4 and downstream
-    # tasks are still critical, but cannot reach Start via a
-    # zero-slack predecessor because T3 is in the way.
-    tfs = {100: 0, 1: 0, 2: 0, 3: 480, 4: 0, 200: 0}
-    cpm_tasks = {
-        uid: TaskCPMResult(
-            unique_id=uid,
-            total_slack_minutes=tf,
-            on_critical_path=tf <= 0,
-        )
-        for uid, tf in tfs.items()
-    }
-    cpm = CPMResult(
-        tasks=cpm_tasks,
-        critical_path_uids=frozenset(
-            uid for uid, tf in tfs.items() if tf <= 0
-        ),
-    )
-    return sched, cpm
-
-
-def cpt_parallel_critical_paths_schedule() -> tuple[Schedule, CPMResult]:
-    """Two parallel zero-slack branches from Start merge at Finish.
-    Either branch suffices — CPT PASS."""
-    tasks: list[Task] = [
-        Task(
-            unique_id=100,
-            task_id=100,
-            name="Start",
-            duration_minutes=0,
-            is_milestone=True,
-        ),
-        Task(unique_id=1, task_id=1, name="A1", duration_minutes=480),
-        Task(unique_id=2, task_id=2, name="A2", duration_minutes=480),
-        Task(unique_id=3, task_id=3, name="B1", duration_minutes=480),
-        Task(unique_id=4, task_id=4, name="B2", duration_minutes=480),
-        Task(
-            unique_id=200,
-            task_id=200,
-            name="Finish",
-            duration_minutes=0,
-            is_milestone=True,
-        ),
+        Task(unique_id=100, task_id=100, name="Start", duration_minutes=0, is_milestone=True),
+        Task(unique_id=1, task_id=1, name="A", duration_minutes=480),
+        Task(unique_id=2, task_id=2, name="B", duration_minutes=480),
+        Task(unique_id=200, task_id=200, name="Finish", duration_minutes=0, is_milestone=True),
     ]
     relations: list[Relation] = [
         Relation(predecessor_unique_id=100, successor_unique_id=1),
         Relation(predecessor_unique_id=1, successor_unique_id=2),
         Relation(predecessor_unique_id=2, successor_unique_id=200),
-        Relation(predecessor_unique_id=100, successor_unique_id=3),
-        Relation(predecessor_unique_id=3, successor_unique_id=4),
-        Relation(predecessor_unique_id=4, successor_unique_id=200),
     ]
     sched = Schedule(
         project_calendar_hours_per_day=8.0,
-        name="cpt_parallel",
+        name="cpt_clean_pass",
         project_start=ANCHOR,
         tasks=tasks,
         relations=relations,
         calendars=[_std_cal()],
     )
+    # ES/EF/LS/LF chosen so each FS link has zero relationship slack
+    # (pred EF == succ ES) and TS=0 everywhere (late == early); the
+    # driving set therefore equals the constraint (TS<=0) set.
+    dates = {100: (d0, d0), 1: (d0, d1), 2: (d1, d2), 200: (d2, d2)}
     cpm_tasks = {
         uid: TaskCPMResult(
             unique_id=uid,
+            early_start=es,
+            early_finish=ef,
+            late_start=es,
+            late_finish=ef,
             total_slack_minutes=0,
             on_critical_path=True,
         )
-        for uid in (100, 1, 2, 3, 4, 200)
+        for uid, (es, ef) in dates.items()
     }
     cpm = CPMResult(
         tasks=cpm_tasks,
@@ -2243,17 +2119,109 @@ def cpt_parallel_critical_paths_schedule() -> tuple[Schedule, CPMResult]:
     return sched, cpm
 
 
-def cpt_no_endpoints_schedule() -> tuple[Schedule, CPMResult]:
-    """Schedule has no bracketing milestones — endpoint detection
-    returns None for both; result is indicator-only WARN."""
+def cpt_hard_constraint_fail_schedule() -> tuple[Schedule, CPMResult]:
+    """DECM 06A401a FAIL: a hard MUST_FINISH_ON constraint pins task 2
+    to TS=0 (so the total-float pass calls it critical) while the
+    project finish is driven through a different chain
+    (Start -> 1 -> Finish). Task 2 feeds Finish through a positive-slack
+    link, so it is NOT on the driving path traced from the project
+    finish. ``X = {2}`` → FAIL, with task 2 as the sole offender
+    (constraint-faked criticality).
+    """
+    d0 = ANCHOR
+    d1 = ANCHOR + timedelta(days=1)
+    d2 = ANCHOR + timedelta(days=2)
+    tasks: list[Task] = [
+        Task(unique_id=100, task_id=100, name="Start", duration_minutes=0, is_milestone=True),
+        Task(unique_id=1, task_id=1, name="Driver", duration_minutes=960),
+        Task(
+            unique_id=2,
+            task_id=2,
+            name="Pinned",
+            duration_minutes=480,
+            constraint_type=ConstraintType.MUST_FINISH_ON,
+            constraint_date=d1,
+        ),
+        Task(unique_id=200, task_id=200, name="Finish", duration_minutes=0, is_milestone=True),
+    ]
+    relations: list[Relation] = [
+        Relation(predecessor_unique_id=100, successor_unique_id=1),
+        Relation(predecessor_unique_id=1, successor_unique_id=200),
+        Relation(predecessor_unique_id=100, successor_unique_id=2),
+        Relation(predecessor_unique_id=2, successor_unique_id=200),
+    ]
+    sched = Schedule(
+        project_calendar_hours_per_day=8.0,
+        name="cpt_hard_constraint_fail",
+        project_start=ANCHOR,
+        tasks=tasks,
+        relations=relations,
+        calendars=[_std_cal()],
+    )
+    # Driver (1) drives Finish: 1.EF == Finish.ES == d2 (zero slack).
+    # Pinned (2) finishes early at d1, so the 2->Finish link carries
+    # +1 working day of positive slack (non-driving) and the driving-
+    # path trace from Finish never reaches task 2. The MUST_FINISH_ON
+    # pin still makes the total-float pass call it critical (TS=0) —
+    # that is exactly the divergence 06A401a detects.
+    dates = {100: (d0, d0), 1: (d0, d2), 2: (d0, d1), 200: (d2, d2)}
+    cpm_tasks = {
+        uid: TaskCPMResult(
+            unique_id=uid,
+            early_start=es,
+            early_finish=ef,
+            late_start=es,
+            late_finish=ef,
+            total_slack_minutes=0,
+            on_critical_path=True,
+        )
+        for uid, (es, ef) in dates.items()
+    }
+    cpm = CPMResult(
+        tasks=cpm_tasks,
+        critical_path_uids=frozenset(cpm_tasks.keys()),
+    )
+    return sched, cpm
+
+
+def cpt_empty_critical_path_schedule() -> tuple[Schedule, CPMResult]:
+    """DECM 06A401a WARN: no task is total-float critical (empty
+    ``critical_path_uids``), so there is no critical path to compare and
+    the metric returns an indicator-only WARN before tracing."""
+    tasks = [
+        Task(unique_id=1, task_id=1, name="Lonely", duration_minutes=480),
+    ]
+    sched = Schedule(
+        project_calendar_hours_per_day=8.0,
+        name="cpt_empty_critical_path",
+        project_start=ANCHOR,
+        tasks=tasks,
+        relations=[],
+        calendars=[_std_cal()],
+    )
+    cpm = CPMResult(
+        tasks={1: TaskCPMResult(unique_id=1, total_slack_minutes=480)},
+        critical_path_uids=frozenset(),
+    )
+    return sched, cpm
+
+
+def cpt_unresolvable_finish_schedule() -> tuple[Schedule, CPMResult]:
+    """DECM 06A401a WARN: a two-task cycle (1 -> 2 -> 1) has no sink, so
+    the project-finish Focus Point cannot be resolved
+    (:class:`FocusPointError`). The critical set is non-empty, so the
+    metric reaches the trace and returns an indicator-only WARN."""
     tasks = [
         Task(unique_id=1, task_id=1, name="A", duration_minutes=480),
         Task(unique_id=2, task_id=2, name="B", duration_minutes=480),
     ]
-    relations = [Relation(predecessor_unique_id=1, successor_unique_id=2)]
+    relations = [
+        Relation(predecessor_unique_id=1, successor_unique_id=2),
+        Relation(predecessor_unique_id=2, successor_unique_id=1),
+    ]
     sched = Schedule(
         project_calendar_hours_per_day=8.0,
-        name="cpt_no_endpoints",
+        name="cpt_unresolvable_finish",
         project_start=ANCHOR,
         tasks=tasks,
         relations=relations,
@@ -2269,25 +2237,18 @@ def cpt_no_endpoints_schedule() -> tuple[Schedule, CPMResult]:
     return sched, cpm
 
 
-def cpt_finish_not_critical_schedule() -> tuple[Schedule, CPMResult]:
-    """Project finish milestone has positive total_slack → CPT FAIL
-    at the top; evidence records the finish as the gap."""
+def cpt_uncomputable_driving_path_schedule() -> tuple[Schedule, CPMResult]:
+    """DECM 06A401a WARN: the project-finish Focus Point resolves (the
+    Finish milestone is a sink) but the CPM result carries no early/late
+    dates, so the driving-path tracer cannot materialise the finish node
+    and raises :class:`DrivingPathError`. The metric catches it and
+    returns an indicator-only WARN instead of crashing the dispatch
+    provider. Mirrors a CPMResult that pre-dates the driving-path
+    contract (e.g. the 14-metric integration fixture)."""
     tasks = [
-        Task(
-            unique_id=100,
-            task_id=100,
-            name="Start",
-            duration_minutes=0,
-            is_milestone=True,
-        ),
-        Task(unique_id=1, task_id=1, name="T1", duration_minutes=480),
-        Task(
-            unique_id=200,
-            task_id=200,
-            name="Finish",
-            duration_minutes=0,
-            is_milestone=True,
-        ),
+        Task(unique_id=100, task_id=100, name="Start", duration_minutes=0, is_milestone=True),
+        Task(unique_id=1, task_id=1, name="A", duration_minutes=480),
+        Task(unique_id=200, task_id=200, name="Finish", duration_minutes=0, is_milestone=True),
     ]
     relations = [
         Relation(predecessor_unique_id=100, successor_unique_id=1),
@@ -2295,22 +2256,22 @@ def cpt_finish_not_critical_schedule() -> tuple[Schedule, CPMResult]:
     ]
     sched = Schedule(
         project_calendar_hours_per_day=8.0,
-        name="cpt_finish_not_critical",
+        name="cpt_uncomputable_driving_path",
         project_start=ANCHOR,
         tasks=tasks,
         relations=relations,
         calendars=[_std_cal()],
     )
-    cpm_tasks = {
-        100: TaskCPMResult(unique_id=100, total_slack_minutes=0),
-        1: TaskCPMResult(unique_id=1, total_slack_minutes=0),
-        # Finish has high slack — float exists to contract finish,
-        # which in this synthetic case violates CPT.
-        200: TaskCPMResult(unique_id=200, total_slack_minutes=2400),
-    }
+    # Non-empty critical set but no early/late dates -> trace_driving_path
+    # cannot build the finish node and raises DrivingPathError.
     cpm = CPMResult(
-        tasks=cpm_tasks,
-        critical_path_uids=frozenset({100, 1}),
+        tasks={
+            uid: TaskCPMResult(
+                unique_id=uid, total_slack_minutes=0, on_critical_path=True
+            )
+            for uid in (100, 1, 200)
+        },
+        critical_path_uids=frozenset({100, 1, 200}),
     )
     return sched, cpm
 
