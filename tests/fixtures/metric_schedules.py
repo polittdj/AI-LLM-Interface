@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from app.engine.cpm import compute_cpm
 from app.engine.result import CPMResult, TaskCPMResult
 from app.models.calendar import Calendar
 from app.models.enums import ConstraintType, RelationType
@@ -2282,127 +2283,260 @@ def cpt_uncomputable_driving_path_schedule() -> tuple[Schedule, CPMResult]:
 
 
 def cpli_on_track_schedule() -> tuple[Schedule, CPMResult]:
-    """Schedule forecast to finish on baseline — CPLI = 1.0 → PASS.
+    """Unconstrained schedule whose critical path carries zero total
+    float — corrected total-float CPLI = (CPL + 0) / CPL = 1.0 → PASS.
 
-    5 tasks on the critical path; baseline_finish == current finish
-    for every task, so total_float = 0 and CPLI = baseline_cp_length
-    / baseline_cp_length = 1.0.
+    Layout: a start milestone, a 5-task FS chain (1 working day each),
+    and a finish milestone, all default ASAP on a 5x8 Standard calendar.
+    The engine anchors the backward pass on the computed project finish,
+    so every critical task — including the finish sink — gets
+    ``total_slack_minutes == 0``. ``status_date == project_start`` so the
+    working-time critical-path length spans the whole chain.
+
+    Hand math (8h/day, 480 min = 1 WD; ANCHOR 2026-04-20 is a Monday):
+    the finish sink's early_finish lands on 2026-04-27 08:00, five
+    working days after the data date → CPL = 5 * 480 = 2400 min;
+    project_total_float = 0 → CPLI = (2400 + 0) / 2400 = 1.0 exactly.
+
+    The CPMResult is produced by the real engine so the negative-/zero-
+    float semantics are genuine, not asserted by hand.
     """
-    tasks: list[Task] = []
-    for i in range(1, 6):
-        bs = ANCHOR + timedelta(days=(i - 1) * 2)
-        bf = ANCHOR + timedelta(days=i * 2)
-        tasks.append(
-            Task(
-                unique_id=i,
-                task_id=i,
-                name=f"T{i}",
-                duration_minutes=960,
-                baseline_start=bs,
-                baseline_finish=bf,
-                baseline_duration_minutes=960,
-                start=bs,
-                finish=bf,
-            )
+    tasks: list[Task] = [
+        Task(
+            unique_id=100,
+            task_id=100,
+            name="Start",
+            duration_minutes=0,
+            is_milestone=True,
         )
-    project_finish = ANCHOR + timedelta(days=10)
+    ]
+    for i in range(1, 6):
+        tasks.append(
+            Task(unique_id=i, task_id=i, name=f"T{i}", duration_minutes=480)
+        )
+    tasks.append(
+        Task(
+            unique_id=200,
+            task_id=200,
+            name="Finish",
+            duration_minutes=0,
+            is_milestone=True,
+        )
+    )
+    relations = [Relation(predecessor_unique_id=100, successor_unique_id=1)]
+    for i in range(1, 5):
+        relations.append(
+            Relation(predecessor_unique_id=i, successor_unique_id=i + 1)
+        )
+    relations.append(Relation(predecessor_unique_id=5, successor_unique_id=200))
     sched = Schedule(
         project_calendar_hours_per_day=8.0,
         name="cpli_on_track",
         status_date=ANCHOR,
         project_start=ANCHOR,
-        project_finish=project_finish,
         tasks=tasks,
+        relations=relations,
         calendars=[_std_cal()],
     )
-    cpm = CPMResult(
-        tasks={
-            uid: TaskCPMResult(unique_id=uid, total_slack_minutes=0)
-            for uid in (1, 2, 3, 4, 5)
-        },
-        critical_path_uids=frozenset({1, 2, 3, 4, 5}),
-        project_finish=project_finish,
-    )
-    return sched, cpm
+    return sched, compute_cpm(sched)
 
 
 def cpli_slip_fail_schedule() -> tuple[Schedule, CPMResult]:
-    """Schedule slipped — CPLI < 0.95 → FAIL.
+    """Schedule whose critical path runs past a hard finish deadline, so
+    the engine produces NEGATIVE total float on the CP — corrected CPLI
+    < 0.95 → FAIL.
 
-    5 tasks on critical path spanning 10 calendar days baseline.
-    Current project_finish is 3 calendar days late → total_float
-    = -3 calendar days. baseline_cp_length = 10 calendar days.
-    CPLI = (10 + (-3)) / 10 = 0.70 < 0.95.
+    Layout: a start milestone, a 10-task FS chain (1 working day each),
+    and a finish milestone carrying ``FINISH_NO_LATER_THAN`` two working
+    days BEFORE its calculated early finish. The backward pass pulls the
+    sink's late finish back to the deadline, so the whole critical path
+    carries total_slack = -960 min (-2 WD).
+
+    Hand math (8h/day; ANCHOR 2026-04-20 Monday): the finish sink's
+    early_finish lands on 2026-05-04 08:00, ten working days after the
+    data date → CPL = 10 * 480 = 4800 min. The deadline 2026-04-30 08:00
+    is two working days earlier, so project_total_float = -960 min →
+    CPLI = (4800 + (-960)) / 4800 = 3840 / 4800 = 0.8 exactly < 0.95.
     """
-    tasks: list[Task] = []
-    for i in range(1, 6):
-        bs = ANCHOR + timedelta(days=(i - 1) * 2)
-        bf = ANCHOR + timedelta(days=i * 2)
-        tasks.append(
-            Task(
-                unique_id=i,
-                task_id=i,
-                name=f"T{i}",
-                duration_minutes=960,
-                baseline_start=bs,
-                baseline_finish=bf,
-                baseline_duration_minutes=960,
-                start=bs,
-                finish=bf + timedelta(days=1),
-            )
+    deadline = datetime(2026, 4, 30, 8, 0, tzinfo=UTC)
+    tasks: list[Task] = [
+        Task(
+            unique_id=100,
+            task_id=100,
+            name="Start",
+            duration_minutes=0,
+            is_milestone=True,
         )
-    project_finish = ANCHOR + timedelta(days=13)  # 3 days past baseline
+    ]
+    for i in range(1, 11):
+        tasks.append(
+            Task(unique_id=i, task_id=i, name=f"T{i}", duration_minutes=480)
+        )
+    tasks.append(
+        Task(
+            unique_id=200,
+            task_id=200,
+            name="Finish",
+            duration_minutes=0,
+            is_milestone=True,
+            constraint_type=ConstraintType.FINISH_NO_LATER_THAN,
+            constraint_date=deadline,
+        )
+    )
+    relations = [Relation(predecessor_unique_id=100, successor_unique_id=1)]
+    for i in range(1, 10):
+        relations.append(
+            Relation(predecessor_unique_id=i, successor_unique_id=i + 1)
+        )
+    relations.append(Relation(predecessor_unique_id=10, successor_unique_id=200))
     sched = Schedule(
         project_calendar_hours_per_day=8.0,
         name="cpli_slip",
-        status_date=ANCHOR + timedelta(days=5),
+        status_date=ANCHOR,
         project_start=ANCHOR,
-        project_finish=project_finish,
         tasks=tasks,
+        relations=relations,
         calendars=[_std_cal()],
     )
-    cpm = CPMResult(
-        tasks={
-            uid: TaskCPMResult(unique_id=uid, total_slack_minutes=-480)
-            for uid in (1, 2, 3, 4, 5)
-        },
-        critical_path_uids=frozenset({1, 2, 3, 4, 5}),
-        project_finish=project_finish,
-    )
-    return sched, cpm
+    return sched, compute_cpm(sched)
 
 
-def cpli_no_baseline_schedule() -> tuple[Schedule, CPMResult]:
-    """Schedule without baseline coverage — indicator-only WARN."""
-    tasks = [
+def _cpli_cofinish_schedule(
+    *, deadline_on_high_uid: bool, name: str
+) -> tuple[Schedule, CPMResult]:
+    """Two parallel CP chains co-finishing on the same date, where ONE
+    co-finishing terminal is behind a hard finish deadline (negative
+    total slack) and the OTHER is not (zero total slack).
+
+    The engine places every task with ``total_slack_minutes <= 0`` on the
+    critical path (``app/engine/cpm.py`` ``on_critical`` rule), so the two
+    terminals tie on the latest ``early_finish`` while carrying *different*
+    total slack. This is the adversarial case the largest-``unique_id``
+    tiebreak mishandles: the project total float at a co-finish is the
+    **minimum** total slack among the latest-early_finish ties (the binding
+    deadline), not the value at whichever tied task happens to own the
+    largest UID.
+
+    Layout (8h/day Standard calendar; ANCHOR 2026-04-20 is a Monday;
+    ``status_date == project_start == ANCHOR``):
+
+    * a start milestone (UID 100), and
+    * two parallel FS chains, each a 1-WD predecessor feeding a 1-WD
+      terminal, so both terminals' early_finish land on 2026-04-22 08:00
+      (two working days after the data date).
+
+    One terminal carries ``FINISH_NO_LATER_THAN`` 2026-04-21 08:00 — one
+    working day BEFORE its 2026-04-22 08:00 early finish — so the backward
+    pass pulls its late finish to the deadline and the engine emits
+    ``total_slack = -480`` min (-1 WD) on that chain. The other terminal is
+    unconstrained, so it anchors on the project finish and the engine emits
+    ``total_slack = 0``. Both terminals are on the critical path and share
+    the latest early_finish.
+
+    UID assignment (the part the defect turns on): the two terminals are
+    UID 2 and UID 4. ``deadline_on_high_uid`` routes the deadline:
+
+    * ``False`` — the deadline is on UID 2 and the CLEAN (zero-float)
+      terminal is UID 4. Under the superseded largest-UID tiebreak the
+      clean UID-4 terminal wins, project_total_float reads ``0`` and CPLI
+      returns ``1.0`` PASS — a false PASS on a schedule genuinely behind a
+      hard deadline.
+    * ``True`` — the deadline is on UID 4 (the clean terminal is UID 2).
+      The largest-UID tiebreak happens to land on the deadline terminal,
+      so the superseded code already returns the correct FAIL here.
+
+    Under the corrected minimum-total-float rule BOTH arrangements return
+    the SAME verdict — the verdict must not depend on UID assignment.
+
+    Hand math (independent of the helpers under test): CPL =
+    working_minutes_between(2026-04-20 08:00, 2026-04-22 08:00) = 2 * 480 =
+    960 min; project_total_float = min(-480, 0) = -480 min → CPLI =
+    (960 + (-480)) / 960 = 480 / 960 = 0.5 exactly < 0.95 → FAIL.
+
+    The CPMResult is produced by the real engine so the negative-/zero-
+    float co-finish is genuine, not asserted by hand.
+    """
+    deadline = datetime(2026, 4, 21, 8, 0, tzinfo=UTC)
+    deadline_terminal_uid = 4 if deadline_on_high_uid else 2
+    tasks: list[Task] = [
         Task(
-            unique_id=i,
-            task_id=i,
-            name=f"T{i}",
-            duration_minutes=480,
-            start=ANCHOR + timedelta(days=i),
-            finish=ANCHOR + timedelta(days=i + 1),
+            unique_id=100,
+            task_id=100,
+            name="Start",
+            duration_minutes=0,
+            is_milestone=True,
         )
-        for i in range(1, 4)
+    ]
+    # Chain feeding terminal UID 2: predecessor UID 1 → terminal UID 2.
+    # Chain feeding terminal UID 4: predecessor UID 3 → terminal UID 4.
+    for pred_uid, term_uid in ((1, 2), (3, 4)):
+        tasks.append(
+            Task(
+                unique_id=pred_uid,
+                task_id=pred_uid,
+                name=f"Pred{pred_uid}",
+                duration_minutes=480,
+            )
+        )
+        is_deadline = term_uid == deadline_terminal_uid
+        tasks.append(
+            Task(
+                unique_id=term_uid,
+                task_id=term_uid,
+                name=f"Term{term_uid}{'_deadline' if is_deadline else '_clean'}",
+                duration_minutes=480,
+                constraint_type=(
+                    ConstraintType.FINISH_NO_LATER_THAN
+                    if is_deadline
+                    else ConstraintType.AS_SOON_AS_POSSIBLE
+                ),
+                constraint_date=deadline if is_deadline else None,
+            )
+        )
+    relations = [
+        Relation(predecessor_unique_id=100, successor_unique_id=1),
+        Relation(predecessor_unique_id=1, successor_unique_id=2),
+        Relation(predecessor_unique_id=100, successor_unique_id=3),
+        Relation(predecessor_unique_id=3, successor_unique_id=4),
     ]
     sched = Schedule(
         project_calendar_hours_per_day=8.0,
-        name="cpli_no_baseline",
+        name=name,
         status_date=ANCHOR,
         project_start=ANCHOR,
-        project_finish=ANCHOR + timedelta(days=5),
         tasks=tasks,
+        relations=relations,
         calendars=[_std_cal()],
     )
-    cpm = CPMResult(
-        tasks={
-            uid: TaskCPMResult(unique_id=uid, total_slack_minutes=0)
-            for uid in (1, 2, 3)
-        },
-        critical_path_uids=frozenset({1, 2, 3}),
-        project_finish=ANCHOR + timedelta(days=5),
+    return sched, compute_cpm(sched)
+
+
+def cpli_cofinish_clean_high_uid_schedule() -> tuple[Schedule, CPMResult]:
+    """Malign co-finish — the CLEAN (zero-float) terminal owns the larger
+    UID, so the superseded largest-UID tiebreak picks it and returns a
+    false PASS (CPLI 1.0). The corrected minimum-total-float rule reads the
+    binding -480-min float and returns CPLI 0.5 → FAIL.
+
+    See :func:`_cpli_cofinish_schedule` for the full geometry and hand math.
+    """
+    return _cpli_cofinish_schedule(
+        deadline_on_high_uid=False, name="cpli_cofinish_clean_high_uid"
     )
-    return sched, cpm
+
+
+def cpli_cofinish_deadline_high_uid_schedule() -> tuple[Schedule, CPMResult]:
+    """Control co-finish — the DEADLINE (negative-float) terminal owns the
+    larger UID. The superseded largest-UID tiebreak already lands on it
+    (correct FAIL), and the corrected minimum-total-float rule returns the
+    identical CPLI 0.5 → FAIL. Paired with
+    :func:`cpli_cofinish_clean_high_uid_schedule` to prove the verdict does
+    not depend on UID assignment.
+
+    See :func:`_cpli_cofinish_schedule` for the full geometry and hand math.
+    """
+    return _cpli_cofinish_schedule(
+        deadline_on_high_uid=True, name="cpli_cofinish_deadline_high_uid"
+    )
 
 
 # ===========================================================================
