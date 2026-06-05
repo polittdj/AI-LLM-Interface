@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from app.engine.cpm import compute_cpm
 from app.engine.result import CPMResult, TaskCPMResult
 from app.models.calendar import Calendar
 from app.models.enums import ConstraintType, RelationType
@@ -2282,127 +2283,122 @@ def cpt_uncomputable_driving_path_schedule() -> tuple[Schedule, CPMResult]:
 
 
 def cpli_on_track_schedule() -> tuple[Schedule, CPMResult]:
-    """Schedule forecast to finish on baseline — CPLI = 1.0 → PASS.
+    """Unconstrained schedule whose critical path carries zero total
+    float — corrected total-float CPLI = (CPL + 0) / CPL = 1.0 → PASS.
 
-    5 tasks on the critical path; baseline_finish == current finish
-    for every task, so total_float = 0 and CPLI = baseline_cp_length
-    / baseline_cp_length = 1.0.
+    Layout: a start milestone, a 5-task FS chain (1 working day each),
+    and a finish milestone, all default ASAP on a 5x8 Standard calendar.
+    The engine anchors the backward pass on the computed project finish,
+    so every critical task — including the finish sink — gets
+    ``total_slack_minutes == 0``. ``status_date == project_start`` so the
+    working-time critical-path length spans the whole chain.
+
+    Hand math (8h/day, 480 min = 1 WD; ANCHOR 2026-04-20 is a Monday):
+    the finish sink's early_finish lands on 2026-04-27 08:00, five
+    working days after the data date → CPL = 5 * 480 = 2400 min;
+    project_total_float = 0 → CPLI = (2400 + 0) / 2400 = 1.0 exactly.
+
+    The CPMResult is produced by the real engine so the negative-/zero-
+    float semantics are genuine, not asserted by hand.
     """
-    tasks: list[Task] = []
-    for i in range(1, 6):
-        bs = ANCHOR + timedelta(days=(i - 1) * 2)
-        bf = ANCHOR + timedelta(days=i * 2)
-        tasks.append(
-            Task(
-                unique_id=i,
-                task_id=i,
-                name=f"T{i}",
-                duration_minutes=960,
-                baseline_start=bs,
-                baseline_finish=bf,
-                baseline_duration_minutes=960,
-                start=bs,
-                finish=bf,
-            )
+    tasks: list[Task] = [
+        Task(
+            unique_id=100,
+            task_id=100,
+            name="Start",
+            duration_minutes=0,
+            is_milestone=True,
         )
-    project_finish = ANCHOR + timedelta(days=10)
+    ]
+    for i in range(1, 6):
+        tasks.append(
+            Task(unique_id=i, task_id=i, name=f"T{i}", duration_minutes=480)
+        )
+    tasks.append(
+        Task(
+            unique_id=200,
+            task_id=200,
+            name="Finish",
+            duration_minutes=0,
+            is_milestone=True,
+        )
+    )
+    relations = [Relation(predecessor_unique_id=100, successor_unique_id=1)]
+    for i in range(1, 5):
+        relations.append(
+            Relation(predecessor_unique_id=i, successor_unique_id=i + 1)
+        )
+    relations.append(Relation(predecessor_unique_id=5, successor_unique_id=200))
     sched = Schedule(
         project_calendar_hours_per_day=8.0,
         name="cpli_on_track",
         status_date=ANCHOR,
         project_start=ANCHOR,
-        project_finish=project_finish,
         tasks=tasks,
+        relations=relations,
         calendars=[_std_cal()],
     )
-    cpm = CPMResult(
-        tasks={
-            uid: TaskCPMResult(unique_id=uid, total_slack_minutes=0)
-            for uid in (1, 2, 3, 4, 5)
-        },
-        critical_path_uids=frozenset({1, 2, 3, 4, 5}),
-        project_finish=project_finish,
-    )
-    return sched, cpm
+    return sched, compute_cpm(sched)
 
 
 def cpli_slip_fail_schedule() -> tuple[Schedule, CPMResult]:
-    """Schedule slipped — CPLI < 0.95 → FAIL.
+    """Schedule whose critical path runs past a hard finish deadline, so
+    the engine produces NEGATIVE total float on the CP — corrected CPLI
+    < 0.95 → FAIL.
 
-    5 tasks on critical path spanning 10 calendar days baseline.
-    Current project_finish is 3 calendar days late → total_float
-    = -3 calendar days. baseline_cp_length = 10 calendar days.
-    CPLI = (10 + (-3)) / 10 = 0.70 < 0.95.
+    Layout: a start milestone, a 10-task FS chain (1 working day each),
+    and a finish milestone carrying ``FINISH_NO_LATER_THAN`` two working
+    days BEFORE its calculated early finish. The backward pass pulls the
+    sink's late finish back to the deadline, so the whole critical path
+    carries total_slack = -960 min (-2 WD).
+
+    Hand math (8h/day; ANCHOR 2026-04-20 Monday): the finish sink's
+    early_finish lands on 2026-05-04 08:00, ten working days after the
+    data date → CPL = 10 * 480 = 4800 min. The deadline 2026-04-30 08:00
+    is two working days earlier, so project_total_float = -960 min →
+    CPLI = (4800 + (-960)) / 4800 = 3840 / 4800 = 0.8 exactly < 0.95.
     """
-    tasks: list[Task] = []
-    for i in range(1, 6):
-        bs = ANCHOR + timedelta(days=(i - 1) * 2)
-        bf = ANCHOR + timedelta(days=i * 2)
-        tasks.append(
-            Task(
-                unique_id=i,
-                task_id=i,
-                name=f"T{i}",
-                duration_minutes=960,
-                baseline_start=bs,
-                baseline_finish=bf,
-                baseline_duration_minutes=960,
-                start=bs,
-                finish=bf + timedelta(days=1),
-            )
+    deadline = datetime(2026, 4, 30, 8, 0, tzinfo=UTC)
+    tasks: list[Task] = [
+        Task(
+            unique_id=100,
+            task_id=100,
+            name="Start",
+            duration_minutes=0,
+            is_milestone=True,
         )
-    project_finish = ANCHOR + timedelta(days=13)  # 3 days past baseline
+    ]
+    for i in range(1, 11):
+        tasks.append(
+            Task(unique_id=i, task_id=i, name=f"T{i}", duration_minutes=480)
+        )
+    tasks.append(
+        Task(
+            unique_id=200,
+            task_id=200,
+            name="Finish",
+            duration_minutes=0,
+            is_milestone=True,
+            constraint_type=ConstraintType.FINISH_NO_LATER_THAN,
+            constraint_date=deadline,
+        )
+    )
+    relations = [Relation(predecessor_unique_id=100, successor_unique_id=1)]
+    for i in range(1, 10):
+        relations.append(
+            Relation(predecessor_unique_id=i, successor_unique_id=i + 1)
+        )
+    relations.append(Relation(predecessor_unique_id=10, successor_unique_id=200))
     sched = Schedule(
         project_calendar_hours_per_day=8.0,
         name="cpli_slip",
-        status_date=ANCHOR + timedelta(days=5),
-        project_start=ANCHOR,
-        project_finish=project_finish,
-        tasks=tasks,
-        calendars=[_std_cal()],
-    )
-    cpm = CPMResult(
-        tasks={
-            uid: TaskCPMResult(unique_id=uid, total_slack_minutes=-480)
-            for uid in (1, 2, 3, 4, 5)
-        },
-        critical_path_uids=frozenset({1, 2, 3, 4, 5}),
-        project_finish=project_finish,
-    )
-    return sched, cpm
-
-
-def cpli_no_baseline_schedule() -> tuple[Schedule, CPMResult]:
-    """Schedule without baseline coverage — indicator-only WARN."""
-    tasks = [
-        Task(
-            unique_id=i,
-            task_id=i,
-            name=f"T{i}",
-            duration_minutes=480,
-            start=ANCHOR + timedelta(days=i),
-            finish=ANCHOR + timedelta(days=i + 1),
-        )
-        for i in range(1, 4)
-    ]
-    sched = Schedule(
-        project_calendar_hours_per_day=8.0,
-        name="cpli_no_baseline",
         status_date=ANCHOR,
         project_start=ANCHOR,
-        project_finish=ANCHOR + timedelta(days=5),
         tasks=tasks,
+        relations=relations,
         calendars=[_std_cal()],
     )
-    cpm = CPMResult(
-        tasks={
-            uid: TaskCPMResult(unique_id=uid, total_slack_minutes=0)
-            for uid in (1, 2, 3)
-        },
-        critical_path_uids=frozenset({1, 2, 3}),
-        project_finish=ANCHOR + timedelta(days=5),
-    )
-    return sched, cpm
+    return sched, compute_cpm(sched)
 
 
 # ===========================================================================

@@ -8,6 +8,9 @@ in the suite (no regression on the 573-test M5 baseline).
 
 from __future__ import annotations
 
+import dataclasses
+from datetime import timedelta
+
 from app.engine.cpm import compute_cpm
 from app.engine.result import CPMResult
 from app.metrics import (
@@ -321,9 +324,18 @@ class TestFourteenMetricIntegration:
 
     def test_cpli_reports_valid_ratio(self) -> None:
         sched, cpm = m7_integration_schedule()
-        r = run_cpli(sched, cpm)
-        assert r.computed_value is not None
-        # project_finish matches baseline's max → CPLI ≈ 1.0.
+        # The corrected total-float CPLI sizes the critical path from the
+        # finish sink's early_finish; the fixture's hand-built CPM is
+        # dateless, so stamp the finish milestone (UID 200) with an
+        # early_finish after the status date. Its total_slack is 0 (the CP
+        # is on track to the data date) → CPLI = (CPL + 0) / CPL = 1.0.
+        tasks = dict(cpm.tasks)
+        tasks[200] = dataclasses.replace(
+            tasks[200], early_finish=sched.status_date + timedelta(days=20)
+        )
+        dated = dataclasses.replace(cpm, tasks=tasks)
+        r = run_cpli(sched, dated)
+        assert r.computed_value == 1.0
         assert r.severity is Severity.PASS
 
     def test_bei_denominator_excludes_early_finisher(self) -> None:

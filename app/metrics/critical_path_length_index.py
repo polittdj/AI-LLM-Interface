@@ -1,49 +1,52 @@
 """DCMA Metric 13 — Critical Path Length Index (CPLI).
 
-**Formula** (``dcma-14-point-assessment §4.13``):
+**Formula** (corrected total-float convention — DCMA / RonWinter 2011,
+``dcma-14-point-assessment §4.13``):
 
-    CPLI = (baseline_cp_length + total_float_to_contract_finish)
-           / baseline_cp_length
+    CPLI = (CPL_minutes + project_total_float_minutes) / CPL_minutes
 
     threshold = ≥ 0.95 (configurable via
                 MetricOptions.cpli_threshold_value).
 
 Where:
 
-* ``baseline_cp_length`` is the critical-path length from baseline
-  fields — Phase 1 approximation per
-  :func:`app.metrics.baseline.baseline_critical_path_length_minutes`.
-* ``total_float_to_contract_finish`` is the signed calendar-minute
-  delta between the baseline project finish and the current project
-  finish. Positive means the project is forecast to finish before
-  baseline (ahead of schedule); negative means late. Convention
-  matches the DCMA worked example — see ``§5.2``: CP=250 WD, TF =
-  -10 WD → CPLI = 0.96 (pass); TF = -20 WD → CPLI = 0.92 (fail).
+* ``CPL_minutes`` is the **working-time** length of the critical path
+  from the data date to the project finish, measured on the project
+  default calendar with
+  :func:`app.engine.calendar_math.working_minutes_between` — i.e.
+  computed identically to how the CPM engine measures every duration
+  and slack, so the ratio is unit-consistent. "from" =
+  :attr:`Schedule.status_date` if present, else
+  :attr:`CPMResult.project_start`; "to" = the early finish of the
+  project-finish sink (the critical-path task carrying the latest
+  :attr:`TaskCPMResult.early_finish`).
+* ``project_total_float_minutes`` is the total slack of that endpoint
+  task (:attr:`TaskCPMResult.total_slack_minutes`). The CPM engine
+  emits total slack in **working minutes** (``cpm.py`` computes it with
+  ``working_minutes_between``), the same unit as ``CPL_minutes``. It is
+  ``0`` when the project finish is unconstrained and **negative** when
+  the critical path runs past a hard finish deadline (a must-finish /
+  no-later-than constraint earlier than the calculated early finish).
 
-**Unit convention.** Both the CP length and the total float are in
-**calendar minutes** for Phase 1 (per §9.1 ledger — working-minute
-refinement at weekend / holiday boundaries is a Phase 2 item). The
-ratio cancels units, so calendar vs working minutes yields the
-same CPLI provided both sides use the same unit. The narrative
-layer renders the CP length in working days via
-:func:`app.engine.duration.minutes_to_working_days` for analyst
-readability; the metric itself operates on minutes.
+A schedule on track to its data-date-relative finish, with no deadline
+pressure, carries zero total float on the critical path → CPLI = 1.0.
+Negative total float (the CP is behind a deadline) drives CPLI below
+1.0; the lower the ratio, the deeper the compression required to
+recover. A CPLI above 1.0 reflects positive float to the deadline.
 
-**Baseline project finish.** Derived as the latest ``baseline_finish``
-across tasks on the current critical path
-(``cpm_result.critical_path_uids``). This matches the Phase 1
-convention in
-:func:`app.metrics.baseline.baseline_critical_path_length_minutes`:
-baseline relations are assumed identical to current relations, so
-the critical-path UID set is a defensible stand-in.
+**No baseline dependence.** Unlike the superseded baseline-variance
+formula, CPLI is computed purely from the CPM result and the project
+calendar. It does **not** read :attr:`Task.baseline_start` /
+:attr:`Task.baseline_finish`, :attr:`Schedule.project_finish`, or any
+helper in :mod:`app.metrics.baseline`.
 
-**Baseline required.** When the schedule has no baseline coverage
-(``has_baseline_coverage(schedule) is False``) or when
-:func:`baseline_critical_path_length_minutes` returns ``None``, the
-metric returns an indicator-only
-:class:`~app.metrics.base.MetricResult` with
-``severity=Severity.WARN`` and an explanatory ``notes`` string.
-It does **not** raise per BUILD-PLAN §§2.15, 3.7.
+**Indicator-only WARN.** When the project-finish endpoint cannot be
+resolved (the critical path is empty, or no critical task carries an
+``early_finish``), or when ``CPL_minutes <= 0`` (the endpoint finishes
+at or before the data date), the metric returns an indicator-only
+:class:`~app.metrics.base.MetricResult` with ``severity=Severity.WARN``
+and ``computed_value=None`` and an explanatory ``notes`` string. It does
+**not** raise per BUILD-PLAN §§2.15, 3.7.
 
 **CPMResult required.** ``cpm_result is None`` raises
 :class:`~app.metrics.exceptions.MissingCPMResultError`.
@@ -59,10 +62,9 @@ individual tasks.
 
 from __future__ import annotations
 
-from datetime import datetime
-
+from app.engine.calendar_math import working_minutes_between
 from app.engine.duration import minutes_to_working_days
-from app.engine.result import CPMResult
+from app.engine.result import CPMResult, TaskCPMResult
 from app.metrics.base import (
     BaseMetric,
     MetricResult,
@@ -70,12 +72,9 @@ from app.metrics.base import (
     Severity,
     ThresholdConfig,
 )
-from app.metrics.baseline import (
-    baseline_critical_path_length_minutes,
-    has_baseline_coverage,
-)
 from app.metrics.exceptions import MissingCPMResultError
 from app.metrics.options import MetricOptions
+from app.models.calendar import Calendar
 from app.models.schedule import Schedule
 
 _METRIC_ID = "DCMA-13"
@@ -87,33 +86,40 @@ _SOURCE_DECM = (
 )
 
 
-def _calendar_hours_per_day(schedule: Schedule) -> float:
+def _default_calendar(schedule: Schedule) -> Calendar:
+    """Resolve the project default calendar the way the CPM engine does
+    (:func:`app.engine.cpm._find_calendar`): match
+    :attr:`Schedule.default_calendar_name`, else fall back to the first
+    calendar, else synthesize a ``Standard`` calendar. Using the same
+    calendar the engine ran on keeps the working-minute CPL consistent
+    with the engine-emitted ``total_slack_minutes``."""
     for cal in schedule.calendars:
         if cal.name == schedule.default_calendar_name:
-            return cal.hours_per_day
+            return cal
     if schedule.calendars:
-        return schedule.calendars[0].hours_per_day
-    return 8.0
+        return schedule.calendars[0]
+    return Calendar(name=schedule.default_calendar_name or "Standard")
 
 
-def _baseline_project_finish(
-    schedule: Schedule, cpm_result: CPMResult
-) -> datetime | None:
-    """Return the latest ``baseline_finish`` across tasks on the
-    current critical path. ``None`` when the set is empty or any
-    critical task lacks a baseline finish."""
-    if not cpm_result.critical_path_uids:
+def _project_finish_endpoint(cpm_result: CPMResult) -> TaskCPMResult | None:
+    """Return the critical-path task that is the project-finish sink —
+    the one with the latest ``early_finish``.
+
+    Returns ``None`` when the critical path is empty or no critical task
+    carries an ``early_finish``. Ties on ``early_finish`` are broken by
+    the largest ``unique_id`` so the finish milestone wins over a
+    co-finishing predecessor and the choice is deterministic regardless
+    of frozenset iteration order (co-finishing CP tasks share the same
+    total slack, so the verdict is unaffected either way)."""
+    candidates = [
+        cpm_result.tasks[uid]
+        for uid in cpm_result.critical_path_uids
+        if uid in cpm_result.tasks
+        and cpm_result.tasks[uid].early_finish is not None
+    ]
+    if not candidates:
         return None
-    by_uid = {t.unique_id: t for t in schedule.tasks}
-    finishes: list[datetime] = []
-    for uid in cpm_result.critical_path_uids:
-        t = by_uid.get(uid)
-        if t is None or t.baseline_finish is None:
-            return None
-        finishes.append(t.baseline_finish)
-    if not finishes:
-        return None
-    return max(finishes)
+    return max(candidates, key=lambda t: (t.early_finish, t.unique_id))
 
 
 def _threshold_config(opts: MetricOptions) -> ThresholdConfig:
@@ -126,6 +132,21 @@ def _threshold_config(opts: MetricOptions) -> ThresholdConfig:
     )
 
 
+def _warn(threshold: ThresholdConfig, note: str) -> MetricResult:
+    """Build the indicator-only WARN result (no computed value)."""
+    return MetricResult(
+        metric_id=_METRIC_ID,
+        metric_name=_METRIC_NAME,
+        severity=Severity.WARN,
+        threshold=threshold,
+        numerator=0,
+        denominator=0,
+        offenders=(),
+        computed_value=None,
+        notes=note,
+    )
+
+
 def run_cpli(
     schedule: Schedule,
     cpm_result: CPMResult | None = None,
@@ -133,8 +154,8 @@ def run_cpli(
 ) -> MetricResult:
     """Compute DCMA Metric 13 (CPLI).
 
-    See module docstring for formula and no-baseline / missing-CPM
-    behaviour.
+    See module docstring for the corrected total-float formula, the
+    units, and the WARN / missing-CPM behaviour.
     """
     if cpm_result is None:
         raise MissingCPMResultError(_METRIC_ID)
@@ -142,84 +163,65 @@ def run_cpli(
     opts = options if options is not None else MetricOptions()
     threshold = _threshold_config(opts)
 
-    if not has_baseline_coverage(schedule):
-        return MetricResult(
-            metric_id=_METRIC_ID,
-            metric_name=_METRIC_NAME,
-            severity=Severity.WARN,
-            threshold=threshold,
-            numerator=0,
-            denominator=0,
-            offenders=(),
-            computed_value=None,
-            notes=(
-                "no baseline available — metric not computable "
-                "(dcma-14-point-assessment §4.13)"
-            ),
+    endpoint = _project_finish_endpoint(cpm_result)
+    if endpoint is None or endpoint.early_finish is None:
+        return _warn(
+            threshold,
+            "critical-path finish endpoint could not be resolved "
+            "(empty critical path or no dated critical-path task); CPLI "
+            "not computable (dcma-14-point-assessment §4.13)",
         )
 
-    cp_length = baseline_critical_path_length_minutes(schedule, cpm_result)
-    if cp_length is None:
-        return MetricResult(
-            metric_id=_METRIC_ID,
-            metric_name=_METRIC_NAME,
-            severity=Severity.WARN,
-            threshold=threshold,
-            numerator=0,
-            denominator=0,
-            offenders=(),
-            computed_value=None,
-            notes=(
-                "baseline critical-path length could not be derived "
-                "(missing baseline dates on critical-path tasks)"
-            ),
-        )
-
-    baseline_finish = _baseline_project_finish(schedule, cpm_result)
-    current_finish = schedule.project_finish
-    if baseline_finish is None or current_finish is None:
-        return MetricResult(
-            metric_id=_METRIC_ID,
-            metric_name=_METRIC_NAME,
-            severity=Severity.WARN,
-            threshold=threshold,
-            numerator=0,
-            denominator=0,
-            offenders=(),
-            computed_value=None,
-            notes=(
-                "baseline or current project_finish unavailable "
-                "(required for CPLI)"
-            ),
-        )
-
-    total_float_minutes = int(
-        (baseline_finish - current_finish).total_seconds() // 60
+    start_anchor = (
+        schedule.status_date
+        if schedule.status_date is not None
+        else cpm_result.project_start
     )
-    numerator = cp_length + total_float_minutes
-    denominator = cp_length
+    if start_anchor is None:
+        return _warn(
+            threshold,
+            "data date unavailable (no status_date and no CPM "
+            "project_start); CPLI not computable",
+        )
 
-    cpli = numerator / denominator if denominator else 0.0
+    cal = _default_calendar(schedule)
+    cpl_minutes = working_minutes_between(start_anchor, endpoint.early_finish, cal)
+    if cpl_minutes <= 0:
+        return _warn(
+            threshold,
+            "critical-path working-minute length is non-positive "
+            "(project-finish endpoint at or before the data date); CPLI "
+            "not computable",
+        )
+
+    project_total_float_minutes = endpoint.total_slack_minutes
+    numerator = cpl_minutes + project_total_float_minutes
+    denominator = cpl_minutes
+
+    cpli = numerator / denominator
     severity = (
         Severity.PASS if cpli >= opts.cpli_threshold_value else Severity.FAIL
     )
 
-    hpd = _calendar_hours_per_day(schedule)
-    cp_wd = minutes_to_working_days(cp_length, hours_per_day=hpd)
-    tf_wd = minutes_to_working_days(total_float_minutes, hours_per_day=hpd)
+    hpd = cal.hours_per_day
+    cpl_wd = minutes_to_working_days(cpl_minutes, hours_per_day=hpd)
+    tf_wd = minutes_to_working_days(
+        project_total_float_minutes, hours_per_day=hpd
+    )
 
     # Single-row offender carrying the evidence fields. On PASS the
     # offender list is still populated — the single row acts as the
     # transparency record per BUILD-PLAN §6 AC bar #3. The narrative
-    # layer renders it as the critical-path summary.
+    # layer renders it as the critical-path summary. ``unique_id`` is the
+    # project-finish sink UID so the row traces back to a concrete task.
     offenders = (
         Offender(
-            unique_id=0,
+            unique_id=endpoint.unique_id,
             name="critical path",
             value=(
                 f"CPLI={cpli:.4f}; "
-                f"baseline_cp_length={cp_wd:.2f} WD; "
-                f"total_float_to_baseline_finish={tf_wd:.2f} WD"
+                f"critical_path_length={cpl_wd:.2f} WD; "
+                f"project_total_float={tf_wd:.2f} WD"
             ),
         ),
     )
@@ -234,10 +236,10 @@ def run_cpli(
         offenders=offenders,
         computed_value=cpli,
         notes=(
-            f"CPLI = (baseline_cp_length + total_float) / "
-            f"baseline_cp_length = {cpli:.4f}; "
-            f"baseline_cp_length={cp_wd:.2f} WD, "
-            f"total_float={tf_wd:.2f} WD"
+            f"CPLI = (critical_path_length + project_total_float) / "
+            f"critical_path_length = {cpli:.4f}; "
+            f"critical_path_length={cpl_wd:.2f} WD, "
+            f"project_total_float={tf_wd:.2f} WD"
         ),
     )
 
