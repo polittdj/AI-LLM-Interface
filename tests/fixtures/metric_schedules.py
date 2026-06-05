@@ -2401,6 +2401,144 @@ def cpli_slip_fail_schedule() -> tuple[Schedule, CPMResult]:
     return sched, compute_cpm(sched)
 
 
+def _cpli_cofinish_schedule(
+    *, deadline_on_high_uid: bool, name: str
+) -> tuple[Schedule, CPMResult]:
+    """Two parallel CP chains co-finishing on the same date, where ONE
+    co-finishing terminal is behind a hard finish deadline (negative
+    total slack) and the OTHER is not (zero total slack).
+
+    The engine places every task with ``total_slack_minutes <= 0`` on the
+    critical path (``app/engine/cpm.py`` ``on_critical`` rule), so the two
+    terminals tie on the latest ``early_finish`` while carrying *different*
+    total slack. This is the adversarial case the largest-``unique_id``
+    tiebreak mishandles: the project total float at a co-finish is the
+    **minimum** total slack among the latest-early_finish ties (the binding
+    deadline), not the value at whichever tied task happens to own the
+    largest UID.
+
+    Layout (8h/day Standard calendar; ANCHOR 2026-04-20 is a Monday;
+    ``status_date == project_start == ANCHOR``):
+
+    * a start milestone (UID 100), and
+    * two parallel FS chains, each a 1-WD predecessor feeding a 1-WD
+      terminal, so both terminals' early_finish land on 2026-04-22 08:00
+      (two working days after the data date).
+
+    One terminal carries ``FINISH_NO_LATER_THAN`` 2026-04-21 08:00 — one
+    working day BEFORE its 2026-04-22 08:00 early finish — so the backward
+    pass pulls its late finish to the deadline and the engine emits
+    ``total_slack = -480`` min (-1 WD) on that chain. The other terminal is
+    unconstrained, so it anchors on the project finish and the engine emits
+    ``total_slack = 0``. Both terminals are on the critical path and share
+    the latest early_finish.
+
+    UID assignment (the part the defect turns on): the two terminals are
+    UID 2 and UID 4. ``deadline_on_high_uid`` routes the deadline:
+
+    * ``False`` — the deadline is on UID 2 and the CLEAN (zero-float)
+      terminal is UID 4. Under the superseded largest-UID tiebreak the
+      clean UID-4 terminal wins, project_total_float reads ``0`` and CPLI
+      returns ``1.0`` PASS — a false PASS on a schedule genuinely behind a
+      hard deadline.
+    * ``True`` — the deadline is on UID 4 (the clean terminal is UID 2).
+      The largest-UID tiebreak happens to land on the deadline terminal,
+      so the superseded code already returns the correct FAIL here.
+
+    Under the corrected minimum-total-float rule BOTH arrangements return
+    the SAME verdict — the verdict must not depend on UID assignment.
+
+    Hand math (independent of the helpers under test): CPL =
+    working_minutes_between(2026-04-20 08:00, 2026-04-22 08:00) = 2 * 480 =
+    960 min; project_total_float = min(-480, 0) = -480 min → CPLI =
+    (960 + (-480)) / 960 = 480 / 960 = 0.5 exactly < 0.95 → FAIL.
+
+    The CPMResult is produced by the real engine so the negative-/zero-
+    float co-finish is genuine, not asserted by hand.
+    """
+    deadline = datetime(2026, 4, 21, 8, 0, tzinfo=UTC)
+    deadline_terminal_uid = 4 if deadline_on_high_uid else 2
+    tasks: list[Task] = [
+        Task(
+            unique_id=100,
+            task_id=100,
+            name="Start",
+            duration_minutes=0,
+            is_milestone=True,
+        )
+    ]
+    # Chain feeding terminal UID 2: predecessor UID 1 → terminal UID 2.
+    # Chain feeding terminal UID 4: predecessor UID 3 → terminal UID 4.
+    for pred_uid, term_uid in ((1, 2), (3, 4)):
+        tasks.append(
+            Task(
+                unique_id=pred_uid,
+                task_id=pred_uid,
+                name=f"Pred{pred_uid}",
+                duration_minutes=480,
+            )
+        )
+        is_deadline = term_uid == deadline_terminal_uid
+        tasks.append(
+            Task(
+                unique_id=term_uid,
+                task_id=term_uid,
+                name=f"Term{term_uid}{'_deadline' if is_deadline else '_clean'}",
+                duration_minutes=480,
+                constraint_type=(
+                    ConstraintType.FINISH_NO_LATER_THAN
+                    if is_deadline
+                    else ConstraintType.AS_SOON_AS_POSSIBLE
+                ),
+                constraint_date=deadline if is_deadline else None,
+            )
+        )
+    relations = [
+        Relation(predecessor_unique_id=100, successor_unique_id=1),
+        Relation(predecessor_unique_id=1, successor_unique_id=2),
+        Relation(predecessor_unique_id=100, successor_unique_id=3),
+        Relation(predecessor_unique_id=3, successor_unique_id=4),
+    ]
+    sched = Schedule(
+        project_calendar_hours_per_day=8.0,
+        name=name,
+        status_date=ANCHOR,
+        project_start=ANCHOR,
+        tasks=tasks,
+        relations=relations,
+        calendars=[_std_cal()],
+    )
+    return sched, compute_cpm(sched)
+
+
+def cpli_cofinish_clean_high_uid_schedule() -> tuple[Schedule, CPMResult]:
+    """Malign co-finish — the CLEAN (zero-float) terminal owns the larger
+    UID, so the superseded largest-UID tiebreak picks it and returns a
+    false PASS (CPLI 1.0). The corrected minimum-total-float rule reads the
+    binding -480-min float and returns CPLI 0.5 → FAIL.
+
+    See :func:`_cpli_cofinish_schedule` for the full geometry and hand math.
+    """
+    return _cpli_cofinish_schedule(
+        deadline_on_high_uid=False, name="cpli_cofinish_clean_high_uid"
+    )
+
+
+def cpli_cofinish_deadline_high_uid_schedule() -> tuple[Schedule, CPMResult]:
+    """Control co-finish — the DEADLINE (negative-float) terminal owns the
+    larger UID. The superseded largest-UID tiebreak already lands on it
+    (correct FAIL), and the corrected minimum-total-float rule returns the
+    identical CPLI 0.5 → FAIL. Paired with
+    :func:`cpli_cofinish_clean_high_uid_schedule` to prove the verdict does
+    not depend on UID assignment.
+
+    See :func:`_cpli_cofinish_schedule` for the full geometry and hand math.
+    """
+    return _cpli_cofinish_schedule(
+        deadline_on_high_uid=True, name="cpli_cofinish_deadline_high_uid"
+    )
+
+
 # ===========================================================================
 # M7 Block 6 — Metric 14 (BEI) fixtures
 # ===========================================================================

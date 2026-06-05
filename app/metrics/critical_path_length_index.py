@@ -20,13 +20,21 @@ Where:
   :attr:`CPMResult.project_start`; "to" = the early finish of the
   project-finish sink (the critical-path task carrying the latest
   :attr:`TaskCPMResult.early_finish`).
-* ``project_total_float_minutes`` is the total slack of that endpoint
-  task (:attr:`TaskCPMResult.total_slack_minutes`). The CPM engine
-  emits total slack in **working minutes** (``cpm.py`` computes it with
-  ``working_minutes_between``), the same unit as ``CPL_minutes``. It is
-  ``0`` when the project finish is unconstrained and **negative** when
-  the critical path runs past a hard finish deadline (a must-finish /
-  no-later-than constraint earlier than the calculated early finish).
+* ``project_total_float_minutes`` is the **binding** (minimum) total
+  slack across the critical-path tasks that co-finish at that latest
+  ``early_finish`` (:attr:`TaskCPMResult.total_slack_minutes`). The CPM
+  engine emits total slack in **working minutes** (``cpm.py`` computes it
+  with ``working_minutes_between``), the same unit as ``CPL_minutes``.
+  Because the engine puts every task with ``total_slack_minutes <= 0`` on
+  the critical path (``cpm.py``), two co-finishing critical tasks can
+  carry **different** total slack — e.g. one terminal behind a hard
+  finish deadline (negative float) and a parallel terminal that is not
+  (zero float). Taking the minimum binds CPLI to the worst deadline at the
+  co-finish and prevents a false PASS when a parallel terminal is behind a
+  deadline. It is ``0`` when no co-finishing critical task is constrained
+  and **negative** when any of them runs past a hard finish deadline (a
+  must-finish / no-later-than constraint earlier than the calculated early
+  finish).
 
 A schedule on track to its data-date-relative finish, with no deadline
 pressure, carries zero total float on the critical path → CPLI = 1.0.
@@ -42,11 +50,13 @@ helper in :mod:`app.metrics.baseline`.
 
 **Indicator-only WARN.** When the project-finish endpoint cannot be
 resolved (the critical path is empty, or no critical task carries an
-``early_finish``), or when ``CPL_minutes <= 0`` (the endpoint finishes
-at or before the data date), the metric returns an indicator-only
-:class:`~app.metrics.base.MetricResult` with ``severity=Severity.WARN``
-and ``computed_value=None`` and an explanatory ``notes`` string. It does
-**not** raise per BUILD-PLAN §§2.15, 3.7.
+``early_finish``), when the data date is unavailable (no
+:attr:`Schedule.status_date` and no :attr:`CPMResult.project_start` to
+anchor the critical-path length on), or when ``CPL_minutes <= 0`` (the
+endpoint finishes at or before the data date), the metric returns an
+indicator-only :class:`~app.metrics.base.MetricResult` with
+``severity=Severity.WARN`` and ``computed_value=None`` and an explanatory
+``notes`` string. It does **not** raise per BUILD-PLAN §§2.15, 3.7.
 
 **CPMResult required.** ``cpm_result is None`` raises
 :class:`~app.metrics.exceptions.MissingCPMResultError`.
@@ -102,15 +112,21 @@ def _default_calendar(schedule: Schedule) -> Calendar:
 
 
 def _project_finish_endpoint(cpm_result: CPMResult) -> TaskCPMResult | None:
-    """Return the critical-path task that is the project-finish sink —
-    the one with the latest ``early_finish``.
+    """Return a representative critical-path project-finish task — one of
+    the critical-path tasks carrying the latest ``early_finish``.
 
     Returns ``None`` when the critical path is empty or no critical task
-    carries an ``early_finish``. Ties on ``early_finish`` are broken by
-    the largest ``unique_id`` so the finish milestone wins over a
-    co-finishing predecessor and the choice is deterministic regardless
-    of frozenset iteration order (co-finishing CP tasks share the same
-    total slack, so the verdict is unaffected either way)."""
+    carries an ``early_finish``. Ties on ``early_finish`` are broken by the
+    largest ``unique_id`` purely for determinism (so the finish milestone
+    wins over a co-finishing predecessor regardless of frozenset iteration
+    order). The returned task supplies only the endpoint ``early_finish``
+    — identical across every tie — and the offender-row ``unique_id``; it
+    does **not** supply the project total float. Co-finishing critical
+    tasks may carry **different** total slack (the engine puts every task
+    with ``total_slack_minutes <= 0`` on the critical path), so the binding
+    project total float is the MINIMUM across the co-finishing ties — see
+    :func:`_binding_total_float` — not the slack at this representative
+    task."""
     candidates = [
         cpm_result.tasks[uid]
         for uid in cpm_result.critical_path_uids
@@ -120,6 +136,33 @@ def _project_finish_endpoint(cpm_result: CPMResult) -> TaskCPMResult | None:
     if not candidates:
         return None
     return max(candidates, key=lambda t: (t.early_finish, t.unique_id))
+
+
+def _binding_total_float(
+    cpm_result: CPMResult, endpoint: TaskCPMResult
+) -> int:
+    """Return the binding (minimum) total slack across the critical-path
+    tasks that co-finish with ``endpoint`` — those sharing its latest
+    ``early_finish``.
+
+    The CPM engine puts every task with ``total_slack_minutes <= 0`` on the
+    critical path (``app/engine/cpm.py``), so two critical-path tasks can
+    tie on the latest ``early_finish`` while carrying **different** total
+    slack — e.g. one co-finishing terminal behind a hard finish deadline
+    (negative float) and a parallel co-finishing terminal that is not (zero
+    float). The project total float at the co-finish is the worst
+    (minimum) of those ties, the binding deadline — **not** the value at
+    whichever tied task owns the largest ``unique_id``. Taking the minimum
+    prevents a false PASS when a parallel terminal is behind a deadline.
+
+    ``endpoint`` is itself a critical-path task carrying that
+    ``early_finish``, so the minimum is taken over a non-empty set."""
+    return min(
+        cpm_result.tasks[uid].total_slack_minutes
+        for uid in cpm_result.critical_path_uids
+        if uid in cpm_result.tasks
+        and cpm_result.tasks[uid].early_finish == endpoint.early_finish
+    )
 
 
 def _threshold_config(opts: MetricOptions) -> ThresholdConfig:
@@ -194,7 +237,7 @@ def run_cpli(
             "not computable",
         )
 
-    project_total_float_minutes = endpoint.total_slack_minutes
+    project_total_float_minutes = _binding_total_float(cpm_result, endpoint)
     numerator = cpl_minutes + project_total_float_minutes
     denominator = cpl_minutes
 

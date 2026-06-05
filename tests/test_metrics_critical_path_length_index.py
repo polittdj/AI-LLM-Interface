@@ -34,6 +34,8 @@ from app.models.task import Task
 from tests._utils import cpm_result_snapshot
 from tests.fixtures.metric_schedules import (
     ANCHOR,
+    cpli_cofinish_clean_high_uid_schedule,
+    cpli_cofinish_deadline_high_uid_schedule,
     cpli_on_track_schedule,
     cpli_slip_fail_schedule,
 )
@@ -66,6 +68,48 @@ class TestDeadlineFail:
         # → CPLI = (4800 - 960) / 4800 = 0.8 exactly.
         assert r.computed_value == pytest.approx(0.8, abs=1e-9)
         assert r.computed_value < 0.95
+
+
+class TestCoFinishTieBreak:
+    """Co-finishing critical-path terminals with DIFFERENT total slack.
+
+    The engine puts every task with ``total_slack_minutes <= 0`` on the
+    critical path, so two CP terminals can tie on the latest early_finish
+    while carrying different float — one behind a hard finish deadline
+    (negative float), one not (zero float). The project total float at the
+    co-finish must be the MINIMUM total slack among the latest-early_finish
+    ties (the binding deadline), never the value at whichever tied task
+    owns the largest UID. The verdict must therefore be identical whichever
+    terminal happens to carry the larger UID.
+
+    The ``clean_high_uid`` arrangement is the adversarial one: under the
+    superseded largest-UID tiebreak it returned a false PASS (CPLI 1.0)
+    because the zero-float terminal owned the larger UID. The
+    ``deadline_high_uid`` arrangement was already correct under the old
+    tiebreak; both must now agree.
+
+    CPL = 960 min (2 WD); binding float = -480 min (-1 WD) →
+    CPLI = (960 - 480) / 960 = 0.5 exactly (hand-derived, independent of
+    the production helpers).
+    """
+
+    @pytest.mark.parametrize(
+        "fixture",
+        [
+            cpli_cofinish_clean_high_uid_schedule,
+            cpli_cofinish_deadline_high_uid_schedule,
+        ],
+        ids=["clean_terminal_has_larger_uid", "deadline_terminal_has_larger_uid"],
+    )
+    def test_cofinish_uses_binding_minimum_float(self, fixture) -> None:
+        sched, cpm = fixture()
+        r = run_cpli(sched, cpm)
+        # Binding (minimum) co-finish float is -480 min, NOT the zero float
+        # at the larger-UID clean terminal → CPLI 0.5, regardless of which
+        # terminal owns the larger UID.
+        assert r.computed_value == pytest.approx(0.5, abs=1e-9)
+        assert r.computed_value < 0.95
+        assert r.severity is Severity.FAIL
 
 
 class TestWarnCases:
