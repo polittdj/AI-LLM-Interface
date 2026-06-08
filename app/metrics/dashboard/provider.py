@@ -9,9 +9,24 @@ fakes.
 
 from __future__ import annotations
 
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from app.contracts.dashboard_metrics import DashboardMetrics
+
+if TYPE_CHECKING:
+    from app.metrics.dashboard.parser_backed_provider import (
+        ParserBackedMetricsProvider,
+    )
+
+# Process-lifetime singleton for the real provider. Its parse-once cache is
+# an instance attribute, so it only survives across requests if the SAME
+# instance is reused — hence the memoisation here (the Protocol documents
+# "one instance is fine for the lifetime of a Flask app"). The mock is
+# cheap and intentionally stays per-call. Sharing the real provider across
+# sessions is safe: the cache key is (file_id, content_sha256) and file_id
+# is a per-upload uuid4, so a cached parse can never be served to a
+# different upload/session.
+_real_provider: ParserBackedMetricsProvider | None = None
 
 
 @runtime_checkable
@@ -70,6 +85,11 @@ def get_active_provider() -> MetricsProvider:
     (Windows + ``win32com``); otherwise the mock is returned. The flag
     being unset therefore preserves the prior behavior exactly. Tests
     override this via ``monkeypatch.setattr``.
+
+    The real provider is memoised for the process lifetime so its
+    parse-once cache actually survives across requests (a fresh instance
+    per call would reset the cache every page load, defeating its
+    purpose). The mock provider is stateless and returned per-call.
     """
     from app.config import Config
     from app.metrics.dashboard.mock_provider import MockMetricsProvider
@@ -79,9 +99,11 @@ def get_active_provider() -> MetricsProvider:
             ParserBackedMetricsProvider,
         )
 
-        provider = ParserBackedMetricsProvider()
-        if provider.is_available():
-            return provider
+        global _real_provider
+        if _real_provider is None:
+            _real_provider = ParserBackedMetricsProvider()
+        if _real_provider.is_available():
+            return _real_provider
     return MockMetricsProvider()
 
 

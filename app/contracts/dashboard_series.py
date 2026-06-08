@@ -73,6 +73,22 @@ class ScheduleSnapshot(BaseModel):
     """Set when ``status_date`` is ``None`` to record that this snapshot
     could not be placed on the timeline and was ordered last."""
 
+    @field_validator("status_date")
+    @classmethod
+    def _status_date_tz_aware(cls, value: datetime | None) -> datetime | None:
+        """Status date must be tz-aware when present (mirrors Schedule G9).
+
+        Guarantees every dated snapshot is mutually comparable, so neither
+        the provider's ordering sort nor :meth:`_snapshots_status_date_ordered`
+        can ever raise a naive-vs-aware ``TypeError`` when comparing
+        ``status_date`` values. A naive datetime from a misbehaving parser
+        is rejected here and (in the batch path) isolated as a per-file
+        failure rather than aborting the whole series.
+        """
+        if value is not None and value.tzinfo is None:
+            raise ValueError("status_date must be timezone-aware when present.")
+        return value
+
     @model_validator(mode="after")
     def _metrics_xor_error(self) -> ScheduleSnapshot:
         """``metrics is None``  <=>  ``error is not None`` (exactly one)."""

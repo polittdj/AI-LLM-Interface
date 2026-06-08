@@ -78,6 +78,22 @@ def test_snapshot_success_and_failure_forms_are_valid() -> None:
     assert bad.error == "parse failed"
 
 
+def test_snapshot_naive_status_date_rejected() -> None:
+    """status_date must be tz-aware when present (mirrors Schedule G9).
+
+    Keeps every dated snapshot mutually comparable so the series sort and
+    ordering validator can never hit a naive-vs-aware TypeError.
+    """
+    with pytest.raises(ValidationError):
+        ScheduleSnapshot(
+            file_id=_FILE_ID,
+            original_filename="x.mpp",
+            status_date=datetime(2024, 1, 1),  # naive
+            metrics=None,
+            error="boom",
+        )
+
+
 def test_snapshot_missing_metrics_without_error_rejected() -> None:
     """metrics is None but no error -> violates metrics <=> error."""
     with pytest.raises(ValidationError):

@@ -147,3 +147,28 @@ def test_get_active_provider_returns_parser_backed_when_flag_on_and_available(
         ParserBackedMetricsProvider, "is_available", lambda self: True
     )
     assert isinstance(get_active_provider(), ParserBackedMetricsProvider)
+
+
+def test_get_active_provider_memoises_real_provider(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real provider is reused across calls so its parse cache persists.
+
+    A fresh instance per call would reset the instance-level parse-once
+    cache every request, defeating its stated purpose; the resolver must
+    return the SAME instance.
+    """
+    import app.metrics.dashboard.provider as provider_module
+
+    monkeypatch.setattr(Config, "is_real_parser_enabled", lambda: True)
+    monkeypatch.setattr(
+        ParserBackedMetricsProvider, "is_available", lambda self: True
+    )
+    # Start from a clean singleton; auto-reverted after the test.
+    monkeypatch.setattr(provider_module, "_real_provider", None)
+
+    first = get_active_provider()
+    second = get_active_provider()
+
+    assert isinstance(first, ParserBackedMetricsProvider)
+    assert first is second  # same instance -> cache survives across calls
