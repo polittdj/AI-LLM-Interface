@@ -41,13 +41,16 @@ from __future__ import annotations
 
 import re
 import sys
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from app.contracts.dashboard_metrics import DashboardMetrics
+from app.contracts.dashboard_series import DashboardSeries, ScheduleSnapshot
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
+    from app.contracts.uploaded_file import UploadedFile
     from app.engine.result import CPMResult
     from app.models.schedule import Schedule
     from app.storage.file_store import FileStore
@@ -58,6 +61,31 @@ __all__ = ["ParserBackedMetricsProvider"]
 # 32-char lowercase-hex UUID4 ``.hex``. Re-validated here so a malformed
 # id is rejected with the mock's exact ValueError contract.
 _FILE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+# Per-snapshot advisory recorded when a file has no status date (or failed
+# to parse) and therefore cannot be placed on the status-date timeline.
+_NO_STATUS_DATE_WARNING = (
+    "This schedule reports no status date; its snapshot is ordered last "
+    "in the series."
+)
+
+
+def _safe_error(exc: Exception) -> str:
+    """Render an exception as a neutral, CUI-safe failure reason.
+
+    NEVER interpolates ``str(exc)`` or any filesystem path into the
+    analyst-surfaced ``ScheduleSnapshot.error``: the COM parser is handed
+    the absolute ``.mpp`` path, so its exception text — and a
+    ``FileNotFoundError``'s — can carry that path (and potentially other
+    local detail). Only the exception *category* (never its message)
+    reaches ``error`` (cui-compliance-constraints §§2a, 2b; CLAUDE.md §8).
+    Full detail, if ever needed, is the parser's own local-only concern.
+    """
+    if isinstance(exc, FileNotFoundError):
+        return "The uploaded file could not be located in local storage."
+    if isinstance(exc, ValueError):
+        return "The file reference was rejected as malformed."
+    return f"The schedule could not be parsed or analysed ({type(exc).__name__})."
 
 
 def _default_file_store() -> FileStore:
@@ -129,6 +157,14 @@ class ParserBackedMetricsProvider:
         self._parse_fn = parse_fn
         self._compute_fn = compute_fn
         self._build_fn = build_fn
+        # In-memory parse-once cache for metrics_for_many. Keyed by
+        # (file_id, content_sha256) so identical bytes re-analysed in a
+        # later call reuse the result. NEVER persisted to disk — the
+        # parsed Schedule stays local and in-memory per
+        # cui-compliance-constraints §§2a, 2c.
+        self._parse_cache: dict[
+            tuple[str, str], tuple[datetime | None, DashboardMetrics]
+        ] = {}
 
     def is_available(self) -> bool:
         """Return ``True`` iff real COM parsing is possible on this host.
@@ -219,3 +255,234 @@ class ParserBackedMetricsProvider:
             schedule=schedule,
             cpm_result=cpm_result,
         )
+
+    def metrics_for_many(
+        self,
+        files: Sequence[tuple[str, str]],
+    ) -> DashboardSeries:
+        """Analyse several uploads into one status-date-ordered series.
+
+        ``files`` is the ordered ``(file_id, original_filename)`` sequence
+        for the current session. Each file is resolved and parsed exactly
+        as :meth:`metrics_for` does, with two additions:
+
+        * **Parse-once cache.** A successful ``(status_date, metrics)``
+          pair is memoised on the provider instance keyed by
+          ``(file_id, content_sha256)``, so re-analysing the same bytes in
+          a later call reuses the result instead of re-parsing.
+        * **Per-file error isolation.** A file that fails to
+          parse / compute / build does not abort the batch: it yields a
+          :class:`ScheduleSnapshot` with ``metrics=None`` and the failure
+          reason in ``error``, and the series is still returned.
+
+        Snapshots are ordered earliest -> latest by ``status_date``;
+        snapshots with no status date (including failures) are ordered
+        last and carry an ``ordering_warning``. Ties on ``status_date``
+        break deterministically by ``(original_filename, file_id)``.
+
+        Returns:
+            A :class:`DashboardSeries` with one snapshot per file.
+        """
+        file_store, session_id_getter, parse_fn, compute_fn, build_fn = (
+            self._resolve_pipeline()
+        )
+        session_id = session_id_getter()
+        records = file_store.list_for_session(session_id)
+
+        snapshots = [
+            self._snapshot_for_one(
+                file_id=file_id,
+                original_filename=original_filename,
+                file_store=file_store,
+                records=records,
+                session_id=session_id,
+                parse_fn=parse_fn,
+                compute_fn=compute_fn,
+                build_fn=build_fn,
+            )
+            for file_id, original_filename in files
+        ]
+
+        return DashboardSeries(
+            snapshots=tuple(self._order_snapshots(snapshots)),
+            generated_at=datetime.now(tz=UTC),
+            file_count=len(files),
+            warnings=tuple(self._batch_warnings(snapshots)),
+        )
+
+    def _resolve_pipeline(
+        self,
+    ) -> tuple[
+        FileStore,
+        Callable[[], str],
+        Callable[[str], Schedule],
+        Callable[..., CPMResult],
+        Callable[..., DashboardMetrics],
+    ]:
+        """Resolve the five injected dependencies, mirroring :meth:`metrics_for`.
+
+        Each defaults lazily to the live-app construction exactly as
+        :meth:`metrics_for` resolves them, so the batch path and the
+        single-file path share identical wiring — without this method
+        modifying :meth:`metrics_for` itself.
+        """
+        file_store = (
+            self._file_store
+            if self._file_store is not None
+            else _default_file_store()
+        )
+        session_id_getter = (
+            self._session_id_getter
+            if self._session_id_getter is not None
+            else _default_session_id_getter()
+        )
+        parse_fn = (
+            self._parse_fn if self._parse_fn is not None else _default_parse_fn()
+        )
+        compute_fn = (
+            self._compute_fn
+            if self._compute_fn is not None
+            else _default_compute_fn()
+        )
+        build_fn = (
+            self._build_fn if self._build_fn is not None else _default_build_fn()
+        )
+        return file_store, session_id_getter, parse_fn, compute_fn, build_fn
+
+    def _snapshot_for_one(
+        self,
+        *,
+        file_id: str,
+        original_filename: str,
+        file_store: FileStore,
+        records: list[UploadedFile],
+        session_id: str,
+        parse_fn: Callable[[str], Schedule],
+        compute_fn: Callable[..., CPMResult],
+        build_fn: Callable[..., DashboardMetrics],
+    ) -> ScheduleSnapshot:
+        """Resolve, parse (or reuse the cache), and snapshot one file.
+
+        Any failure — malformed id, missing record, absent path, or a
+        raising parse / compute / build — is caught and rendered as a
+        failure snapshot (``metrics=None`` + ``error``) so a single bad
+        file never aborts the batch.
+        """
+        try:
+            if not isinstance(file_id, str) or not _FILE_ID_RE.match(file_id):
+                raise ValueError(
+                    "file_id must be a 32-character lowercase hex string."
+                )
+            if not isinstance(original_filename, str) or not original_filename:
+                raise ValueError(
+                    "original_filename must be a non-empty string."
+                )
+
+            record = next((r for r in records if r.file_id == file_id), None)
+            if record is None:
+                raise FileNotFoundError(
+                    f"no uploaded file matches file_id {file_id} in the "
+                    f"active session"
+                )
+
+            cache_key = (file_id, record.content_sha256)
+            cached = self._parse_cache.get(cache_key)
+            # Reuse the cache only when the display filename also matches:
+            # the cached DashboardMetrics embeds original_filename, so a
+            # re-analysis under a different display name must rebuild rather
+            # than serve a snapshot whose metrics carry the stale name.
+            if cached is not None and cached[1].original_filename == original_filename:
+                status_date, metrics = cached
+            else:
+                # Mirror metrics_for's on-disk layout exactly:
+                # <upload_root>/<session_id>/<file_id>.mpp.
+                mpp_path = (
+                    file_store.upload_root / session_id / record.stored_filename
+                )
+                if not mpp_path.exists():
+                    # Path-free on purpose — never surface the absolute
+                    # on-disk path (see _safe_error / CLAUDE.md §8).
+                    raise FileNotFoundError(
+                        "the uploaded .mpp is missing from local storage"
+                    )
+
+                schedule = parse_fn(str(mpp_path))
+                cpm_result = compute_fn(schedule)
+                metrics = build_fn(
+                    file_id=file_id,
+                    original_filename=original_filename,
+                    schedule=schedule,
+                    cpm_result=cpm_result,
+                )
+                status_date = schedule.status_date
+                self._parse_cache[cache_key] = (status_date, metrics)
+
+            # Build the success snapshot INSIDE the try so a construction
+            # fault (e.g. a non-datetime / tz-naive status_date from a
+            # misbehaving parser) is isolated as a per-file failure below,
+            # never aborting the rest of the batch.
+            return ScheduleSnapshot(
+                file_id=file_id,
+                original_filename=original_filename,
+                status_date=status_date,
+                metrics=metrics,
+                error=None,
+                ordering_warning=(
+                    _NO_STATUS_DATE_WARNING if status_date is None else None
+                ),
+            )
+        except Exception as exc:
+            # Broad by design: per-file isolation is the contract for a
+            # batch — one bad file must not abort the others. The reason is
+            # sanitised (_safe_error) so no path / CUI reaches the analyst.
+            return ScheduleSnapshot(
+                file_id=file_id,
+                original_filename=original_filename,
+                status_date=None,
+                metrics=None,
+                error=_safe_error(exc),
+                ordering_warning=_NO_STATUS_DATE_WARNING,
+            )
+
+    @staticmethod
+    def _order_snapshots(
+        snapshots: list[ScheduleSnapshot],
+    ) -> list[ScheduleSnapshot]:
+        """Order earliest -> latest by status_date; undated snapshots last.
+
+        Dated snapshots sort by ``status_date`` then break ties
+        deterministically by ``(original_filename, file_id)``. Undated
+        snapshots (``status_date is None``, including failures) are placed
+        after every dated one, themselves ordered by
+        ``(original_filename, file_id)`` for determinism.
+        """
+        dated = [s for s in snapshots if s.status_date is not None]
+        undated = [s for s in snapshots if s.status_date is None]
+        dated.sort(
+            key=lambda s: (s.status_date, s.original_filename, s.file_id)
+        )
+        undated.sort(key=lambda s: (s.original_filename, s.file_id))
+        return dated + undated
+
+    @staticmethod
+    def _batch_warnings(snapshots: list[ScheduleSnapshot]) -> list[str]:
+        """Batch-level advisories: counts of failed and undated files."""
+        warnings: list[str] = []
+        failed = sum(1 for s in snapshots if s.metrics is None)
+        if failed:
+            warnings.append(
+                f"{failed} file(s) failed to parse or analyse and were "
+                f"ordered last; see each snapshot's error."
+            )
+        # Count only genuinely-undated successes: a failed file is already
+        # reported by the "failed" advisory above, so excluding it here
+        # avoids counting the same file twice.
+        undated = sum(
+            1 for s in snapshots if s.status_date is None and s.metrics is not None
+        )
+        if undated:
+            warnings.append(
+                f"{undated} file(s) reported no status date and were "
+                f"ordered last."
+            )
+        return warnings
