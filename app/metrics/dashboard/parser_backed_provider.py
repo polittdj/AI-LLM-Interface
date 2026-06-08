@@ -70,6 +70,24 @@ _NO_STATUS_DATE_WARNING = (
 )
 
 
+def _safe_error(exc: Exception) -> str:
+    """Render an exception as a neutral, CUI-safe failure reason.
+
+    NEVER interpolates ``str(exc)`` or any filesystem path into the
+    analyst-surfaced ``ScheduleSnapshot.error``: the COM parser is handed
+    the absolute ``.mpp`` path, so its exception text — and a
+    ``FileNotFoundError``'s — can carry that path (and potentially other
+    local detail). Only the exception *category* (never its message)
+    reaches ``error`` (cui-compliance-constraints §§2a, 2b; CLAUDE.md §8).
+    Full detail, if ever needed, is the parser's own local-only concern.
+    """
+    if isinstance(exc, FileNotFoundError):
+        return "The uploaded file could not be located in local storage."
+    if isinstance(exc, ValueError):
+        return "The file reference was rejected as malformed."
+    return f"The schedule could not be parsed or analysed ({type(exc).__name__})."
+
+
 def _default_file_store() -> FileStore:
     """Build the file store exactly as the live app does.
 
@@ -369,7 +387,11 @@ class ParserBackedMetricsProvider:
 
             cache_key = (file_id, record.content_sha256)
             cached = self._parse_cache.get(cache_key)
-            if cached is not None:
+            # Reuse the cache only when the display filename also matches:
+            # the cached DashboardMetrics embeds original_filename, so a
+            # re-analysis under a different display name must rebuild rather
+            # than serve a snapshot whose metrics carry the stale name.
+            if cached is not None and cached[1].original_filename == original_filename:
                 status_date, metrics = cached
             else:
                 # Mirror metrics_for's on-disk layout exactly:
@@ -378,7 +400,11 @@ class ParserBackedMetricsProvider:
                     file_store.upload_root / session_id / record.stored_filename
                 )
                 if not mpp_path.exists():
-                    raise FileNotFoundError(str(mpp_path))
+                    # Path-free on purpose — never surface the absolute
+                    # on-disk path (see _safe_error / CLAUDE.md §8).
+                    raise FileNotFoundError(
+                        "the uploaded .mpp is missing from local storage"
+                    )
 
                 schedule = parse_fn(str(mpp_path))
                 cpm_result = compute_fn(schedule)
@@ -390,28 +416,33 @@ class ParserBackedMetricsProvider:
                 )
                 status_date = schedule.status_date
                 self._parse_cache[cache_key] = (status_date, metrics)
+
+            # Build the success snapshot INSIDE the try so a construction
+            # fault (e.g. a non-datetime / tz-naive status_date from a
+            # misbehaving parser) is isolated as a per-file failure below,
+            # never aborting the rest of the batch.
+            return ScheduleSnapshot(
+                file_id=file_id,
+                original_filename=original_filename,
+                status_date=status_date,
+                metrics=metrics,
+                error=None,
+                ordering_warning=(
+                    _NO_STATUS_DATE_WARNING if status_date is None else None
+                ),
+            )
         except Exception as exc:
             # Broad by design: per-file isolation is the contract for a
-            # batch — one bad file must not abort the others.
+            # batch — one bad file must not abort the others. The reason is
+            # sanitised (_safe_error) so no path / CUI reaches the analyst.
             return ScheduleSnapshot(
                 file_id=file_id,
                 original_filename=original_filename,
                 status_date=None,
                 metrics=None,
-                error=str(exc),
+                error=_safe_error(exc),
                 ordering_warning=_NO_STATUS_DATE_WARNING,
             )
-
-        return ScheduleSnapshot(
-            file_id=file_id,
-            original_filename=original_filename,
-            status_date=status_date,
-            metrics=metrics,
-            error=None,
-            ordering_warning=(
-                _NO_STATUS_DATE_WARNING if status_date is None else None
-            ),
-        )
 
     @staticmethod
     def _order_snapshots(
@@ -443,7 +474,12 @@ class ParserBackedMetricsProvider:
                 f"{failed} file(s) failed to parse or analyse and were "
                 f"ordered last; see each snapshot's error."
             )
-        undated = sum(1 for s in snapshots if s.status_date is None)
+        # Count only genuinely-undated successes: a failed file is already
+        # reported by the "failed" advisory above, so excluding it here
+        # avoids counting the same file twice.
+        undated = sum(
+            1 for s in snapshots if s.status_date is None and s.metrics is not None
+        )
         if undated:
             warnings.append(
                 f"{undated} file(s) reported no status date and were "

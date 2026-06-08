@@ -259,7 +259,11 @@ def test_failure_isolation_one_file_raises(tmp_path: pathlib.Path) -> None:
     bad = by_id[fid_bad]
     assert bad.metrics is None
     assert bad.error is not None
-    assert "synthetic parse failure" in bad.error
+    # CUI-safe: the surfaced reason carries the exception CATEGORY only,
+    # never the raw message (which could embed the .mpp path or CUI).
+    assert "could not be parsed or analysed" in bad.error
+    assert "RuntimeError" in bad.error
+    assert "synthetic parse failure" not in bad.error
     assert bad.status_date is None
     assert bad.ordering_warning is not None
     assert series.snapshots[-1].file_id == fid_bad  # ordered last
@@ -270,3 +274,112 @@ def test_failure_isolation_one_file_raises(tmp_path: pathlib.Path) -> None:
     assert ok.status_date == datetime(2024, 1, 1, tzinfo=UTC)
 
     assert any("failed to parse" in w for w in series.warnings)
+
+
+def test_missing_on_disk_file_error_is_path_free(tmp_path: pathlib.Path) -> None:
+    """A missing .mpp yields a neutral error that never leaks the path (CUI)."""
+    file_store = FileStore(tmp_path)
+    session_id = uuid.uuid4().hex
+    fid = _persist(file_store, session_id)
+    # Remove the bytes on disk but keep the sidecar record -> mpp_path absent.
+    (tmp_path / session_id / f"{fid}.mpp").unlink()
+
+    provider = ParserBackedMetricsProvider(
+        file_store=file_store,
+        session_id_getter=lambda: session_id,
+        parse_fn=_parse_must_not_be_called,
+    )
+
+    series = provider.metrics_for_many([(fid, "secret-name.mpp")])
+    snap = series.snapshots[0]
+    assert snap.metrics is None
+    assert snap.error == "The uploaded file could not be located in local storage."
+    # The absolute on-disk path, the session id, and the file_id must NOT
+    # appear in the surfaced error string.
+    assert str(tmp_path) not in snap.error
+    assert session_id not in snap.error
+    assert fid not in snap.error
+
+
+def test_naive_status_date_is_isolated_not_a_batch_abort(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A tz-naive status_date fails only its own snapshot, not the batch.
+
+    Simulates a misbehaving parser: model_copy bypasses Schedule's
+    tz-aware validator, so the schedule carries a naive status_date. The
+    snapshot-level validator rejects it and per-file isolation turns it
+    into a failure snapshot while the sibling file still succeeds.
+    """
+    file_store = FileStore(tmp_path)
+    session_id = uuid.uuid4().hex
+    fid_naive = _persist(file_store, session_id)
+    fid_ok = _persist(file_store, session_id)
+    status = {
+        fid_naive: datetime(2024, 1, 1),  # naive -> rejected at snapshot
+        fid_ok: datetime(2024, 2, 1, tzinfo=UTC),
+    }
+    provider = ParserBackedMetricsProvider(
+        file_store=file_store,
+        session_id_getter=lambda: session_id,
+        parse_fn=_make_parse_stub(status),
+    )
+
+    series = provider.metrics_for_many(
+        [(fid_naive, "naive.mpp"), (fid_ok, "ok.mpp")]
+    )
+
+    assert series.file_count == 2  # batch survived
+    by_id = {s.file_id: s for s in series.snapshots}
+    assert by_id[fid_naive].metrics is None  # isolated failure
+    assert by_id[fid_naive].error is not None
+    assert by_id[fid_ok].metrics is not None  # sibling unaffected
+    assert by_id[fid_ok].status_date == datetime(2024, 2, 1, tzinfo=UTC)
+
+
+def test_failed_file_not_double_counted_in_warnings(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A failure is reported once (as failed), not also as 'no status date'."""
+    file_store = FileStore(tmp_path)
+    session_id = uuid.uuid4().hex
+    fid_bad = _persist(file_store, session_id)
+
+    def _parse(path: str) -> Schedule:
+        raise RuntimeError("boom")
+
+    provider = ParserBackedMetricsProvider(
+        file_store=file_store,
+        session_id_getter=lambda: session_id,
+        parse_fn=_parse,
+    )
+
+    series = provider.metrics_for_many([(fid_bad, "bad.mpp")])
+    assert any("failed to parse" in w for w in series.warnings)
+    # The failure must NOT also be counted by the undated advisory.
+    assert not any("reported no status date" in w for w in series.warnings)
+
+
+def test_cache_hit_rebuilds_on_changed_display_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Re-analysing the same bytes under a new display name is not stale."""
+    file_store = FileStore(tmp_path)
+    session_id = uuid.uuid4().hex
+    fid = _persist(file_store, session_id)
+    status = {fid: datetime(2024, 1, 1, tzinfo=UTC)}
+    calls: list[str] = []
+    provider = ParserBackedMetricsProvider(
+        file_store=file_store,
+        session_id_getter=lambda: session_id,
+        parse_fn=_make_parse_stub(status, calls=calls),
+    )
+
+    first = provider.metrics_for_many([(fid, "first.mpp")])
+    second = provider.metrics_for_many([(fid, "second.mpp")])
+
+    assert first.snapshots[0].metrics.original_filename == "first.mpp"
+    # The metrics carry the CURRENT name, never the cached/stale one.
+    assert second.snapshots[0].original_filename == "second.mpp"
+    assert second.snapshots[0].metrics.original_filename == "second.mpp"
+    assert len(calls) == 2  # name change forced a rebuild (cache miss)
