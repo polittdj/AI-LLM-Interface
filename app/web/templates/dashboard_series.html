@@ -1,0 +1,187 @@
+{% extends "base.html" %}
+{% block title %}Schedule series &middot; Schedule Forensics Tool{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/css/dashboard.css">
+
+<section aria-labelledby="series-heading" class="series-header">
+  <h2 id="series-heading">Schedule series</h2>
+  <p class="series-meta">
+    {{ series.file_count }} file{{ '' if series.file_count == 1 else 's' }}
+    in this series, ordered earliest to latest by status date.
+    Generated {{ series.generated_at.strftime('%Y-%m-%d %H:%M %Z') }}.
+  </p>
+  {% if series.warnings %}
+  <ul class="series-warnings" role="alert" aria-live="polite">
+    {% for warning in series.warnings %}
+    <li>{{ warning }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+{% if not series.snapshots %}
+<section class="series-empty" aria-labelledby="series-empty-heading">
+  <h3 id="series-empty-heading">No files to analyze yet</h3>
+  <p>
+    Upload two or more schedule revisions to build a status-date series.
+    <a href="/" class="btn-secondary">Go to upload</a>
+  </p>
+</section>
+{% else %}
+{% for ctx in snapshot_contexts %}
+{% set snapshot = ctx.snapshot %}
+{% set sid = 's' ~ loop.index %}
+<section class="series-snapshot" aria-labelledby="{{ sid }}-heading">
+  <h3 id="{{ sid }}-heading" class="series-snapshot-heading">
+    <span class="series-snapshot-date">
+      {% if snapshot.status_date %}
+        Status date: {{ snapshot.status_date.strftime('%Y-%m-%d') }}
+      {% else %}
+        Status date: undated
+      {% endif %}
+    </span>
+    <span class="series-snapshot-filename">{{ snapshot.original_filename }}</span>
+  </h3>
+
+  {% if snapshot.metrics is not none %}
+  {% set metrics = ctx.metrics %}
+  {% set sparkline_points = ctx.sparkline_points %}
+  {% set sparkline_lookup = ctx.sparkline_lookup %}
+  {% set cards_by_category = ctx.cards_by_category %}
+  {% set gauge_bg_path = ctx.gauge_bg_path %}
+  {% set gauge_fg_path = ctx.gauge_fg_path %}
+  {% set tier_label = ctx.tier_label %}
+
+  {% if not metrics.parser_available %}
+  <div class="mock-data-banner" role="alert" aria-live="polite">
+    <strong>MOCK DATA</strong> &mdash; No parser is installed. Values are
+    synthetic for UI verification only. Scenario:
+    <code>{{ metrics.mock_scenario }}</code>.
+  </div>
+  {% endif %}
+
+  <div class="health-gauge-wrap">
+    <svg class="health-gauge"
+         role="meter"
+         aria-valuenow="{{ metrics.health.score }}"
+         aria-valuemin="0"
+         aria-valuemax="100"
+         aria-label="Schedule health score"
+         viewBox="0 0 200 110"
+         xmlns="http://www.w3.org/2000/svg">
+      <title>Schedule health score: {{ metrics.health.score }} of 100</title>
+      <desc>{{ metrics.health.headline }}</desc>
+      <path class="gauge-bg"
+            d="{{ gauge_bg_path }}"
+            fill="none"
+            stroke-width="14" />
+      {% if gauge_fg_path %}
+      <path class="gauge-fg gauge-fg--{{ metrics.health.tier.value }}"
+            d="{{ gauge_fg_path }}"
+            fill="none"
+            stroke-width="14"
+            stroke-linecap="round" />
+      {% endif %}
+      <text class="gauge-score"
+            x="100"
+            y="92"
+            text-anchor="middle">
+        {{ metrics.health.score }}
+      </text>
+    </svg>
+    <p class="tier-badge tier-badge--{{ metrics.health.tier.value }}">
+      <span class="tier-badge-icon" aria-hidden="true">
+        {% if metrics.health.tier.value == "healthy" %}&#x25CF;{% endif %}
+        {% if metrics.health.tier.value == "at_risk" %}&#x25B2;{% endif %}
+        {% if metrics.health.tier.value == "critical" %}&#x25A0;{% endif %}
+      </span>
+      <span class="tier-badge-label">{{ tier_label }}</span>
+    </p>
+  </div>
+
+  <p class="health-headline">{{ metrics.health.headline }}</p>
+
+  {% for category_slug, category_title, category_cards in cards_by_category %}
+  <section aria-labelledby="{{ sid }}-cat-{{ category_slug }}-heading"
+           class="metric-section metric-section--{{ category_slug }}">
+    <h4 id="{{ sid }}-cat-{{ category_slug }}-heading">{{ category_title }}</h4>
+    <div class="metric-card-grid">
+      {% for card in category_cards %}
+      <article class="metric-card metric-card--{{ card.severity.value }}"
+               role="region"
+               aria-labelledby="{{ sid }}-card-{{ card.slug }}-name">
+        <h5 id="{{ sid }}-card-{{ card.slug }}-name" class="card-name">
+          {{ card.display_name }}
+        </h5>
+        <p class="card-value">{{ card.value_display }}</p>
+        <p class="card-severity">
+          <span class="severity-badge severity-badge--{{ card.severity.value }}"
+                aria-label="Status: {{ card.severity.value | replace('_', ' ') }}">
+            {% if card.severity.value == "not_applicable" %}
+              N/A
+            {% elif card.severity.value == "error" %}
+              ERROR
+            {% else %}
+              {{ card.severity.value | upper }}
+            {% endif %}
+          </span>
+        </p>
+        {% if card.threshold_pass %}
+        <p class="card-thresholds">
+          Pass: {{ card.threshold_pass }}{% if card.threshold_warn %} &middot; Warn: {{ card.threshold_warn }}{% endif %}{% if card.threshold_fail %} &middot; Fail: {{ card.threshold_fail }}{% endif %}
+        </p>
+        {% endif %}
+        {% if card.slug in sparkline_lookup %}
+        {% set sl = sparkline_lookup[card.slug] %}
+        <figure class="sparkline-figure">
+          <figcaption id="{{ sid }}-spark-{{ sl.slug }}-cap" class="sparkline-caption">
+            {{ sl.label }}
+          </figcaption>
+          <svg role="img"
+               aria-labelledby="{{ sid }}-spark-{{ sl.slug }}-cap"
+               viewBox="0 0 200 40"
+               class="sparkline-svg"
+               xmlns="http://www.w3.org/2000/svg">
+            <title>{{ sl.label }}</title>
+            <desc>{{ sl.text_summary }}</desc>
+            <polyline fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      points="{{ sparkline_points[sl.slug] }}" />
+          </svg>
+          <p class="sparkline-text-summary visually-hidden">
+            {{ sl.text_summary }}
+          </p>
+        </figure>
+        {% endif %}
+        <details class="card-tooltip">
+          <summary>Authority &amp; explanation</summary>
+          <p class="card-tooltip-body">{{ card.tooltip }}</p>
+          <p class="card-authority">
+            <cite>{{ card.authority }}</cite>
+          </p>
+        </details>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+  {% else %}
+  <div class="snapshot-error" role="alert">
+    <h4 class="snapshot-error-heading">Analysis failed</h4>
+    <p class="snapshot-error-text">{{ snapshot.error }}</p>
+  </div>
+  {% endif %}
+
+  {% if snapshot.ordering_warning %}
+  <p class="snapshot-ordering-note">{{ snapshot.ordering_warning }}</p>
+  {% endif %}
+</section>
+{% endfor %}
+{% endif %}
+
+<p class="dashboard-back">
+  <a href="/" class="btn-secondary">&larr; Back to upload</a>
+</p>
+{% endblock %}
+{% block scripts %}{% endblock %}
