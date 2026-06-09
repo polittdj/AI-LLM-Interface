@@ -39,6 +39,7 @@ CUI posture: parsing stays local (``cui-compliance-constraints §§2a,
 
 from __future__ import annotations
 
+import collections
 import re
 import sys
 from datetime import UTC, datetime
@@ -68,6 +69,15 @@ _NO_STATUS_DATE_WARNING = (
     "This schedule reports no status date; its snapshot is ordered last "
     "in the series."
 )
+
+# Upper bound on the parse-once cache. The provider is a process-lifetime
+# singleton (see app.metrics.dashboard.provider._real_provider), so an
+# unbounded cache would grow for the life of the process as new uploads
+# are analysed. The cache is an LRU OrderedDict capped at this many
+# entries; the least-recently-used (file_id, content_sha256) pair is
+# evicted once the cap is exceeded. A cached Schedule's bytes are never
+# persisted — eviction simply drops the in-memory entry.
+_MAX_PARSE_CACHE_ENTRIES = 64
 
 
 def _safe_error(exc: Exception) -> str:
@@ -159,12 +169,14 @@ class ParserBackedMetricsProvider:
         self._build_fn = build_fn
         # In-memory parse-once cache for metrics_for_many. Keyed by
         # (file_id, content_sha256) so identical bytes re-analysed in a
-        # later call reuse the result. NEVER persisted to disk — the
-        # parsed Schedule stays local and in-memory per
-        # cui-compliance-constraints §§2a, 2c.
-        self._parse_cache: dict[
+        # later call reuse the result. An LRU OrderedDict bounded at
+        # _MAX_PARSE_CACHE_ENTRIES (the provider is a process-lifetime
+        # singleton, so a plain dict would grow without limit). NEVER
+        # persisted to disk — the parsed Schedule stays local and
+        # in-memory per cui-compliance-constraints §§2a, 2c.
+        self._parse_cache: collections.OrderedDict[
             tuple[str, str], tuple[datetime | None, DashboardMetrics]
-        ] = {}
+        ] = collections.OrderedDict()
 
     def is_available(self) -> bool:
         """Return ``True`` iff real COM parsing is possible on this host.
@@ -393,6 +405,9 @@ class ParserBackedMetricsProvider:
             # than serve a snapshot whose metrics carry the stale name.
             if cached is not None and cached[1].original_filename == original_filename:
                 status_date, metrics = cached
+                # LRU: a reused entry is now most-recently-used, so it
+                # survives eviction ahead of colder entries.
+                self._parse_cache.move_to_end(cache_key)
             else:
                 # Mirror metrics_for's on-disk layout exactly:
                 # <upload_root>/<session_id>/<file_id>.mpp.
@@ -416,6 +431,13 @@ class ParserBackedMetricsProvider:
                 )
                 status_date = schedule.status_date
                 self._parse_cache[cache_key] = (status_date, metrics)
+                # LRU: mark this entry most-recently-used (a re-write of an
+                # existing key keeps its old slot otherwise), then evict the
+                # oldest entries while over capacity so the singleton's cache
+                # stays bounded.
+                self._parse_cache.move_to_end(cache_key)
+                while len(self._parse_cache) > _MAX_PARSE_CACHE_ENTRIES:
+                    self._parse_cache.popitem(last=False)
 
             # Build the success snapshot INSIDE the try so a construction
             # fault (e.g. a non-datetime / tz-naive status_date from a

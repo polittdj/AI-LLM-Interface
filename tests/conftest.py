@@ -20,6 +20,24 @@ from app.config import Config
 Config.TESTING = True
 
 
+@pytest.fixture(autouse=True)
+def _reset_real_provider() -> Iterator[None]:
+    """Reset the process-lifetime real-provider singleton around each test.
+
+    ``app.metrics.dashboard.provider._real_provider`` is memoised for the
+    process lifetime so its parse-once cache survives across requests. In
+    the test suite that memo would otherwise leak a provider (and its
+    cache) built under one test's monkeypatched config into the next.
+    Clearing it before and after every test keeps provider-resolution
+    tests independent without each having to reset the singleton itself.
+    """
+    import app.metrics.dashboard.provider as _provider_module
+
+    _provider_module._real_provider = None
+    yield
+    _provider_module._real_provider = None
+
+
 @pytest.fixture(scope="session")
 def app() -> Flask:
     return create_app()

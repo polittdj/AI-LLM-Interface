@@ -12,8 +12,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from app.contracts.dashboard_metrics import DashboardMetrics
+from app.contracts.dashboard_series import DashboardSeries
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from app.metrics.dashboard.parser_backed_provider import (
         ParserBackedMetricsProvider,
     )
@@ -71,6 +74,21 @@ class MetricsProvider(Protocol):
             Reserved for the real provider when the on-disk file is
             missing. The mock provider never raises this — it does
             not consult the FileStore.
+        """
+        ...
+
+    def metrics_for_many(
+        self,
+        files: Sequence[tuple[str, str]],
+    ) -> DashboardSeries:
+        """Return one status-date-ordered :class:`DashboardSeries`.
+
+        ``files`` is the ordered ``(file_id, original_filename)``
+        sequence for the current session. The real provider parses each
+        upload and isolates per-file failures; the mock provider wraps
+        its synthetic single-file metrics in a snapshot per file. Either
+        way the result is a single ordered series so the multi-file view
+        layer never needs to know which provider is active.
         """
         ...
 

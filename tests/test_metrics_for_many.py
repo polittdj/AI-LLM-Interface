@@ -13,9 +13,12 @@ from __future__ import annotations
 import pathlib
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from app.metrics.dashboard.parser_backed_provider import ParserBackedMetricsProvider
+from app.metrics.dashboard.parser_backed_provider import (
+    _MAX_PARSE_CACHE_ENTRIES,
+    ParserBackedMetricsProvider,
+)
 from app.models.schedule import Schedule
 from app.storage.file_store import FileStore
 from tests.test_metrics_real_provider import _make_schedule_and_cpm
@@ -383,3 +386,105 @@ def test_cache_hit_rebuilds_on_changed_display_name(
     assert second.snapshots[0].original_filename == "second.mpp"
     assert second.snapshots[0].metrics.original_filename == "second.mpp"
     assert len(calls) == 2  # name change forced a rebuild (cache miss)
+
+
+def test_parse_cache_is_bounded_and_evicts_oldest(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Driving > _MAX_PARSE_CACHE_ENTRIES distinct files caps the cache.
+
+    The provider is a process-lifetime singleton, so its parse-once cache
+    must not grow without bound. After analysing more distinct files than
+    the cap, the cache holds exactly _MAX_PARSE_CACHE_ENTRIES entries and
+    the earliest-inserted (least-recently-used) files have been evicted
+    while the most recent are retained.
+    """
+    file_store = FileStore(tmp_path)
+    session_id = uuid.uuid4().hex
+    base = datetime(2024, 1, 1, tzinfo=UTC)
+
+    overflow = 5
+    count = _MAX_PARSE_CACHE_ENTRIES + overflow
+    files: list[tuple[str, str]] = []
+    status: dict[str, datetime | None] = {}
+    for index in range(count):
+        fid = _persist(file_store, session_id)
+        files.append((fid, f"f{index}.mpp"))
+        status[fid] = base + timedelta(days=index)
+
+    provider = ParserBackedMetricsProvider(
+        file_store=file_store,
+        session_id_getter=lambda: session_id,
+        parse_fn=_make_parse_stub(status),
+    )
+
+    series = provider.metrics_for_many(files)
+
+    assert series.file_count == count  # every file is still snapshotted
+    # The cache is capped: it never exceeds the bound and lands exactly on it.
+    assert len(provider._parse_cache) <= _MAX_PARSE_CACHE_ENTRIES
+    assert len(provider._parse_cache) == _MAX_PARSE_CACHE_ENTRIES
+
+    cached_file_ids = {key[0] for key in provider._parse_cache}
+    # The first `overflow` inserted (oldest) were evicted; the rest remain.
+    for fid, _ in files[:overflow]:
+        assert fid not in cached_file_ids
+    for fid, _ in files[overflow:]:
+        assert fid in cached_file_ids
+
+
+def test_parse_cache_lru_retains_recently_accessed_entry(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A re-accessed (cache-hit) entry survives eviction over colder ones.
+
+    Fill the cache to exactly the cap, re-access the oldest entry (a cache
+    hit promotes it to most-recently-used), then insert one new file. The
+    single eviction that follows must drop the now-oldest *unaccessed*
+    entry, never the one just re-accessed.
+    """
+    file_store = FileStore(tmp_path)
+    session_id = uuid.uuid4().hex
+    base = datetime(2024, 1, 1, tzinfo=UTC)
+
+    files: list[tuple[str, str]] = []
+    status: dict[str, datetime | None] = {}
+    for index in range(_MAX_PARSE_CACHE_ENTRIES):
+        fid = _persist(file_store, session_id)
+        files.append((fid, f"f{index}.mpp"))
+        status[fid] = base + timedelta(days=index)
+
+    # One extra file, added later to push the cache one over the cap.
+    extra_fid = _persist(file_store, session_id)
+    extra_file = (extra_fid, "extra.mpp")
+    status[extra_fid] = base + timedelta(days=_MAX_PARSE_CACHE_ENTRIES)
+
+    calls: list[str] = []
+    provider = ParserBackedMetricsProvider(
+        file_store=file_store,
+        session_id_getter=lambda: session_id,
+        parse_fn=_make_parse_stub(status, calls=calls),
+    )
+
+    # Fill the cache to exactly the cap (no eviction yet).
+    provider.metrics_for_many(files)
+    assert len(provider._parse_cache) == _MAX_PARSE_CACHE_ENTRIES
+    parses_after_fill = len(calls)
+
+    oldest_fid = files[0][0]
+    second_oldest_fid = files[1][0]
+
+    # Re-access the oldest entry: a cache HIT (no re-parse) that promotes
+    # it to most-recently-used.
+    provider.metrics_for_many([files[0]])
+    assert len(calls) == parses_after_fill  # hit -> parse_fn not called again
+
+    # Insert a brand-new file: pushes the cache one over the cap, forcing a
+    # single eviction of the now-oldest *unaccessed* entry.
+    provider.metrics_for_many([extra_file])
+
+    assert len(provider._parse_cache) == _MAX_PARSE_CACHE_ENTRIES
+    cached_file_ids = {key[0] for key in provider._parse_cache}
+    assert oldest_fid in cached_file_ids  # re-accessed -> retained
+    assert second_oldest_fid not in cached_file_ids  # evicted in its place
+    assert extra_fid in cached_file_ids  # newest -> present

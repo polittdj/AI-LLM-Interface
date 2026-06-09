@@ -31,7 +31,8 @@ Authority references for names and thresholds:
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 
 from app.contracts.dashboard_metrics import (
     DashboardMetrics,
@@ -42,8 +43,17 @@ from app.contracts.dashboard_metrics import (
     MetricSeverity,
     Sparkline,
 )
+from app.contracts.dashboard_series import DashboardSeries, ScheduleSnapshot
 
 _FILE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+# Synthetic, tz-aware base status date for :meth:`MockMetricsProvider.
+# metrics_for_many`. The mock has no real status dates, so each file's
+# snapshot is dated ``_SYNTHETIC_STATUS_DATE_BASE + timedelta(days=index)``
+# — strictly increasing in file order so the DashboardSeries ordering
+# invariant (non-decreasing status_date) always holds. The value is
+# arbitrary: only the ordering is meaningful, never the calendar date.
+_SYNTHETIC_STATUS_DATE_BASE = datetime(2000, 1, 1, tzinfo=UTC)
 
 SCENARIO_HEALTHY = "healthy"
 SCENARIO_BORDERLINE = "borderline"
@@ -1110,6 +1120,42 @@ class MockMetricsProvider:
             cards=cards,
             sparklines=sparklines,
             executive_summary=summary,
+        )
+
+    def metrics_for_many(
+        self,
+        files: Sequence[tuple[str, str]],
+    ) -> DashboardSeries:
+        """Wrap each file's synthetic metrics in one ordered series.
+
+        Mirrors the real provider's surface (so a multi-file view can
+        call either) without consulting the FileStore: every file is run
+        through :meth:`metrics_for` and wrapped in a successful
+        :class:`ScheduleSnapshot`. The mock carries no real status dates,
+        so each snapshot is dated with a synthetic, strictly-increasing
+        tz-aware status date (``_SYNTHETIC_STATUS_DATE_BASE`` plus one day
+        per file index) — distinct and orderable so the
+        :class:`DashboardSeries` non-decreasing-status_date invariant
+        always holds and the snapshots stay in the supplied file order.
+        """
+        snapshots = tuple(
+            ScheduleSnapshot(
+                file_id=file_id,
+                original_filename=original_filename,
+                status_date=_SYNTHETIC_STATUS_DATE_BASE + timedelta(days=index),
+                metrics=self.metrics_for(
+                    file_id=file_id,
+                    original_filename=original_filename,
+                ),
+                error=None,
+            )
+            for index, (file_id, original_filename) in enumerate(files)
+        )
+        return DashboardSeries(
+            snapshots=snapshots,
+            generated_at=datetime.now(tz=UTC),
+            file_count=len(files),
+            warnings=(),
         )
 
 
