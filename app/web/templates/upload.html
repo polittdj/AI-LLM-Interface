@@ -45,6 +45,15 @@
 
 <section aria-labelledby="file-list-heading">
   <h2 id="file-list-heading">Uploaded files</h2>
+  {% if files|length > 1 %}
+  <p class="series-link">
+    <a class="btn-secondary"
+       href="{{ url_for('dashboard_series_view.dashboard_series') }}"
+       aria-label="View status-date series across all uploaded files">
+      View Series
+    </a>
+  </p>
+  {% endif %}
   {% if not files %}
     <p id="file-list-empty">No files uploaded yet.</p>
   {% else %}
