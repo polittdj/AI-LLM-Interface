@@ -73,6 +73,10 @@ from app.engine.paths import (
     near_critical_chain,
 )
 from app.engine.result import CPMResult, TaskCPMResult
+from app.engine.series_analysis import (
+    SeriesAnalysisItem,
+    analyze_consecutive_pairs,
+)
 from app.engine.units import format_days
 from app.engine.windowing import is_legitimate_actual
 
@@ -102,9 +106,11 @@ __all__ = [
     "NonDrivingPredecessor",
     "RelationshipDelta",
     "RelationshipPresence",
+    "SeriesAnalysisItem",
     "TaskCPMResult",
     "TaskDelta",
     "TaskPresence",
+    "analyze_consecutive_pairs",
     "compare_constraint_driven_cross_version",
     "compare_schedules",
     "compute_cpm",
