@@ -18,11 +18,19 @@ from app.contracts.manipulation_scoring import (
     SeverityTier,
     SlackState,
 )
+from app.contracts.series_comparison import (
+    ExcludedSnapshot,
+    SeriesComparison,
+    SnapshotPairAnalysis,
+)
 
 __all__ = (
     "ConstraintDrivenCrossVersionResult",
+    "ExcludedSnapshot",
     "ManipulationScoringResult",
     "ManipulationScoringSummary",
+    "SeriesComparison",
     "SlackState",
     "SeverityTier",
+    "SnapshotPairAnalysis",
 )
