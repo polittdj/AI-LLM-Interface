@@ -17,6 +17,20 @@
     {% endfor %}
   </ul>
   {% endif %}
+  {% if pair_warnings %}
+  <ul class="pair-series-warnings">
+    {% for warning in pair_warnings %}
+    <li>{{ warning }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if pair_excluded %}
+  <ul class="pair-series-excluded">
+    {% for excluded in pair_excluded %}
+    <li>Excluded from pairing: {{ excluded.original_filename }} &mdash; {{ excluded.reason }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
 </section>
 
 {% if not series.snapshots %}
@@ -177,6 +191,169 @@
   <p class="snapshot-ordering-note">{{ snapshot.ordering_warning }}</p>
   {% endif %}
 </section>
+
+{% if not loop.last %}
+{% set pair = pair_lookup.get(ctx.file_id ~ "|" ~ loop.nextitem.file_id) %}
+{% set pid = 'p' ~ loop.index %}
+{% if pair is none %}
+<p class="pair-gap-note">No comparative window between these snapshots.</p>
+{% elif pair.error %}
+<section class="series-pair series-pair--error" aria-labelledby="{{ pid }}-heading">
+  <h3 id="{{ pid }}-heading" class="series-pair-heading">
+    Comparative window: {{ pair.period_a_filename }} &rarr; {{ pair.period_b_filename }}
+  </h3>
+  <p class="pair-window-meta">
+    Period A status date: {{ pair.period_a_status_date }} &middot;
+    Period B status date: {{ pair.period_b_status_date }}
+  </p>
+  <div class="pair-error" role="alert">
+    <h4 class="pair-error-heading">Pair analysis failed</h4>
+    <p class="pair-error-text">{{ pair.error }}</p>
+  </div>
+</section>
+{% else %}
+<section class="series-pair" aria-labelledby="{{ pid }}-heading">
+  <h3 id="{{ pid }}-heading" class="series-pair-heading">
+    Comparative window: {{ pair.period_a_filename }} &rarr; {{ pair.period_b_filename }}
+  </h3>
+  <p class="pair-window-meta">
+    Period A status date: {{ pair.period_a_status_date }} &middot;
+    Period B status date: {{ pair.period_b_status_date }}
+  </p>
+  <p class="pair-finish">
+    Period A project finish: {{ pair.finish_a_display }} &middot;
+    Period B project finish: {{ pair.finish_b_display }} &middot;
+    Finish slip: {{ pair.finish_slip_display }}
+  </p>
+
+  <section class="pair-subsection pair-relationships"
+           aria-labelledby="{{ pid }}-rel-heading">
+    <h4 id="{{ pid }}-rel-heading">Relationship changes</h4>
+    {% if pair.relationships.deleted %}
+    <h5 class="pair-receipt-heading">
+      Deleted from Period A ({{ pair.relationships.deleted | length }})
+    </h5>
+    <ul class="pair-receipt-list">
+      {% for entry in pair.relationships.deleted %}
+      <li>{{ entry }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if pair.relationships.added %}
+    <h5 class="pair-receipt-heading">
+      Added in Period B ({{ pair.relationships.added | length }})
+    </h5>
+    <ul class="pair-receipt-list">
+      {% for entry in pair.relationships.added %}
+      <li>{{ entry }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if pair.relationships.changed %}
+    <h5 class="pair-receipt-heading">
+      Changed relationships ({{ pair.relationships.changed | length }})
+    </h5>
+    <ul class="pair-receipt-list">
+      {% for item in pair.relationships.changed %}
+      <li>
+        {{ item.link }}
+        <ul class="pair-field-delta-list">
+          {% for entry in item.deltas %}
+          <li>{{ entry }}</li>
+          {% endfor %}
+        </ul>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if not pair.relationships.deleted
+          and not pair.relationships.added
+          and not pair.relationships.changed %}
+    <p class="pair-empty-note">No relationship changes in this window.</p>
+    {% endif %}
+  </section>
+
+  <section class="pair-subsection pair-tasks"
+           aria-labelledby="{{ pid }}-task-heading">
+    <h4 id="{{ pid }}-task-heading">Task changes</h4>
+    <p class="pair-task-rollup">
+      Matched tasks: {{ pair.task_rollup.matched_count }} &middot;
+      Added tasks: {{ pair.task_rollup.added_count }} &middot;
+      Deleted tasks: {{ pair.task_rollup.deleted_count }}
+    </p>
+    {% if pair.task_rollup.field_counts %}
+    <ul class="pair-receipt-list pair-task-field-counts">
+      {% for field_name, count in pair.task_rollup.field_counts %}
+      <li>{{ field_name }}: {{ count }} change{{ '' if count == 1 else 's' }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if pair.task_receipts %}
+    <h5 class="pair-receipt-heading">
+      Changed tasks ({{ pair.task_receipts | length }})
+    </h5>
+    <ul class="pair-receipt-list">
+      {% for item in pair.task_receipts %}
+      <li>
+        {{ item.task }}
+        <ul class="pair-field-delta-list">
+          {% for entry in item.deltas %}
+          <li>{{ entry }}</li>
+          {% endfor %}
+        </ul>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if not pair.task_rollup.field_counts and not pair.task_receipts %}
+    <p class="pair-empty-note">No task field changes in this window.</p>
+    {% endif %}
+  </section>
+
+  <section class="pair-subsection pair-manipulation"
+           aria-labelledby="{{ pid }}-manip-heading">
+    <h4 id="{{ pid }}-manip-heading">Manipulation summary</h4>
+    <p class="pair-manipulation-score">
+      Total score: {{ pair.manipulation.total_score }} of 100
+    </p>
+    <p class="pair-manipulation-counts">
+      {% for label, count in pair.manipulation.severity_counts %}{{ label }}: {{ count }}{% if not loop.last %} &middot; {% endif %}{% endfor %}
+    </p>
+    <p class="pair-manipulation-counts">
+      {% for label, count in pair.manipulation.state_counts %}{{ label }}: {{ count }}{% if not loop.last %} &middot; {% endif %}{% endfor %}
+    </p>
+    {% if pair.manipulation.rows %}
+    <table class="pair-manipulation-table">
+      <thead>
+        <tr>
+          <th scope="col">Unique ID</th>
+          <th scope="col">Name</th>
+          <th scope="col">Severity</th>
+          <th scope="col">Slack state</th>
+          <th scope="col">Score</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in pair.manipulation.rows %}
+        <tr>
+          <td>{{ row.unique_id }}</td>
+          <td>{{ row.name }}</td>
+          <td>{{ row.severity_tier }}</td>
+          <td>{{ row.slack_state }}</td>
+          <td>{{ row.score }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="pair-zero-state">
+      No constraint-driven manipulation signals in this window.
+    </p>
+    {% endif %}
+  </section>
+</section>
+{% endif %}
+{% endif %}
 {% endfor %}
 {% endif %}
 

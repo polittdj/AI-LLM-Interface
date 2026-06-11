@@ -8,17 +8,37 @@ through one identical code path. The bodies and constant values here are
 byte-for-byte the originals — this is a pure move, not a rewrite, so the
 single-file dashboard renders exactly as before.
 
+The pair-panel helpers below the original block turn one
+:class:`~app.contracts.series_comparison.SnapshotPairAnalysis` into a
+template-ready dict for the series view's per-pair drill-down panel:
+comparator receipts (relationship adds / deletes / matched field
+deltas, matched-task field deltas), the task-delta rollup, the signed
+calendar-day finish slip, and the manipulation-summary block. Values
+render verbatim per BUILD-PLAN §2.16 — duration / slack fields carry a
+``min`` unit suffix derived from the field name, datetimes render as
+dates, and no working-day conversion happens here (the render layer has
+no calendar to convert with).
+
 CUI posture: these helpers operate only on the already-built
-(non-CUI) :class:`DashboardMetrics` / :class:`Sparkline` shapes and never
-touch schedule bytes or the filesystem (``cui-compliance-constraints
-§2a``).
+(non-CUI) :class:`DashboardMetrics` / :class:`Sparkline` /
+:class:`SnapshotPairAnalysis` shapes and never touch schedule bytes or
+the filesystem (``cui-compliance-constraints §2a``).
 """
 
 from __future__ import annotations
 
 import math
+from datetime import datetime
 
 from app.contracts.dashboard_metrics import DashboardMetrics, Sparkline
+from app.contracts.manipulation_scoring import ManipulationScoringSummary
+from app.contracts.series_comparison import SnapshotPairAnalysis
+from app.engine.delta import (
+    ComparatorResult,
+    FieldDelta,
+    RelationshipPresence,
+    TaskPresence,
+)
 
 _SPARKLINE_VIEWBOX_WIDTH: float = 200.0
 _SPARKLINE_VIEWBOX_HEIGHT: float = 40.0
@@ -123,11 +143,227 @@ def _group_cards_by_category(
     return out
 
 
+# ----------------------------------------------------------------------
+# Pair drill-down panel helpers (series view)
+# ----------------------------------------------------------------------
+
+_VALUE_UNAVAILABLE: str = "not available"
+_VALUE_UNSET: str = "(unset)"
+
+_SEVERITY_COUNT_LABELS: tuple[tuple[str, str], ...] = (
+    ("High", "uid_count_high"),
+    ("Medium", "uid_count_medium"),
+    ("Low", "uid_count_low"),
+)
+
+_STATE_COUNT_LABELS: tuple[tuple[str, str], ...] = (
+    ("Joined primary", "uid_count_joined_primary"),
+    ("Eroding toward primary", "uid_count_eroding_toward_primary"),
+    ("Stable", "uid_count_stable"),
+    ("Recovering", "uid_count_recovering"),
+)
+
+
+def _format_field_value(field_name: str, value: object) -> str:
+    """Render one raw ``FieldDelta`` side for display.
+
+    Values render verbatim per BUILD-PLAN §2.16 — no unit conversion.
+    A ``min`` suffix is derived from the canonical ``*_minutes`` field
+    naming so the analyst sees the denomination; datetimes render as
+    dates; ``None`` (the absent side of an ``ADDED`` / ``REMOVED``
+    delta) renders as an explicit unset marker rather than crashing.
+    """
+    if value is None:
+        return _VALUE_UNSET
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d")
+    if field_name.endswith("_minutes"):
+        return f"{value} min"
+    return str(value)
+
+
+def _field_delta_entry(delta: FieldDelta) -> str:
+    """Render one ``FieldDelta`` as ``field_name: A -> B``."""
+    value_a = _format_field_value(delta.field_name, delta.period_a_value)
+    value_b = _format_field_value(delta.field_name, delta.period_b_value)
+    return f"{delta.field_name}: {value_a} -> {value_b}"
+
+
+def _relationship_receipts(result: ComparatorResult) -> dict[str, list]:
+    """Partition relationship deltas into the three receipt lists.
+
+    ``deleted`` / ``added`` carry ``pred -> succ`` entries;
+    ``changed`` carries one ``{"link", "deltas"}`` dict per MATCHED
+    link with a non-empty ``field_deltas`` tuple (quiet matches never
+    render a receipt).
+    """
+    deleted: list[str] = []
+    added: list[str] = []
+    changed: list[dict[str, object]] = []
+    for delta in result.relationship_deltas:
+        link = f"{delta.predecessor_unique_id} -> {delta.successor_unique_id}"
+        if delta.presence is RelationshipPresence.DELETED_FROM_A:
+            deleted.append(link)
+        elif delta.presence is RelationshipPresence.ADDED_IN_B:
+            added.append(link)
+        elif delta.field_deltas:
+            changed.append(
+                {
+                    "link": link,
+                    "deltas": [
+                        _field_delta_entry(fd) for fd in delta.field_deltas
+                    ],
+                }
+            )
+    return {"deleted": deleted, "added": added, "changed": changed}
+
+
+def _task_receipts(result: ComparatorResult) -> list[dict[str, object]]:
+    """Per-task field-delta receipts for MATCHED tasks with changes.
+
+    One ``{"task", "deltas"}`` dict per matched task carrying a
+    non-empty ``field_deltas`` tuple — the per-task drill-down that
+    backs the rollup counts with the actual A -> B values. The label
+    prefers the Period B name (mirroring
+    ``ManipulationScoringResult.name`` semantics).
+    """
+    receipts: list[dict[str, object]] = []
+    for delta in result.task_deltas:
+        if delta.presence is not TaskPresence.MATCHED or not delta.field_deltas:
+            continue
+        name = delta.period_b_name or delta.period_a_name or "(unnamed)"
+        receipts.append(
+            {
+                "task": f"UID {delta.unique_id} — {name}",
+                "deltas": [_field_delta_entry(fd) for fd in delta.field_deltas],
+            }
+        )
+    return receipts
+
+
+def _task_delta_rollup(result: ComparatorResult) -> dict[str, object]:
+    """Rollup counts across every task-level delta.
+
+    ``field_counts`` groups the matched-task ``field_deltas`` by
+    ``field_name`` (sorted by field name for deterministic output);
+    the structural counts come straight off the comparator result.
+    """
+    field_counts: dict[str, int] = {}
+    for task_delta in result.task_deltas:
+        for field_delta in task_delta.field_deltas:
+            field_counts[field_delta.field_name] = (
+                field_counts.get(field_delta.field_name, 0) + 1
+            )
+    return {
+        "field_counts": sorted(field_counts.items()),
+        "added_count": len(result.added_task_uids),
+        "deleted_count": len(result.deleted_task_uids),
+        "matched_count": result.matched_task_count,
+    }
+
+
+def _finish_display(finish: datetime | None) -> str:
+    """Render a project finish as a date, or the unavailable marker."""
+    if finish is None:
+        return _VALUE_UNAVAILABLE
+    return finish.strftime("%Y-%m-%d")
+
+
+def _finish_slip_display(
+    finish_a: datetime | None,
+    finish_b: datetime | None,
+) -> str:
+    """Signed ``(period_b - period_a)`` finish delta in calendar days.
+
+    Calendar days, not working days — the render layer has no calendar
+    to convert with, and the label says so. Either finish missing
+    renders the unavailable marker instead of a number.
+    """
+    if finish_a is None or finish_b is None:
+        return _VALUE_UNAVAILABLE
+    days = (finish_b - finish_a).total_seconds() / 86400.0
+    return f"{days:+g} calendar days"
+
+
+def _manipulation_block(summary: ManipulationScoringSummary) -> dict[str, object]:
+    """Template-ready manipulation-summary block.
+
+    ``severity_counts`` / ``state_counts`` are ordered (label, count)
+    pairs; ``rows`` carries one dict per ``per_uid_results`` record
+    (enum values rendered verbatim). The template renders the rows
+    table only when non-empty and an explicit zero-state line
+    otherwise.
+    """
+    return {
+        "total_score": summary.total_score,
+        "severity_counts": [
+            (label, getattr(summary, attr))
+            for label, attr in _SEVERITY_COUNT_LABELS
+        ],
+        "state_counts": [
+            (label, getattr(summary, attr))
+            for label, attr in _STATE_COUNT_LABELS
+        ],
+        "rows": [
+            {
+                "unique_id": record.unique_id,
+                "name": record.name,
+                "severity_tier": record.severity_tier.value,
+                "slack_state": record.slack_state.value,
+                "score": record.score,
+            }
+            for record in summary.per_uid_results
+        ],
+    }
+
+
+def _pair_panel_context(pair: SnapshotPairAnalysis) -> dict[str, object]:
+    """Build the full template-ready dict for one pair panel.
+
+    A failure pair carries only the window header fields and the
+    CUI-safe ``error`` string; a success pair additionally carries the
+    finish fields, the comparator receipts, the task rollup, and the
+    manipulation block. The ``SnapshotPairAnalysis`` success-xor-
+    failure validator guarantees both engine results are present
+    whenever ``error`` is ``None``.
+    """
+    context: dict[str, object] = {
+        "error": pair.error,
+        "period_a_filename": pair.period_a_original_filename,
+        "period_b_filename": pair.period_b_original_filename,
+        "period_a_status_date": pair.period_a_status_date.strftime("%Y-%m-%d"),
+        "period_b_status_date": pair.period_b_status_date.strftime("%Y-%m-%d"),
+    }
+    if pair.error is not None:
+        return context
+    comparator = pair.comparator_result
+    summary = pair.manipulation_summary
+    context["finish_a_display"] = _finish_display(pair.period_a_project_finish)
+    context["finish_b_display"] = _finish_display(pair.period_b_project_finish)
+    context["finish_slip_display"] = _finish_slip_display(
+        pair.period_a_project_finish, pair.period_b_project_finish
+    )
+    context["relationships"] = _relationship_receipts(comparator)
+    context["task_receipts"] = _task_receipts(comparator)
+    context["task_rollup"] = _task_delta_rollup(comparator)
+    context["manipulation"] = _manipulation_block(summary)
+    return context
+
+
 __all__ = [
     "_CATEGORY_TITLES",
     "_GAUGE_BG_PATH",
+    "_field_delta_entry",
+    "_finish_display",
+    "_finish_slip_display",
+    "_format_field_value",
     "_gauge_foreground_path",
     "_group_cards_by_category",
+    "_manipulation_block",
+    "_pair_panel_context",
+    "_relationship_receipts",
     "_sparkline_points_string",
+    "_task_delta_rollup",
+    "_task_receipts",
     "_tier_label",
 ]
