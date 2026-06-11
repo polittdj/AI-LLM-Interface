@@ -44,16 +44,38 @@ from app.contracts.dashboard_metrics import (
     Sparkline,
 )
 from app.contracts.dashboard_series import DashboardSeries, ScheduleSnapshot
+from app.contracts.manipulation_scoring import ManipulationScoringSummary
+from app.contracts.series_comparison import SeriesComparison, SnapshotPairAnalysis
+from app.engine.delta import (
+    ComparatorResult,
+    DeltaType,
+    FieldDelta,
+    RelationshipDelta,
+    RelationshipPresence,
+    TaskDelta,
+    TaskPresence,
+)
 
 _FILE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
-# Synthetic, tz-aware base status date for :meth:`MockMetricsProvider.
-# metrics_for_many`. The mock has no real status dates, so each file's
+# Synthetic, tz-aware base status date shared by :meth:`MockMetricsProvider.
+# metrics_for_many` and :meth:`MockMetricsProvider.series_comparison_for_many`.
+# The mock has no real status dates, so each file's
 # snapshot is dated ``_SYNTHETIC_STATUS_DATE_BASE + timedelta(days=index)``
 # — strictly increasing in file order so the DashboardSeries ordering
-# invariant (non-decreasing status_date) always holds. The value is
+# invariant (non-decreasing status_date) always holds, and so the pair
+# anchors agree with the snapshot panels file-for-file. The value is
 # arbitrary: only the ordering is meaningful, never the calendar date.
 _SYNTHETIC_STATUS_DATE_BASE = datetime(2000, 1, 1, tzinfo=UTC)
+
+# Synthetic offsets for the pair-analysis presentation fixture
+# (series_comparison_for_many). Each pair's project finishes — and the
+# matching finish-slip FieldDelta on the mock task delta — are derived
+# from the pair's status-date anchors so the receipt stays locally
+# coherent with the snapshot timeline. Values are arbitrary: only the
+# shape and determinism are meaningful.
+_SYNTHETIC_PROJECT_FINISH_OFFSET = timedelta(days=180)
+_SYNTHETIC_PROJECT_FINISH_SLIP = timedelta(days=7)
 
 SCENARIO_HEALTHY = "healthy"
 SCENARIO_BORDERLINE = "borderline"
@@ -1050,6 +1072,132 @@ def _manipulation_sparklines() -> tuple[Sparkline, ...]:
 
 
 # ----------------------------------------------------------------------
+# Pair-analysis presentation fixture (series_comparison_for_many)
+# ----------------------------------------------------------------------
+
+
+def _synthetic_project_finishes(
+    period_a_status_date: datetime,
+    period_b_status_date: datetime,
+) -> tuple[datetime, datetime]:
+    """Derive one pair's tz-aware project finishes from its anchors.
+
+    Period B's finish slips relative to Period A's so the pair panel
+    has a non-zero finish delta to render; the same two datetimes feed
+    the mock finish ``FieldDelta`` so the receipt reads as "the project
+    finish moved because this task's finish slipped".
+    """
+    return (
+        period_a_status_date + _SYNTHETIC_PROJECT_FINISH_OFFSET,
+        period_b_status_date
+        + _SYNTHETIC_PROJECT_FINISH_OFFSET
+        + _SYNTHETIC_PROJECT_FINISH_SLIP,
+    )
+
+
+def _mock_comparator_result(
+    period_a_status_date: datetime,
+    period_b_status_date: datetime,
+) -> ComparatorResult:
+    """Fixed comparator receipts for one mock pair.
+
+    Shapes mirror what :func:`app.engine.comparator.compare_schedules`
+    emits on a real window so the later pair view can render comparator
+    receipts without knowing which provider is active: one deleted
+    link, one added link, one matched link with a lag change, plus two
+    matched tasks — a slack erosion (4800 -> 0 minutes, i.e. joined the
+    critical path) and a finish slip. Non-``MATCHED`` rows always carry
+    empty ``field_deltas``, matching producer behaviour (a structural
+    add / delete already carries its field values on the underlying
+    snapshot). Only the VALUES are mock.
+    """
+    finish_a, finish_b = _synthetic_project_finishes(
+        period_a_status_date, period_b_status_date
+    )
+    return ComparatorResult(
+        period_a_status_date=period_a_status_date,
+        period_b_status_date=period_b_status_date,
+        task_deltas=(
+            TaskDelta(
+                unique_id=12,
+                presence=TaskPresence.MATCHED,
+                period_a_name="Mock Task 12",
+                period_b_name="Mock Task 12",
+                field_deltas=(
+                    FieldDelta(
+                        field_name="total_slack_minutes",
+                        period_a_value=4800,
+                        period_b_value=0,
+                        delta_type=DeltaType.VALUE_CHANGE,
+                    ),
+                ),
+                is_legitimate_actual=False,
+            ),
+            TaskDelta(
+                unique_id=19,
+                presence=TaskPresence.MATCHED,
+                period_a_name="Mock Task 19",
+                period_b_name="Mock Task 19",
+                field_deltas=(
+                    FieldDelta(
+                        field_name="finish",
+                        period_a_value=finish_a,
+                        period_b_value=finish_b,
+                        delta_type=DeltaType.VALUE_CHANGE,
+                    ),
+                ),
+                is_legitimate_actual=False,
+            ),
+        ),
+        relationship_deltas=(
+            RelationshipDelta(
+                predecessor_unique_id=106,
+                successor_unique_id=135,
+                presence=RelationshipPresence.DELETED_FROM_A,
+                field_deltas=(),
+            ),
+            RelationshipDelta(
+                predecessor_unique_id=131,
+                successor_unique_id=142,
+                presence=RelationshipPresence.ADDED_IN_B,
+                field_deltas=(),
+            ),
+            RelationshipDelta(
+                predecessor_unique_id=48,
+                successor_unique_id=56,
+                presence=RelationshipPresence.MATCHED,
+                field_deltas=(
+                    FieldDelta(
+                        field_name="lag_minutes",
+                        period_a_value=0,
+                        period_b_value=480,
+                        delta_type=DeltaType.VALUE_CHANGE,
+                    ),
+                ),
+            ),
+        ),
+        added_task_uids=frozenset(),
+        deleted_task_uids=frozenset(),
+        matched_task_count=2,
+    )
+
+
+def _mock_manipulation_summary() -> ManipulationScoringSummary:
+    """The all-zero scoring summary — an all-clean window scores 0."""
+    return ManipulationScoringSummary(
+        total_score=0,
+        uid_count_high=0,
+        uid_count_medium=0,
+        uid_count_low=0,
+        uid_count_joined_primary=0,
+        uid_count_eroding_toward_primary=0,
+        uid_count_stable=0,
+        uid_count_recovering=0,
+        per_uid_results=(),
+    )
+
+
+# ----------------------------------------------------------------------
 # Provider
 # ----------------------------------------------------------------------
 
@@ -1155,6 +1303,64 @@ class MockMetricsProvider:
             snapshots=snapshots,
             generated_at=datetime.now(tz=UTC),
             file_count=len(files),
+            warnings=(),
+        )
+
+    def series_comparison_for_many(
+        self,
+        files: Sequence[tuple[str, str]],
+    ) -> SeriesComparison:
+        """Pair consecutive synthetic snapshots into a deterministic fixture.
+
+        Pairs are consecutive status-date windows per BUILD-PLAN §2.9;
+        Period A = earlier snapshot. The mock runs no engine and parses
+        nothing: each pair's anchors reuse the SAME synthetic
+        strictly-increasing status-date scheme :meth:`metrics_for_many`
+        assigns (``_SYNTHETIC_STATUS_DATE_BASE`` plus one day per file
+        index), so snapshot panels and pair panels agree file-for-file.
+        N files yield N - 1 success pairs (fewer than two files yield
+        zero pairs), each carrying the fixed comparator receipts and
+        the all-zero manipulation summary so every pair-panel visual
+        state is reachable in a single demo. Deterministic: identical
+        inputs produce identical output modulo ``generated_at``.
+        """
+        for file_id, original_filename in files:
+            if not isinstance(file_id, str) or not _FILE_ID_RE.match(file_id):
+                raise ValueError(
+                    "file_id must be a 32-character lowercase hex string."
+                )
+            if not isinstance(original_filename, str) or not original_filename:
+                raise ValueError(
+                    "original_filename must be a non-empty string."
+                )
+
+        pairs: list[SnapshotPairAnalysis] = []
+        for index in range(len(files) - 1):
+            file_id_a, filename_a = files[index]
+            file_id_b, filename_b = files[index + 1]
+            anchor_a = _SYNTHETIC_STATUS_DATE_BASE + timedelta(days=index)
+            anchor_b = _SYNTHETIC_STATUS_DATE_BASE + timedelta(days=index + 1)
+            finish_a, finish_b = _synthetic_project_finishes(anchor_a, anchor_b)
+            pairs.append(
+                SnapshotPairAnalysis(
+                    period_a_file_id=file_id_a,
+                    period_a_original_filename=filename_a,
+                    period_b_file_id=file_id_b,
+                    period_b_original_filename=filename_b,
+                    period_a_status_date=anchor_a,
+                    period_b_status_date=anchor_b,
+                    period_a_project_finish=finish_a,
+                    period_b_project_finish=finish_b,
+                    comparator_result=_mock_comparator_result(anchor_a, anchor_b),
+                    manipulation_summary=_mock_manipulation_summary(),
+                    error=None,
+                )
+            )
+        return SeriesComparison(
+            pairs=tuple(pairs),
+            excluded=(),
+            generated_at=datetime.now(tz=UTC),
+            pair_count=len(pairs),
             warnings=(),
         )
 

@@ -51,6 +51,7 @@ from app.contracts.dashboard_series import DashboardSeries, ScheduleSnapshot
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from app.contracts.series_comparison import SeriesComparison
     from app.contracts.uploaded_file import UploadedFile
     from app.engine.result import CPMResult
     from app.models.schedule import Schedule
@@ -167,15 +168,21 @@ class ParserBackedMetricsProvider:
         self._parse_fn = parse_fn
         self._compute_fn = compute_fn
         self._build_fn = build_fn
-        # In-memory parse-once cache for metrics_for_many. Keyed by
-        # (file_id, content_sha256) so identical bytes re-analysed in a
-        # later call reuse the result. An LRU OrderedDict bounded at
-        # _MAX_PARSE_CACHE_ENTRIES (the provider is a process-lifetime
-        # singleton, so a plain dict would grow without limit). NEVER
-        # persisted to disk — the parsed Schedule stays local and
-        # in-memory per cui-compliance-constraints §§2a, 2c.
+        # In-memory parse-once cache shared by metrics_for_many and
+        # series_comparison_for_many. Keyed by (file_id, content_sha256)
+        # so identical bytes re-analysed in a later call — by EITHER
+        # method, in either call order — reuse the result. Each entry
+        # carries the full per-file analysis (status date, dashboard
+        # metrics, parsed Schedule, CPM result): the snapshot path
+        # consumes the first two, the pair-analysis path the last two.
+        # An LRU OrderedDict bounded at _MAX_PARSE_CACHE_ENTRIES (the
+        # provider is a process-lifetime singleton, so a plain dict
+        # would grow without limit). NEVER persisted to disk — the
+        # parsed Schedule stays local and in-memory per
+        # cui-compliance-constraints §§2a, 2c.
         self._parse_cache: collections.OrderedDict[
-            tuple[str, str], tuple[datetime | None, DashboardMetrics]
+            tuple[str, str],
+            tuple[datetime | None, DashboardMetrics, Schedule, CPMResult],
         ] = collections.OrderedDict()
 
     def is_available(self) -> bool:
@@ -322,6 +329,83 @@ class ParserBackedMetricsProvider:
             warnings=tuple(self._batch_warnings(snapshots)),
         )
 
+    def series_comparison_for_many(
+        self,
+        files: Sequence[tuple[str, str]],
+    ) -> SeriesComparison:
+        """Pair-analyse several uploads over the snapshot-pair engine.
+
+        ``files`` is the ordered ``(file_id, original_filename)``
+        sequence for the current session — the same input
+        :meth:`metrics_for_many` takes. Pairs are consecutive
+        status-date windows per BUILD-PLAN §2.9; Period A = earlier
+        snapshot. Each file resolves through the SAME parse-once cache
+        path :meth:`metrics_for_many` uses — one parse per
+        ``(file_id, content_sha256)`` across both methods, in either
+        call order — and the analysed snapshots are handed in input
+        order to
+        :func:`app.engine.series_analysis.analyze_consecutive_pairs`
+        with the default Focus Point anchor and comparator options. The
+        engine owns status-date sorting, exclusion of undated
+        snapshots, and series-level warnings.
+
+        Per-file isolation: a file whose resolution, parse, CPM, or
+        metrics build raises is omitted from the engine's item list —
+        its failure stays visible through :meth:`metrics_for_many`'s
+        per-snapshot ``error`` path, and nothing from the exception
+        reaches any string emitted here (CUI error-string hygiene).
+
+        Returns:
+            A :class:`SeriesComparison` over the consecutive windows.
+        """
+        # Deferred to call time like the engine imports in the
+        # _default_* resolvers: keeps this module importable without
+        # touching the engine package init at import time.
+        from app.engine.series_analysis import (
+            SeriesAnalysisItem,
+            analyze_consecutive_pairs,
+        )
+
+        file_store, session_id_getter, parse_fn, compute_fn, build_fn = (
+            self._resolve_pipeline()
+        )
+        session_id = session_id_getter()
+        records = file_store.list_for_session(session_id)
+
+        items: list[SeriesAnalysisItem] = []
+        for file_id, original_filename in files:
+            try:
+                _status_date, _metrics, schedule, cpm_result = (
+                    self._analysed_for_one(
+                        file_id=file_id,
+                        original_filename=original_filename,
+                        file_store=file_store,
+                        records=records,
+                        session_id=session_id,
+                        parse_fn=parse_fn,
+                        compute_fn=compute_fn,
+                        build_fn=build_fn,
+                    )
+                )
+            except Exception:
+                # Broad by design — the same per-file isolation
+                # philosophy as metrics_for_many: one bad file must not
+                # abort the batch. The failure is already surfaced
+                # (sanitised) by the per-snapshot error path, so the
+                # exception is dropped here without recording even its
+                # class name into the emitted series.
+                continue
+            items.append(
+                SeriesAnalysisItem(
+                    file_id=file_id,
+                    original_filename=original_filename,
+                    schedule=schedule,
+                    cpm_result=cpm_result,
+                )
+            )
+
+        return analyze_consecutive_pairs(items)
+
     def _resolve_pipeline(
         self,
     ) -> tuple[
@@ -381,63 +465,16 @@ class ParserBackedMetricsProvider:
         file never aborts the batch.
         """
         try:
-            if not isinstance(file_id, str) or not _FILE_ID_RE.match(file_id):
-                raise ValueError(
-                    "file_id must be a 32-character lowercase hex string."
-                )
-            if not isinstance(original_filename, str) or not original_filename:
-                raise ValueError(
-                    "original_filename must be a non-empty string."
-                )
-
-            record = next((r for r in records if r.file_id == file_id), None)
-            if record is None:
-                raise FileNotFoundError(
-                    f"no uploaded file matches file_id {file_id} in the "
-                    f"active session"
-                )
-
-            cache_key = (file_id, record.content_sha256)
-            cached = self._parse_cache.get(cache_key)
-            # Reuse the cache only when the display filename also matches:
-            # the cached DashboardMetrics embeds original_filename, so a
-            # re-analysis under a different display name must rebuild rather
-            # than serve a snapshot whose metrics carry the stale name.
-            if cached is not None and cached[1].original_filename == original_filename:
-                status_date, metrics = cached
-                # LRU: a reused entry is now most-recently-used, so it
-                # survives eviction ahead of colder entries.
-                self._parse_cache.move_to_end(cache_key)
-            else:
-                # Mirror metrics_for's on-disk layout exactly:
-                # <upload_root>/<session_id>/<file_id>.mpp.
-                mpp_path = (
-                    file_store.upload_root / session_id / record.stored_filename
-                )
-                if not mpp_path.exists():
-                    # Path-free on purpose — never surface the absolute
-                    # on-disk path (see _safe_error / CLAUDE.md §8).
-                    raise FileNotFoundError(
-                        "the uploaded .mpp is missing from local storage"
-                    )
-
-                schedule = parse_fn(str(mpp_path))
-                cpm_result = compute_fn(schedule)
-                metrics = build_fn(
-                    file_id=file_id,
-                    original_filename=original_filename,
-                    schedule=schedule,
-                    cpm_result=cpm_result,
-                )
-                status_date = schedule.status_date
-                self._parse_cache[cache_key] = (status_date, metrics)
-                # LRU: mark this entry most-recently-used (a re-write of an
-                # existing key keeps its old slot otherwise), then evict the
-                # oldest entries while over capacity so the singleton's cache
-                # stays bounded.
-                self._parse_cache.move_to_end(cache_key)
-                while len(self._parse_cache) > _MAX_PARSE_CACHE_ENTRIES:
-                    self._parse_cache.popitem(last=False)
+            status_date, metrics, _schedule, _cpm_result = self._analysed_for_one(
+                file_id=file_id,
+                original_filename=original_filename,
+                file_store=file_store,
+                records=records,
+                session_id=session_id,
+                parse_fn=parse_fn,
+                compute_fn=compute_fn,
+                build_fn=build_fn,
+            )
 
             # Build the success snapshot INSIDE the try so a construction
             # fault (e.g. a non-datetime / tz-naive status_date from a
@@ -465,6 +502,85 @@ class ParserBackedMetricsProvider:
                 error=_safe_error(exc),
                 ordering_warning=_NO_STATUS_DATE_WARNING,
             )
+
+    def _analysed_for_one(
+        self,
+        *,
+        file_id: str,
+        original_filename: str,
+        file_store: FileStore,
+        records: list[UploadedFile],
+        session_id: str,
+        parse_fn: Callable[[str], Schedule],
+        compute_fn: Callable[..., CPMResult],
+        build_fn: Callable[..., DashboardMetrics],
+    ) -> tuple[datetime | None, DashboardMetrics, Schedule, CPMResult]:
+        """Validate, resolve, and analyse one file via the parse-once cache.
+
+        The single analysis path shared by :meth:`metrics_for_many`
+        (which consumes the status date and metrics) and
+        :meth:`series_comparison_for_many` (which consumes the parsed
+        Schedule and CPM result): one cache, one parse per
+        ``(file_id, content_sha256)``, whichever method runs first.
+        Raises on any failure — each caller owns its own isolation
+        shape (failure snapshot vs. omission from the pair items).
+        """
+        if not isinstance(file_id, str) or not _FILE_ID_RE.match(file_id):
+            raise ValueError(
+                "file_id must be a 32-character lowercase hex string."
+            )
+        if not isinstance(original_filename, str) or not original_filename:
+            raise ValueError(
+                "original_filename must be a non-empty string."
+            )
+
+        record = next((r for r in records if r.file_id == file_id), None)
+        if record is None:
+            raise FileNotFoundError(
+                f"no uploaded file matches file_id {file_id} in the "
+                f"active session"
+            )
+
+        cache_key = (file_id, record.content_sha256)
+        cached = self._parse_cache.get(cache_key)
+        # Reuse the cache only when the display filename also matches:
+        # the cached DashboardMetrics embeds original_filename, so a
+        # re-analysis under a different display name must rebuild rather
+        # than serve a result whose metrics carry the stale name.
+        if cached is not None and cached[1].original_filename == original_filename:
+            # LRU: a reused entry is now most-recently-used, so it
+            # survives eviction ahead of colder entries.
+            self._parse_cache.move_to_end(cache_key)
+            return cached
+
+        # Mirror metrics_for's on-disk layout exactly:
+        # <upload_root>/<session_id>/<file_id>.mpp.
+        mpp_path = file_store.upload_root / session_id / record.stored_filename
+        if not mpp_path.exists():
+            # Path-free on purpose — never surface the absolute
+            # on-disk path (see _safe_error / CLAUDE.md §8).
+            raise FileNotFoundError(
+                "the uploaded .mpp is missing from local storage"
+            )
+
+        schedule = parse_fn(str(mpp_path))
+        cpm_result = compute_fn(schedule)
+        metrics = build_fn(
+            file_id=file_id,
+            original_filename=original_filename,
+            schedule=schedule,
+            cpm_result=cpm_result,
+        )
+        entry = (schedule.status_date, metrics, schedule, cpm_result)
+        self._parse_cache[cache_key] = entry
+        # LRU: mark this entry most-recently-used (a re-write of an
+        # existing key keeps its old slot otherwise), then evict the
+        # oldest entries while over capacity so the singleton's cache
+        # stays bounded.
+        self._parse_cache.move_to_end(cache_key)
+        while len(self._parse_cache) > _MAX_PARSE_CACHE_ENTRIES:
+            self._parse_cache.popitem(last=False)
+        return entry
 
     @staticmethod
     def _order_snapshots(

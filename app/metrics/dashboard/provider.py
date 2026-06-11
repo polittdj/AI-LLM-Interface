@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from app.contracts.dashboard_metrics import DashboardMetrics
 from app.contracts.dashboard_series import DashboardSeries
+from app.contracts.series_comparison import SeriesComparison
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -89,6 +90,26 @@ class MetricsProvider(Protocol):
         its synthetic single-file metrics in a snapshot per file. Either
         way the result is a single ordered series so the multi-file view
         layer never needs to know which provider is active.
+        """
+        ...
+
+    def series_comparison_for_many(
+        self,
+        files: Sequence[tuple[str, str]],
+    ) -> SeriesComparison:
+        """Return one pair-analysed :class:`SeriesComparison`.
+
+        ``files`` is the ordered ``(file_id, original_filename)``
+        sequence for the current session — the same input
+        :meth:`metrics_for_many` takes. Pairs are consecutive
+        status-date windows per BUILD-PLAN §2.9: snapshots are ordered
+        by status date and paired consecutively, with Period A as the
+        earlier snapshot (the but-for reference). The real provider
+        reuses its parse-once cache and delegates pairing to the
+        snapshot-pair engine; the mock provider emits a deterministic
+        presentation fixture. Either way the result is a single
+        contract-valid series so the pair view layer never needs to
+        know which provider is active.
         """
         ...
 
