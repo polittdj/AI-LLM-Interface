@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch origin
-git rev-parse origin/main                 # expect: 1924cb5b76b13963aa8dd0ea21911d2e4edaf5c8
-git rev-list --count origin/main          # expect: 135
+git rev-parse origin/main                 # expect: 5a2766529bd086a528e83b015bdd5113fa7aa03d
+git rev-list --count origin/main          # expect: 136
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ```
@@ -77,15 +77,15 @@ Measured 2026-09-21. Commands shown are the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `1924cb5` | `git rev-parse origin/main` |
-| Commits on `main` | 135 | `git rev-list --count origin/main` |
+| Default branch head | `5a27665` | `git rev-parse origin/main` |
+| Commits on `main` | 136 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
-| Remote branches | 8 at time of writing; 9 once this session's branch lands | `git branch -r` |
-| Highest PR number | 94 | `list_pull_requests state=all` |
+| Remote branches | 9 | `git branch -r` |
+| Highest PR number | 95 | `list_pull_requests state=all` |
 
 ### The clone arrives shallow
 
@@ -232,15 +232,16 @@ Read to conclusion from the job itself, not from a summary API:
 
 | Field | Value |
 |---|---|
-| Run | `35641262139` (run_number **362**) |
-| Head SHA | `1924cb5b76b13963aa8dd0ea21911d2e4edaf5c8` |
-| Job | `test` (id `106470859107`) |
+| Run | `35646259121` (run_number **366**) |
+| Head SHA | `5a2766529bd086a528e83b015bdd5113fa7aa03d` |
+| Job | `test` (id `106487354403`) |
 | Conclusion | **success** |
-| `completed_at` | `2026-09-21T18:54:16Z` |
+| `completed_at` | `2026-09-21T19:42:16Z` |
 | Steps | 11 of 11 success — incl. `Lint (ruff)` and `Tests (pytest + coverage)` |
 
-Superseded: run `35631526917` (**352**), job `106438616729`, head
-`a9c6edf`, success at `2026-09-21T17:23:23Z`.
+Superseded: run `35641262139` (**362**), job `106470859107`, head
+`1924cb5`, success at `2026-09-21T18:54:16Z`; before that run
+`35631526917` (**352**), job `106438616729`, head `a9c6edf`.
 
 **`main` is green.**
 
@@ -300,12 +301,20 @@ python3 -m pip install --ignore-installed cffi cryptography
 python3 -m pytest -q --no-header -p no:cacheprovider
 ```
 
-### Verified local baseline at `1924cb5`
+### The two traps below are now handled automatically
+
+`.claude/hooks/session-start.sh` runs both `pip` commands on every web
+session (see §8.3, now applied). **Read this section anyway** — when the
+hook's install fails it says so in the session context and points here,
+and you need to recognise Trap 2's signature rather than read four PDF
+failures as damage you caused.
+
+### Verified local baseline at `5a27665`
 
 | Measurement | Value |
 |---|---|
-| **Pristine tree, after both install traps** | **`1950 passed, 6 skipped` in 13.58 s — exit 0** |
-| After the `.catch` unit's 33 new tests | `1983 passed, 6 skipped` — exit 0 |
+| **Pristine tree, after both install traps** | **`1983 passed, 6 skipped` — exit 0** |
+| Earlier, at `1924cb5` before the `.catch` unit | `1950 passed, 6 skipped` — exit 0 |
 | `ruff check .` | `All checks passed!` |
 | Container Python | **3.11.15** — CI uses **3.13** |
 
@@ -517,14 +526,15 @@ the operator picks.**
 
 | # | Unit | Size | Why it is worth doing |
 |---|---|---|---|
-| 1 | **Land the SessionStart hook** | S | §8.3. The STATE tree exists but **nothing injects it**; `.claude/settings.json` still has no `hooks` block. **Operator ruled 2026-09-21 that this is its own unit**, not a rider on another commit. Two things to do properly: replace the brittle `head -100` with a range match on §0 — three lines inserted above it and the falsification checks silently fall off the end, leaving the hook injecting authoritative staleness with no instruction to doubt it — and **verify a SessionStart hook actually fires in the web container** rather than assuming it. |
-| 2 | **Reconcile BUILD-PLAN with the #88–#93 stream** | M | §3. **The numbering question is already answered** — operator ruled M15 on 2026-09-21. The amendment itself is unwritten. Six merged PRs remain invisible to the canonical spec. |
+| 1 | **Reconcile BUILD-PLAN with the #88–#93 stream** | M | §3. **The numbering question is already answered** — operator ruled M15 on 2026-09-21. The amendment itself is unwritten. Six merged PRs remain invisible to the canonical spec. |
+| 2 | **Runtime coverage for the terminal handlers** | M | §6.1 A2. The handlers are verified by source assertions only. No test in this repository submits a form and intercepts the request, so no test has ever seen one of these messages rendered. Needs Playwright `page.route`: abort for transport, fulfil 500 for non-2xx, fulfil 200 then break the DOM for post-success. |
 | 3 | **Close M13 or M14, or decompose them** | L | The only two open milestones (§2). Neither has a closure commit; both may have drifted under §2.26 / AM19. Scope before coding. |
 | 4 | **Rewrite `README.md` against the live tree** | M | §6.2. Requires verifying the live feature set first — that verification *is* most of the work. |
 | 5 | **A visible notice when the conversation rail cannot refresh** | S | §6.1, last paragraph. `refreshRail()` no longer blanks the rail on failure, but the analyst sees nothing; the failure reaches only the console. Needs markup in `chat.html`, so it belongs to a UI unit. |
-| 6 | **Runtime coverage for the terminal handlers** | M | §6.1 A2. The handlers are verified by source assertions only. No test in this repository submits a form and intercepts the request, so no test has ever seen one of these messages rendered. Needs Playwright `page.route`: abort for transport, fulfil 500 for non-2xx, fulfil 200 then break the DOM for post-success. |
+| 6 | **Let the hook install the Playwright browser** | S | Optional, and weigh it. Adding `python -m playwright install chromium` to the SessionStart hook would make the six browser tests run locally instead of skipping (§5 Trap 3), which is the only way a session sees real browser behaviour before CI. Costs a browser download on every cold container. Not done; decide deliberately rather than by default. |
 
-**Retired:** *Fix the `.catch` conflation* — done 2026-09-21, §6.1.
+**Retired:** *Land the SessionStart hook* — applied 2026-09-21, §8.3.
+*Fix the `.catch` conflation* — done 2026-09-21, §6.1.
 *Drive PR #93* — merged 2026-09-21 as `1694afd`.
 
 ## 8. Session log
@@ -619,6 +629,53 @@ browser tests never submit the form, so CI does not close this gap.
 Stated plainly because an earlier draft of this section claimed CI
 covered it, which was wrong.
 
+### 8.1c Session of 2026-09-21 — SessionStart hook
+
+Same session as §8.1b, second unit, after #95 merged.
+
+**Delivered:** `.claude/hooks/session-start.sh` + a `hooks` block in
+`.claude/settings.json`. Details and the three design corrections are in
+§8.3.
+
+**Verified this session:**
+
+| Check | Result |
+|---|---|
+| `origin/main` | `5a27665`, 136 commits |
+| CI run 366 / job `test` `106487354403` | **success**, `completed_at 2026-09-21T19:42:16Z`, 11/11 steps |
+| Baseline before the first edit | **1983 passed, 6 skipped, exit 0**; `ruff` clean |
+| Hook, `CLAUDE_CODE_REMOTE=true` | exit 0; 61 lines stdout, 160 lines stderr |
+| `pip` noise leaked into stdout | **0 lines** (53 lines of it correctly in stderr) |
+| Hook, variable removed / set to `false` | exit 0, **0 bytes** stdout — guard holds |
+| Post-install canary: `tests/test_documents.py -k pdf` | 5 passed — Trap 2 is genuinely fixed by the hook |
+| `SessionStart` stdout → context | **verified against the hooks documentation**, not assumed |
+
+**Decisions and why:**
+
+1. **Widened the unit beyond §8.3's proposal, and said so rather than
+   doing it quietly.** The proposal was a `cat` of a document. The
+   `session-start-hook` skill's prescribed purpose is dependency
+   installation, and this repository has two documented `pip` traps
+   that every session was working around by hand. Both jobs share one
+   hook.
+2. **Sent installer output to stderr.** A consequence of verifying that
+   `SessionStart` stdout is injected as context — otherwise every
+   session would begin with 53 lines of `pip` chatter in its window.
+3. **Printed the measured head above the document's claim.** §0 goes
+   stale one commit after every merge; this makes that visible instead
+   of dangerous.
+4. **Kept it synchronous.** Async starts the session before
+   dependencies land, which is the failure the hook exists to prevent.
+5. **Recorded impulse-merge incident #4 in `CLAUDE.md §7`** and
+   replaced the failed procedural mitigation with branch protection,
+   per operator ruling. Repository settings are not something a session
+   can change; the operator applies it in the GitHub UI.
+
+**Correction to this session's own earlier claim:** §8.3 previously
+implied `head -100` was already broken. Measured: it still lands on §0
+today. It is a latent hazard, not a current defect, and the range match
+is a robustness improvement.
+
 ### 8.2 Corrections to earlier reconnaissance
 
 The kickoff carried a "reconnaissance already done and re-verified"
@@ -628,32 +685,56 @@ handlers; 3 with the conflation.** None of its file:line citations
 resolve. **The block was testimony about a different codebase and none of
 its counts survived re-measurement.**
 
-### 8.3 Proposed SessionStart hook — NOT APPLIED
+### 8.3 SessionStart hook — APPLIED 2026-09-21
 
-The root cause of this session's drift is that **no mechanism puts
-repository state in front of a starting session.** A hook would close it.
-Proposed addition to `.claude/settings.json`:
+Previously recorded here as a proposal, deliberately not applied. The
+operator ruled it its own unit; it was then built and landed.
 
-```json
-"hooks": {
-  "SessionStart": [
-    {
-      "hooks": [
-        {
-          "type": "command",
-          "command": "cat docs/STATE/HANDOFF.md 2>/dev/null | head -100"
-        }
-      ]
-    }
-  ]
-}
-```
+**What it does**, in `.claude/hooks/session-start.sh`, registered under
+a `hooks` block in `.claude/settings.json`:
 
-**Not applied, deliberately.** It alters every future session in this
-repository and belongs to the operator. `CLAUDE.md` should also gain a
-line binding sessions to run §0's five checks before acting.
+1. **Installs dependencies**, working around both `pip` traps in §5.
+   This was not in the original proposal and is the larger win: every
+   session previously ran those two commands by hand, and a session
+   that forgot Trap 2 saw four PDF failures with a `pyo3`
+   `PanicException` that looks nothing like its cause.
+2. **Prints §0's falsification block**, plus `origin/main` and the
+   commit count **measured at session start**.
 
----
+**Three things learned building it, each of which changed the design:**
+
+- **`SessionStart` stdout becomes session context.** Verified against
+  the Claude Code hooks documentation, not assumed — it is one of a
+  small set of events with that behaviour. The consequence nobody had
+  accounted for: an installer's output would be injected into the
+  context window. All `pip` output therefore goes to **stderr**, which
+  lands in the debug log instead.
+- **A fixed line count was the wrong selector.** `head -100` does still
+  land on §0 today — that was measured, and the original proposal was
+  not broken. But it fails silently the moment anything is inserted
+  above §0, and a hook that injects an authoritative document *with its
+  "verify this first" section missing* is worse than no hook. The
+  selector is a range match on the §0 heading.
+- **The live head is the point.** §0's expectations go stale one commit
+  after every merge — that is permanent and unavoidable. Printing the
+  measured head directly above the document's claim means a stale file
+  contradicts itself on screen in the first fourteen lines. On its first
+  run the hook printed `5a27665 / 136` above §0's then-current claim of
+  `1924cb5 / 135`, which is exactly the intended behaviour.
+
+**Guarded by `$CLAUDE_CODE_REMOTE`** — it exits silently and prints
+nothing on the local Windows workstation, whose portable runtime tree
+must not have `pip` pointed at it from here. Verified by running it with
+the variable removed and with it set to a non-`true` value: exit 0, zero
+bytes of stdout in both cases.
+
+**Synchronous, not async.** A session that starts before its
+dependencies finish installing can run a test against a half-built
+environment, which is the failure this hook exists to prevent. The cost
+is that a web session starts a little slower. Switch it to async only
+deliberately.
+
+**It takes effect for sessions started after this lands on `main`.**
 
 ## 9. What this document does NOT claim — the `UNVERIFIED` register
 
@@ -681,12 +762,14 @@ Carried forward honestly rather than quietly dropped.
   guardian. Provenance was `ASSUMED` (1,000,000 for `claude-opus-5`),
   never `MEASURED`. Do not restate it as fact.
 - **Whether `run.sh` / `run.bat` ever existed.** Absent from the live
-  tree and from the archive; not searched across all 135 commits.
+  tree and from the archive; not searched across all 136 commits.
 
 ---
 
-*Written 2026-09-21 against `a9c6edf`; refreshed the same day against
-`1924cb5`, inside the commit that fixed §6.1. If §0's checks disagree
-with your tree, this file is stale — report the mismatch, do not route
-around it, and refresh it inside your own work commit rather than
-opening a docs-only PR.*
+*Written 2026-09-21 against `a9c6edf`; refreshed against `1924cb5`
+inside the commit that fixed §6.1, and against `5a27665` inside the
+commit that landed the SessionStart hook. **This file goes stale one
+commit after every merge — that is permanent.** The hook now prints the
+measured head directly above §0's expectations, so the staleness
+announces itself rather than being believed. Refresh this file inside
+your own work commit; never open a docs-only PR for it.*
