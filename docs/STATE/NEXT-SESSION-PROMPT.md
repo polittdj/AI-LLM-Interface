@@ -20,8 +20,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 72eafccc4272fec700c16d118cea9ca11535b191
-git rev-list --count origin/main             # expect 138
+git rev-parse origin/main                    # expect e7b3a24e3c85a6a9d73f2ddc7d34953c26a648bb
+git rev-list --count origin/main             # expect 139
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -63,61 +63,58 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **Repo:** `polittdj/AI-Schedule-Analysis-Solutions` · **Phase 1** ·
-  version `0.1.0` · package root `app/` (**not** `src/`)
-- **`main @ 72eafcc`**, 138 commits. **CI green:** run `35653025332`
-  (#372), job `test` (`106509762299`), success, 11/11 steps,
-  `completed_at 2026-09-21T20:47:07Z` — read from the job.
-- **Suite: 2006 passed, 0 skipped**, `ruff check .` clean.
-  **Re-baseline rather than trusting that number.**
-- **Milestones 1–12 complete. M13 and M14 open**, neither with a closure
-  commit. **M15 is spec-only but now carries the #88–#93 stream** by
-  operator ruling — read `HANDOFF.md §3` before assuming anything about
-  its state. M-Export is spec-only.
-- **No open PRs** as of 2026-09-21T20:50Z. #93–#97 all merged that day.
+- **`main @ e7b3a24`**, 139 commits. Package root `app/`, version `0.1.0`.
+- **PR #99 is OPEN and draft**, branch `claude/compassionate-carson-8hauc4`
+  @ `5e54844`, base `e7b3a24`. It carries project workspaces (storage +
+  HTTP surface + 44 tests), the README "Start here" section and the
+  `/projects/` gitignore anchor. **Suite 2063 passed locally. CI on that
+  head was NOT read to conclusion — read the job before claiming green.**
+- **Milestones 1–12 complete. M13, M14 open. M15 spec-only** but carries
+  the #88–#93 stream by AM23 — which discharges none of its ACs.
 
-**Three things are now true that were not this morning:**
+**The application is real now.** A Windows desktop shortcut starts it
+and opens `/chat`. `/chat` has streaming conversations and attachments.
+`app/documents/` reads XLSX, PDF, PPTX, XER and schedule XML.
+`app/ai/approved_gateways.json` holds accredited endpoints — the
+`nasa-fast-luna` entry authorizes `unclassified`, `cui` and `itar` and
+is **inert** until the operator's own `ato_reference` and
+`approving_authority` carry real values. Do not fill those in for them.
 
-- **Your environment sets itself up** — `.claude/hooks/session-start.sh`.
-- **The browser suite runs locally.** Twelve Playwright tests, no skips.
-- **`docs/BUILD-PLAN.md` finally names the #88–#93 stream** — AM23,
-  §2.31. That gap is closed.
+**Two rules this session learned the hard way — see `HANDOFF.md §8.1g`:**
 
-**Rulings settled — do not re-open:**
+- **A green local suite proves the working tree, not the commit.** Before
+  claiming anything: `git ls-tree -r --name-only HEAD | grep '^app/'`
+  and boot an export of HEAD.
+- **A sub-30-second CI failure died in collection, not in a test.** Check
+  what is committed before debugging a test.
 
-- **Branch naming:** harness-designated name wins (`CLAUDE.md §3`).
-- **The #88–#93 stream:** folds under M15, written as AM23. **This
-  discharges none of M15's acceptance criteria** — `InferenceBackend`
-  is measured absent from the entire tree.
-- **Merge control:** branch protection on `main`. **Measured
-  2026-09-21: `"protected": false`.** Written, not applied. Do not
-  assume `main` is guarded.
+**Settled rulings — do not re-open:** harness branch name wins; the
+#88–#93 stream folds under M15; merge control is branch protection —
+**measured `"protected": false`, so it is written but not applied.**
 
-**Read `docs/STATE/HANDOFF.md` in full before writing code.**
+**Webhooks are dead** — the Claude GitHub App is not installed, so PR
+events never arrive. Poll directly and keep a check-in armed.
 
 ## 2. Pick up one of these
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-1. **Close or decompose M13 / M14** (L) — `§2`. The only two open
-   milestones with no closure commit.
-2. **Rewrite `README.md` against the live tree** (M) — `§6.2`. Cheaper
-   now: the feature set can be exercised in a browser, not inferred.
-3. **A visible notice when the conversation rail cannot refresh** (S) —
-   `§6.1`.
-4. **Runtime coverage for the remaining handlers** (S) — `§6.1 A2`.
-   `removeFile`, `endSession`, `ai_narrative.js` and `chat.js` upload
-   are still source-assertions only.
-5. **Decide whether M15 should be decomposed** (M) — AM23 §2.31 raises
-   it deliberately without settling it. `app/documents/` and
-   `app/knowledge/` do not fit an inference-backend heading on the
-   merits. **Operator decision at plan review.**
-
-**Retired — do not re-chase:** the BUILD-PLAN reconciliation (done,
-AM23 §2.31), runtime coverage for the terminal handlers (done,
-`§6.1 A2`), the SessionStart hook (applied, `§8.3`), the `.catch`
-conflation (fixed, `§6.1`), installing a Playwright browser via the hook
-(moot), PR #93 (merged as `1694afd`).
+1. **Drive PR #99 to green and closed** (S) — read CI from the job. It
+   is the only open PR and it carries a session's worth of work.
+2. **The project workspace UI** (M) — the operator asked for this and it
+   is the last piece of what they described. The API exists and nothing
+   renders it. Needs a project selector in `chat.html`, add/remove
+   document controls, and — the part to get right — wiring a selected
+   project's extracted text into `app/chat/conversation.py`'s **existing
+   prompt budget**, which already truncates attachments and *declares*
+   the truncation. A project's documents must join that budget, not
+   bypass it. Over a large workspace, retrieve through
+   `app/knowledge/`'s BM25 rather than pushing every document.
+3. **Close or decompose M13 / M14** (L) — `§2`.
+4. **Rewrite `README.md`'s stale body** (M) — `§6.2`. The "Start here"
+   section is done; the archived-build body below it is not.
+5. **Runtime coverage for the remaining handlers** (S) — `§6.1 A2`.
+6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
 ## 3. Rules that bind every session here
 

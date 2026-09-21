@@ -13,8 +13,9 @@ A local web application for forensic CPM (Critical Path Method) schedule analysi
 >
 > Measured on 2026-09-21: of 16 paths this README asserts, **12 are absent
 > from the live tree and 14 are present under `archive/`**. `run.sh` and
-> `run.bat`, named under "Quick start", exist in neither. The live suite is
-> **1,897 tests**, not 136.
+> `run.bat`, named under "Quick start" below, exist in neither — **use the
+> launcher in "Start here" instead.** The live suite is **2,019 tests**,
+> not 136.
 >
 > **Live sources of truth, in order:**
 >
@@ -27,6 +28,46 @@ A local web application for forensic CPM (Critical Path Method) schedule analysi
 > The body below is retained deliberately: it is accurate documentation of
 > the archived build, and deleting it would destroy that record. Rewriting it
 > against the live tree is a tracked unit of work — `docs/STATE/HANDOFF.md §6.2`.
+
+---
+
+## Start here
+
+**Windows — put an icon on your Desktop.** From the repository root, once:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\Install-DesktopShortcut.ps1
+```
+
+Then double-click **Schedule Forensics**. It starts the tool and opens the
+analyst chat interface. First run builds a `.venv` and takes a minute.
+
+**Any platform — run it directly:**
+
+```bash
+python -m app.main        # http://127.0.0.1:5000
+```
+
+The server binds `127.0.0.1` only; nothing is reachable from the network.
+
+| Where | What |
+|---|---|
+| `/chat` | Analyst chat — conversations, document attachments, streaming |
+| `/` | Schedule upload and forensic dashboard |
+| Settings drawer in `/chat` | Gateway selection and API key |
+
+**Documents readable today:** `.xlsx`, `.pdf`, `.pptx`, `.xer`, schedule
+`.xml`. `.mpp` needs MS Project (COM) or Java on `PATH` for the MPXJ
+fallback; nothing else does.
+
+**Connecting an approved model:** endpoints live in
+`app/ai/approved_gateways.json`, the only place an endpoint can become
+eligible to receive CUI or ITAR-controlled content. An entry is **inert**
+until `ato_reference` and `approving_authority` carry real values from your
+own authorization — shipping an entry does not accredit it.
+
+Full install notes, including removal and what the installer does and does
+not change on the workstation: **`docs/DESKTOP-INSTALL.md`**.
 
 
 ---
