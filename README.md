@@ -2,7 +2,32 @@
 
 A local web application for forensic CPM (Critical Path Method) schedule analysis of Microsoft Project (`.mpp`) files. Parses MPP files locally via Java + MPXJ, runs deterministic forensic analysis, and generates AI-powered narrative reports — all while keeping sensitive data on the local machine.
 
-**Status: Complete — all six build phases shipped, 136 tests passing.**
+> ## ⚠ THIS README IS OUT OF DATE — DO NOT TRUST IT AS A MAP OF THIS REPOSITORY
+>
+> Everything below describes the **pre-greenfield build**, which now lives in
+> `archive/prior-build-2026-04-16/`. That status line — *"Complete — all six
+> build phases shipped, 136 tests passing"* — was written in commit `c727d1b`
+> on 2026-04-09. This file was last edited on 2026-04-13, **three days before
+> commit `f61f88b` archived the very tree it documents** and five days before
+> `Milestone 1 — Greenfield wipe` began the current build.
+>
+> Measured on 2026-09-21: of 16 paths this README asserts, **12 are absent
+> from the live tree and 14 are present under `archive/`**. `run.sh` and
+> `run.bat`, named under "Quick start", exist in neither. The live suite is
+> **1,897 tests**, not 136.
+>
+> **Live sources of truth, in order:**
+>
+> | For | Read |
+> |---|---|
+> | Current state, milestones, environment, open findings | `docs/STATE/HANDOFF.md` |
+> | The authoritative Phase 1 specification | `docs/BUILD-PLAN.md` |
+> | Project rules, phase, conventions | `.claude/CLAUDE.md` |
+>
+> The body below is retained deliberately: it is accurate documentation of
+> the archived build, and deleting it would destroy that record. Rewriting it
+> against the live tree is a tracked unit of work — `docs/STATE/HANDOFF.md §6.2`.
+
 
 ---
 
