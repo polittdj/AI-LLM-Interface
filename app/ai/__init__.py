@@ -1,5 +1,18 @@
 from app.ai.base import AIClient, CuiViolationError
 from app.ai.claude_client import CLAUDE_API_ENDPOINT, CLAUDE_MODEL_ID, ClaudeClient
+from app.ai.gateway_client import (
+    DEFAULT_GENERATE_TIMEOUT_SECONDS,
+    DEFAULT_MAX_TOKENS,
+    GatewayClient,
+)
+from app.ai.gateway_registry import (
+    UNVERIFIED,
+    ApprovedGateway,
+    get_gateway,
+    list_gateways,
+    resolve_gateway,
+    validate_api_key,
+)
 from app.ai.ollama_client import (
     OLLAMA_DEFAULT_ENDPOINT,
     OLLAMA_DEFAULT_MODEL,
@@ -13,14 +26,23 @@ __all__ = (
     "AIClient",
     "CLAUDE_API_ENDPOINT",
     "CLAUDE_MODEL_ID",
+    "DEFAULT_GENERATE_TIMEOUT_SECONDS",
+    "DEFAULT_MAX_TOKENS",
+    "OLLAMA_DEFAULT_ENDPOINT",
+    "OLLAMA_DEFAULT_MODEL",
+    "UNVERIFIED",
+    "ApprovedGateway",
     "ClaudeClient",
     "CuiViolationError",
     "DataSanitizer",
-    "OLLAMA_DEFAULT_ENDPOINT",
-    "OLLAMA_DEFAULT_MODEL",
+    "GatewayClient",
     "OllamaClient",
     "SanitizationMap",
     "build_prompt",
     "desanitize_text",
+    "get_gateway",
+    "list_gateways",
+    "resolve_gateway",
     "select_client",
+    "validate_api_key",
 )

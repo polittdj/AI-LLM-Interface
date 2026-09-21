@@ -1,0 +1,238 @@
+"""OpenAI-compatible client for an accredited remote AI gateway.
+
+Per cui-compliance-constraints §2b this is the only client permitted to
+carry CUI off the workstation, and only to an endpoint that
+:mod:`app.ai.gateway_registry` has authorized. The constructor accepts an
+:class:`~app.ai.gateway_registry.ApprovedGateway` instance rather than a
+URL string: a caller holding only a hostname cannot build one of these,
+so the accreditation boundary is enforced by the type system rather than
+by a convention someone can forget.
+
+Wire format is the OpenAI chat-completions API (``POST
+/v1/chat/completions``, SSE streaming, ``Authorization: Bearer``), which
+is what LiteLLM, vLLM, TGI, LM Studio, and Azure OpenAI all speak.
+
+Per §2d this module logs nothing. The API key is never written to a log,
+never included in an exception message, and never returned by any
+accessor — the closest anything comes is :meth:`key_fingerprint`, which
+reports length and prefix only, for diagnosing a credential mismatch
+without disclosing the credential.
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from collections.abc import Iterator, Sequence
+
+from app.ai.base import AIClient
+from app.ai.gateway_registry import ApprovedGateway
+
+AVAILABILITY_TIMEOUT_SECONDS = 10.0
+DEFAULT_GENERATE_TIMEOUT_SECONDS = 3600.0
+DEFAULT_MAX_TOKENS = 131072
+
+_SSE_DATA_PREFIX = "data:"
+_SSE_TERMINATOR = "[DONE]"
+
+
+class GatewayClient(AIClient):
+    """AIClient backed by an accredited OpenAI-compatible remote gateway.
+
+    Construction makes no network calls, matching
+    :class:`~app.ai.ollama_client.OllamaClient`. The first traffic occurs
+    in :meth:`is_available` or :meth:`generate`.
+    """
+
+    def __init__(
+        self,
+        gateway: ApprovedGateway,
+        api_key: str,
+        model: str,
+        *,
+        timeout_seconds: float = DEFAULT_GENERATE_TIMEOUT_SECONDS,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+    ) -> None:
+        self._gateway = gateway
+        self._api_key = api_key
+        self._model = model
+        self._timeout_seconds = timeout_seconds
+        self._max_tokens = max_tokens
+
+    @property
+    def gateway(self) -> ApprovedGateway:
+        return self._gateway
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    @property
+    def endpoint(self) -> str:
+        """Base URL of the accredited gateway. Never includes credentials."""
+        return self._gateway.base_url
+
+    def key_fingerprint(self) -> str:
+        """Non-disclosing description of the configured credential.
+
+        Reports the prefix and length only, so an operator can tell a
+        gateway credential from a pasted placeholder without the key
+        appearing in a screenshot, a log, or a support ticket.
+        """
+        prefix = self._api_key[:3]
+        return f"{prefix}… ({len(self._api_key)} characters)"
+
+    def _headers(self) -> dict[str, str]:
+        """Request headers. The key travels only in Authorization."""
+        return {
+            "Authorization": f"Bearer {self._api_key}",
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+        }
+
+    def is_available(self) -> bool:
+        """Probe ``GET /v1/models``. True iff the gateway answers 2xx.
+
+        Never raises; any transport error, timeout, or non-2xx status
+        returns False. Per §2f the caller decides policy on False — this
+        method only reports reachability.
+        """
+        request = urllib.request.Request(
+            self._gateway.models_url,
+            headers={"Authorization": f"Bearer {self._api_key}"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=AVAILABILITY_TIMEOUT_SECONDS
+            ) as response:
+                return 200 <= response.status < 300
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError):
+            return False
+
+    def list_models(self) -> tuple[str, ...]:
+        """Return the model ids this credential is entitled to use.
+
+        Backs the settings UI's model picker. Populating that picker from
+        the gateway, rather than from a hardcoded list, is what keeps a
+        local Ollama model name from appearing as a remote-gateway option.
+        Raises RuntimeError on transport failure so the caller can render
+        the reason instead of an empty dropdown.
+        """
+        request = urllib.request.Request(
+            self._gateway.models_url,
+            headers={"Authorization": f"Bearer {self._api_key}"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(
+                request, timeout=AVAILABILITY_TIMEOUT_SECONDS
+            ) as response:
+                document = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(self._describe_http_error(exc)) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError(
+                f"Gateway transport error contacting {self._gateway.id}: "
+                f"{type(exc).__name__}"
+            ) from exc
+
+        entries = document.get("data") or ()
+        return tuple(str(entry["id"]) for entry in entries if "id" in entry)
+
+    def _describe_http_error(self, exc: urllib.error.HTTPError) -> str:
+        """Render an upstream HTTP error with the gateway's own reason.
+
+        A bare "HTTP 401" sends the operator to debug their network. The
+        gateway's response body usually says precisely what is wrong with
+        the credential, so it is surfaced verbatim alongside a
+        non-disclosing fingerprint of the key actually sent.
+        """
+        try:
+            body = exc.read().decode("utf-8", errors="replace").strip()
+        except Exception:  # noqa: BLE001 - diagnostics must never mask the error
+            body = ""
+
+        reason = f' (gateway said: "{body[:400]}")' if body else ""
+        return (
+            f"Gateway {self._gateway.id} returned HTTP {exc.code}{reason}. "
+            f"Key sent: {self.key_fingerprint()}."
+        )
+
+    def generate(self, prompt: str) -> Iterator[str]:
+        """Stream assistant tokens for a single-turn prompt.
+
+        The prompt MUST already be sanitized per §2a where the session's
+        classification requires it; this client does not sanitize.
+        """
+        yield from self.chat([{"role": "user", "content": prompt}])
+
+    def chat(self, messages: Sequence[dict[str, str]]) -> Iterator[str]:
+        """Stream assistant tokens for a multi-turn message list.
+
+        Yields content deltas as they arrive. Raises RuntimeError on any
+        transport or protocol failure so the caller can map it to an
+        explicit halt per §2f — the client never degrades to a
+        non-streaming call or to a different backend.
+        """
+        payload = json.dumps(
+            {
+                "model": self._model,
+                "messages": list(messages),
+                "stream": True,
+                "max_tokens": self._max_tokens,
+            }
+        ).encode("utf-8")
+
+        request = urllib.request.Request(
+            self._gateway.chat_completions_url,
+            data=payload,
+            headers=self._headers(),
+            method="POST",
+        )
+
+        try:
+            with urllib.request.urlopen(request, timeout=self._timeout_seconds) as response:
+                yield from self._iter_sse_content(response)
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(self._describe_http_error(exc)) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError(
+                f"Gateway transport error contacting {self._gateway.id}: "
+                f"{type(exc).__name__}"
+            ) from exc
+
+    @staticmethod
+    def _iter_sse_content(response: Iterator[bytes]) -> Iterator[str]:
+        """Yield ``choices[0].delta.content`` from an SSE token stream.
+
+        Tolerates the shape variations real gateways emit: blank
+        keep-alive lines, a ``data:`` prefix with or without a following
+        space, chunks carrying a role but no content, and a terminal
+        ``[DONE]`` sentinel. A malformed chunk is skipped rather than
+        aborting a stream that is otherwise delivering tokens.
+        """
+        for raw in response:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line or not line.startswith(_SSE_DATA_PREFIX):
+                continue
+
+            data = line[len(_SSE_DATA_PREFIX) :].strip()
+            if data == _SSE_TERMINATOR:
+                break
+            if not data:
+                continue
+
+            try:
+                chunk = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+
+            choices = chunk.get("choices") or ()
+            if not choices:
+                continue
+
+            content = (choices[0].get("delta") or {}).get("content")
+            if content:
+                yield content
