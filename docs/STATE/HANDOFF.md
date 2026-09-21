@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch origin
-git rev-parse origin/main                 # expect: a9c6edf2fd5a6456e1ffd397b728c76f40b9a06b
-git rev-list --count origin/main          # expect: 133
+git rev-parse origin/main                 # expect: 1924cb5b76b13963aa8dd0ea21911d2e4edaf5c8
+git rev-list --count origin/main          # expect: 135
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ```
@@ -77,15 +77,15 @@ Measured 2026-09-21. Commands shown are the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `a9c6edf` | `git rev-parse origin/main` |
-| Commits on `main` | 133 | `git rev-list --count origin/main` |
+| Default branch head | `1924cb5` | `git rev-parse origin/main` |
+| Commits on `main` | 135 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
-| Live JavaScript files | 4 | `ls app/web/static/js/` |
+| Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
-| Remote branches | 8 | `git branch -r` |
-| Highest PR number | 93 | `list_pull_requests state=all` |
+| Remote branches | 8 at time of writing; 9 once this session's branch lands | `git branch -r` |
+| Highest PR number | 94 | `list_pull_requests state=all` |
 
 ### The clone arrives shallow
 
@@ -99,19 +99,19 @@ git fetch --unshallow origin
 git fetch --prune origin && git remote set-head origin -a
 ```
 
-### Branch naming — a live, unresolved conflict
+### Branch naming — RESOLVED by operator ruling, 2026-09-21
 
-`CLAUDE.md §3` mandates `claude/session-NN-{scope}-YYYY-MM-DD` and says
-to **override the harness** if it proposes otherwise. The harness for
-this session designated `claude/busy-mccarthy-q5dcxb` and its own rules
-say *never push to a different branch without explicit permission*.
+`CLAUDE.md §3` formerly mandated `claude/session-NN-{scope}-YYYY-MM-DD`
+and instructed sessions to **override the harness**. The harness
+designates its own branch name and forbids pushing anywhere else, so
+every session was caught between a convention and a hard constraint.
 
-**Resolution taken:** the hard harness rule was followed; this session's
-work is on `claude/busy-mccarthy-q5dcxb`. The deviation from `§3` is
-recorded here rather than silently resolved. Every other Claude branch on
-the remote (`claude/session-19-…` through `claude/session-24-…`) follows
-`§3`. **The operator should decide which rule wins and say so in
-`CLAUDE.md`, because the next session will hit this again.**
+**Operator ruling: the harness wins.** `CLAUDE.md §3` was amended in the
+same commit as this line. The preferred names remain advisory; a session
+on a harness-designated name records the deviation in its PR body and
+proceeds rather than stopping to raise the conflict. The 2026-09-21
+`.catch` session ran on `claude/compassionate-carson-8hauc4` under the
+amended rule. **This is no longer an open item.**
 
 ---
 
@@ -148,8 +148,8 @@ commit claiming completion exists and the corresponding code is present*.
 
 ## 3. Work that landed outside the milestone framework
 
-Five PRs merged on 2026-09-21 (#88–#92) and one is open (#93). They
-introduced `app/ai/` gateway code, `app/documents/`, and `app/knowledge/`.
+Six PRs merged on 2026-09-21 (#88–#93). They introduced `app/ai/`
+gateway code, `app/documents/`, `app/knowledge/` and `app/chat/`.
 
 **`docs/BUILD-PLAN.md` does not name any of them:**
 
@@ -157,6 +157,7 @@ introduced `app/ai/` gateway code, `app/documents/`, and `app/knowledge/`.
 grep -c -i 'gateway'       docs/BUILD-PLAN.md   # 0
 grep -c 'app/documents'    docs/BUILD-PLAN.md   # 0
 grep -c 'app/knowledge'    docs/BUILD-PLAN.md   # 0
+grep -c 'app/chat'         docs/BUILD-PLAN.md   # 0   (re-measured 2026-09-21)
 ```
 
 | PR | Title | Merged |
@@ -166,7 +167,8 @@ grep -c 'app/knowledge'    docs/BUILD-PLAN.md   # 0
 | #90 | gateway settings endpoints and non-disclosing credential store | 2026-09-21T17:21Z |
 | #91 | local two-tier knowledge base over the curated corpus | 2026-09-21T17:21Z |
 | #92 | append-only audit trail for outbound gateway transmissions | 2026-09-21T17:21Z |
-| #93 | conversation state and streamed completion endpoints | **OPEN, DRAFT** |
+| #93 | analyst chat — conversations, attachments, streaming, UI shell | 2026-09-21T18:52Z |
+| #94 | durable handoff tree + README staleness banner | 2026-09-21T18:52Z |
 
 **Stated at the precision measured:** these PRs are not named in the
 canonical spec. That is an observation, not an accusation of error — the
@@ -176,11 +178,27 @@ records that mapping and it is `UNVERIFIED`.**
 
 **This matters because `CLAUDE.md §4` states a one-session-per-milestone
 rule and `§5` names `docs/BUILD-PLAN.md` as the authoritative Phase 1
-spec.** Either the spec needs an amendment covering this stream, or the
-stream needs a milestone number. **This is an operator decision, not a
-Claude decision.** Until it is made, a future session reading BUILD-PLAN
-alone will not know `app/ai/gateway*`, `app/documents/` or
-`app/knowledge/` exist.
+spec.**
+
+**OPERATOR RULING, 2026-09-21: the #88–#93 stream folds under M15
+(inference-backend abstraction).** This resolves the `UNVERIFIED` entry
+that previously sat in §9.
+
+**The ruling is recorded here; `docs/BUILD-PLAN.md` has NOT been
+amended.** Writing the amendment is the whole of candidate unit "Reconcile
+BUILD-PLAN with the #88–#93 stream", and the 2026-09-21 `.catch` session
+was authorised for a different unit. Folding a spec amendment into an
+unrelated commit would hide it from the reviewer who needs to see it.
+**Until that unit runs, a session reading BUILD-PLAN alone still will not
+know `app/ai/gateway*`, `app/documents/`, `app/knowledge/` or
+`app/chat/` exist.** The numbering question is answered; the writing is
+not done.
+
+Note for whoever runs it: `app/documents/` (extraction) and
+`app/knowledge/` (BM25 retrieval) sit less comfortably under an
+"inference-backend abstraction" heading than the gateway and chat work
+does. The ruling is the operator's and stands; flag the fit rather than
+silently re-deciding it.
 
 ---
 
@@ -214,12 +232,15 @@ Read to conclusion from the job itself, not from a summary API:
 
 | Field | Value |
 |---|---|
-| Run | `35631526917` (run_number **352**) |
-| Head SHA | `a9c6edf2fd5a6456e1ffd397b728c76f40b9a06b` |
-| Job | `test` (id `106438616729`) |
+| Run | `35641262139` (run_number **362**) |
+| Head SHA | `1924cb5b76b13963aa8dd0ea21911d2e4edaf5c8` |
+| Job | `test` (id `106470859107`) |
 | Conclusion | **success** |
-| `completed_at` | `2026-09-21T17:23:23Z` |
+| `completed_at` | `2026-09-21T18:54:16Z` |
 | Steps | 11 of 11 success — incl. `Lint (ruff)` and `Tests (pytest + coverage)` |
+
+Superseded: run `35631526917` (**352**), job `106438616729`, head
+`a9c6edf`, success at `2026-09-21T17:23:23Z`.
 
 **`main` is green.**
 
@@ -279,14 +300,20 @@ python3 -m pip install --ignore-installed cffi cryptography
 python3 -m pytest -q --no-header -p no:cacheprovider
 ```
 
-### Verified local baseline at `a9c6edf`
+### Verified local baseline at `1924cb5`
 
 | Measurement | Value |
 |---|---|
-| Before the cryptography repair | `4 failed, 1893 passed, 6 skipped` — exit 1 |
-| **After the repair** | **`1897 passed, 6 skipped` in 17.43 s — exit 0** |
-| `ruff check .` (ruff 0.15.8) | `All checks passed!` |
+| **Pristine tree, after both install traps** | **`1950 passed, 6 skipped` in 13.58 s — exit 0** |
+| After the `.catch` unit's 33 new tests | `1983 passed, 6 skipped` — exit 0 |
+| `ruff check .` | `All checks passed!` |
 | Container Python | **3.11.15** — CI uses **3.13** |
+
+Superseded baseline at `a9c6edf`: `4 failed, 1893 passed` before the
+cryptography repair; `1897 passed, 6 skipped` after it. The count moved
+to 1950 because PR #93 added `tests/test_chat.py` and
+`tests/test_chat_view.py`. **Re-baseline on the tree you are handed —
+do not carry a number forward from this file.**
 
 **Take this baseline BEFORE your first edit.** It is the only thing that
 distinguishes "the tree was already like that" from "I broke it."
@@ -306,72 +333,126 @@ local green run; only CI covers it.
 
 ## 6. Open findings
 
-### 6.1 Terminal `.catch` handlers conflate transport failure with render failure
+### 6.1 Terminal error handling — FIXED 2026-09-21
 
-**Status: MEASURED, NOT FIXED. Candidate next unit.**
+**Status: FIXED** on `claude/compassionate-carson-8hauc4`, base `1924cb5`.
+Previously recorded here as MEASURED, NOT FIXED. What follows is kept as
+the record of what was wrong and what the remedy actually had to account
+for, because two things in the original write-up were not right.
 
-Every live front-end module routes its `fetch` chain into a single
-terminal `.catch` that also covers the success branch's DOM work. When
-DOM code throws **after a 2xx response**, the user is told the *request*
-failed. The request did not fail. **A true event is reported with a false
-explanation.**
+**What was wrong.** Every live front-end module routed its `fetch` chain
+into one terminal `.catch` that also covered the success branch's DOM
+work, so a throw *after* a 2xx told the analyst the *request* failed.
+Population: 5 terminal handlers across 3 files; 3 demonstrably wrapped a
+DOM mutation in the success branch; 4 took no parameter, destroying the
+`Error` rather than mislabelling it. The most consequential,
+`classification_toggle.js`, reported "Network or server error" for a CUI
+classification change the server accepted with **200**.
 
-Population — **5 terminal handlers across 3 files**, counted by reading
-each body, not by grepping for a string:
+**Correction 1 — the prescribed model was itself defective.** This
+section previously said *"`ai_narrative.js:140` is the correct pattern …
+any remedy should generalise that."* It is correct on **evidence
+handling** — it binds the error and discriminates `AbortError`. It is
+**not** correct on the transport-versus-render split: a throw inside
+`applyNarrative()` after a 200 landed in the same terminal handler and
+was reported as "AI narrative request failed." Generalising it as
+written would have propagated the primary defect to all five handlers.
+The table in the original write-up recorded this accurately; the prose
+around it overstated. The remedy generalised its error-binding
+discipline and **added** the phase split it lacked.
 
-| File:line | Handler | Parameter? | Covers a DOM/render call? | Message shown |
-|---|---|---|---|---|
-| `app/web/static/js/upload.js:171` | upload | **no** | **yes** — `appendFileRow(result.body)` | `Upload failed — please try again` |
-| `app/web/static/js/upload.js:200` | removeFile | **no** | **yes** — `removeChild` + `updateEmptyStateIfNeeded()` | `Remove failed — please try again` |
-| `app/web/static/js/upload.js:225` | endSession | **no** | `window.location.reload()` only | `End session failed — please try again` |
-| `app/web/static/js/classification_toggle.js:393` | classification change | **no** | **yes** — `state.statusDiv.textContent`, `state.confirmBtn.disabled` | `Network or server error. Please try again.` |
-| `app/web/static/js/ai_narrative.js:140` | AI narrative | **yes** (`error`) | yes — `applyNarrative(body, button)` | discriminates `AbortError` from generic failure |
+**Correction 2 — the population was measured before PR #93.**
+`app/web/static/js/chat.js` (513 lines, merged in #93) contributed zero
+`.catch` handlers and was therefore absent from the count, which is why
+the count of five survived re-census unchanged. It nonetheless carried
+the same family of defect in a different shape: three bare
+`await fetch(...)` with no `try`/`catch`, no terminal handler up the
+chain, and no global `unhandledrejection` handler anywhere in the tree.
+In `send()` the composer was disabled *before* the fetch, while the
+`finally` that re-enables it guarded only the stream read loop — never
+entered when the fetch itself rejects. A dropped connection therefore
+rendered the analyst's message, showed **no error at all**, and left the
+composer dead until the page was reloaded. `refreshRail()` destructured
+only `body`, so a null body yielded an empty conversation list and
+**blanked the rail** — on screen, indistinguishable from the analyst's
+conversations having been deleted.
 
-**Two distinct defects, not one:**
+**The CUI constraint on the remedy.** The obvious fix for the destroyed
+`Error` is `console.error(error)`. That is not permitted here.
+`cui-compliance-constraints §2d` allows logging error *classes* and
+forbids logging field values, because console output is copied into
+enterprise observability stacks, shared in screenshots, and retained
+beyond the analyst's session. An `Error`'s `message` and `stack` are
+unbounded and can carry an uploaded schedule's filename, a fragment of
+an extracted document, or a model reply. **Only `error.name` is
+emitted.** Every call is funnelled through one `reportFailure` shim per
+file so the rule stays checkable, and a contract test asserts the
+`Error` object, `.message` and `.stack` never reach the console. The
+trace is thinner than the original finding wanted. That is the correct
+side to err on in this tool.
 
-1. **Mislabelling.** Three handlers (`upload.js:171`, `upload.js:200`,
-   `classification_toggle.js:393`) demonstrably wrap a DOM mutation in
-   the success branch. A throw there yields a transport-failure message
-   for a request that returned 201 / 204 / 200.
-2. **Evidence destruction.** Four of five take **no parameter**
-   (`function ()`), so the `Error` object is discarded — not mislabelled,
-   *destroyed*. Nothing is logged. There is no console trace to recover.
+**A1 / A2 / A3 — resolved, with the measurements.**
 
-**The most consequential instance is `classification_toggle.js:393`**: it
-reports "Network or server error" for a CUI **classification change that
-the server accepted with 200**. An analyst is told the classification did
-not change when it did. In a CUI-handling tool that is the wrong
-direction to be wrong in.
+- **A1 (is a shared helper reachable?) — YES, and deliberately not used.**
+  There is no CSP anywhere in `app/` or `tests/`; `base.html:32` carries
+  `{% block scripts %}`; no test pins an exhaustive script set — the
+  three that touch script tags assert *presence*. A shared helper was
+  therefore admissible but would have cost three template edits, three
+  new `<script>` tags, a new global in an IIFE-only codebase, and a
+  load-order hazard against `classification_toggle.js`'s `defer`. §6.1
+  asked for the *pattern* to be generalised, and a pattern generalises
+  without a shared file. Applied in place instead; the shim is duplicated
+  per file, which is the accepted cost.
+- **A2 (can any test observe the message text?) — NO, and that is now
+  fixed.** Zero tests asserted any of these strings. The proof is direct:
+  every terminal handler in the tree was rewritten and the suite went
+  from 1950 passed to 1950 passed, unchanged. `tests/test_js_terminal_error_handling.py`
+  adds 33 source-level contract tests in the established house style
+  (`_code_only`, read the source, assert the implementation), of which
+  **24 fail against the pre-fix tree** — verified by reverting the JS and
+  re-running.
+  **There is no runtime coverage of these handlers anywhere — not
+  locally, and not in CI.** The six Playwright tests in
+  `tests/test_classification_modal_browser.py` exercise the modal's
+  focus trap, Escape and backdrop dismissal, and the type-to-confirm
+  enable logic. **None of them submits the form.** There is no
+  `page.route`, no aborted request and no injected 5xx anywhere in the
+  suite, so `submitClassificationChange` and every other terminal
+  handler is unexercised at runtime. Source contract tests are the
+  *only* coverage these handlers have. Closing that gap means Playwright
+  tests that intercept the request — abort it for transport, fulfil a
+  500 for non-2xx, and fulfil a 200 while breaking the DOM for the
+  post-success class — and is a named follow-up in §7.
+- **A3 (message vocabulary) — three classes, distinct words.**
+  *transport*: "could not reach the server" — nothing happened.
+  *non-2xx*: the server answered and refused, reported with its status.
+  *post-success render*: the server did the work and the page failed to
+  redraw — "…completed on the server, but this page could not be
+  updated. Reload…". The classification message names the direction
+  explicitly: "The classification WAS changed on the server."
 
-**`ai_narrative.js:140` is the correct pattern and it already exists in
-this codebase.** It binds the error, inspects `error.name`, and
-discriminates `AbortError` (timeout) from everything else. Any remedy
-should generalise *that*, not invent a new convention.
+**A3 caught one more instance than the original finding listed.** The
+`5xx` branch in `classification_toggle.js` — inside the `.then`, not a
+terminal handler — also read "Network or server error. Please try
+again." for a response the server demonstrably sent. §6.1's own A3 warned
+that "splitting only fetch vs render leaves the third class still
+lying"; this was that. It now reports the status and states the change
+did not happen.
 
-**Do NOT "fix" these five — they are correctly scoped and are not
-defects:** `upload.js:154`, `upload.js:189`, `upload.js:214`,
-`classification_toggle.js:377`, `ai_narrative.js:130`. Each is an inner
-`.json().catch()` narrowly covering body-parse failure and returning a
-sentinel. A catch that covers exactly one failure mode is not a
-conflation. **Touching them would widen the blast radius for no gain.**
+**The five inner `.json().catch()` handlers were not touched**, per the
+original instruction. A contract test now asserts both populations — 6
+parameterless inner handlers and 5 error-binding terminal ones — so a
+later session cannot "fix" the half that was already correct. (Six, not
+five: one was added deliberately, so that a 200 with an unparseable body
+is classified as a bad response rather than as a post-success render
+fault — reloading cannot help when the server is the thing emitting
+garbage.)
 
-`app/web/static/js/dashboard.js` (28 lines) contains no fetch and no
-catch. It is not in the population.
-
-**Before writing any remedy, verify — do not assume:**
-
-- **A1** Is a shared helper even reachable? These are plain IIFEs with no
-  module system. A shared helper means a **new global** and a **new
-  `<script>` tag**. Check the CSP in `app/web/templates/` and whether
-  `tests/test_classification_modal_browser.py` or the a11y tests pin the
-  script set. `UNVERIFIED`.
-- **A2** Does a browser test exist that can observe the *message text*?
-  The browser tests **skip** in this container (§5 Trap 3). A red-first
-  proof may only be observable in CI. Plan for that.
-- **A3** Decide the message vocabulary for **three** classes — transport
-  failure, non-2xx response, and post-2xx render throw — before editing
-  any file. Splitting only "fetch vs render" leaves the third class still
-  lying.
+**Still open, and deliberately not done here:** `refreshRail()` now
+declines to blank the rail on a failed refresh, but there is no visible
+notice surface for that case — the rail simply does not update, and the
+failure reaches only the console. Adding one means new markup in
+`chat.html` and belongs to a UI unit, not to an error-handling unit.
 
 ### 6.2 `README.md` documents a build that was archived five months ago
 
@@ -436,14 +517,15 @@ the operator picks.**
 
 | # | Unit | Size | Why it is worth doing |
 |---|---|---|---|
-| 1 | **Land the SessionStart hook** | S | `docs/STATE/HANDOFF.md` now exists, but **nothing injects it.** `.claude/settings.json` has no `hooks` block. Until it does, the next kickoff can drift exactly as this one did. §8.3 carries a concrete proposal. |
-| 2 | **Reconcile BUILD-PLAN with the #88–#93 stream** | M | Five merged PRs and one open are invisible to the canonical spec (§3). Operator decision on milestone numbering, then an amendment. |
-| 3 | **Fix the `.catch` conflation** | M | §6.1. Five handlers, three files. Generalise `ai_narrative.js:140`'s pattern. Verify A1–A3 first. |
-| 4 | **Close M13 or M14, or decompose them** | L | The only two open milestones (§2). Neither has a closure commit; both may have drifted under §2.26 / AM19. Scope before coding. |
-| 5 | **Rewrite `README.md` against the live tree** | M | §6.2. Requires verifying the live feature set first — that verification *is* most of the work. |
-| 6 | **Drive PR #93** | S–M | Open, draft, based on current `main`. Nobody is watching it. |
+| 1 | **Land the SessionStart hook** | S | §8.3. The STATE tree exists but **nothing injects it**; `.claude/settings.json` still has no `hooks` block. **Operator ruled 2026-09-21 that this is its own unit**, not a rider on another commit. Two things to do properly: replace the brittle `head -100` with a range match on §0 — three lines inserted above it and the falsification checks silently fall off the end, leaving the hook injecting authoritative staleness with no instruction to doubt it — and **verify a SessionStart hook actually fires in the web container** rather than assuming it. |
+| 2 | **Reconcile BUILD-PLAN with the #88–#93 stream** | M | §3. **The numbering question is already answered** — operator ruled M15 on 2026-09-21. The amendment itself is unwritten. Six merged PRs remain invisible to the canonical spec. |
+| 3 | **Close M13 or M14, or decompose them** | L | The only two open milestones (§2). Neither has a closure commit; both may have drifted under §2.26 / AM19. Scope before coding. |
+| 4 | **Rewrite `README.md` against the live tree** | M | §6.2. Requires verifying the live feature set first — that verification *is* most of the work. |
+| 5 | **A visible notice when the conversation rail cannot refresh** | S | §6.1, last paragraph. `refreshRail()` no longer blanks the rail on failure, but the analyst sees nothing; the failure reaches only the console. Needs markup in `chat.html`, so it belongs to a UI unit. |
+| 6 | **Runtime coverage for the terminal handlers** | M | §6.1 A2. The handlers are verified by source assertions only. No test in this repository submits a form and intercepts the request, so no test has ever seen one of these messages rendered. Needs Playwright `page.route`: abort for transport, fulfil 500 for non-2xx, fulfil 200 then break the DOM for post-success. |
 
----
+**Retired:** *Fix the `.catch` conflation* — done 2026-09-21, §6.1.
+*Drive PR #93* — merged 2026-09-21 as `1694afd`.
 
 ## 8. Session log
 
@@ -487,6 +569,56 @@ Then, on operator instruction, built this STATE tree.
 6. **Did not touch the five correctly-scoped inner `.catch` handlers.**
    §6.1.
 
+### 8.1b Session of 2026-09-21 — `claude/compassionate-carson-8hauc4`
+
+**Assigned:** the operator picked candidate unit 3, the terminal
+error-handling family, after being shown that `chat.js` had extended it.
+
+**Delivered:** §6.1 fixed across four files, plus 33 contract tests.
+
+**Verified this session:**
+
+| Check | Result |
+|---|---|
+| `origin/main` | `1924cb5`, 135 commits — §0 disagreed with the then-current file, as the kickoff predicted |
+| CI run 362 / job `test` `106470859107` | **success**, `completed_at 2026-09-21T18:54:16Z`, 11/11 steps |
+| Pristine local baseline at `1924cb5` | **1950 passed, 6 skipped, exit 0** |
+| After this unit | **1983 passed, 6 skipped, exit 0**; `ruff check .` clean |
+| `.catch` re-census | 10 handlers / 3 files: 5 terminal, 5 inner — §6.1's count survived unchanged |
+| `chat.js` contribution to that count | **zero** `.catch`; 3 unguarded `await fetch`; no `unhandledrejection` handler in the tree |
+| BUILD-PLAN greps | `gateway` 0, `app/documents` 0, `app/knowledge` 0, `app/chat` 0 — independently re-measured |
+| CSP in `app/` or `tests/` | **none** (an earlier grep's apparent hits were `MetricsProvider` matching `csP` case-insensitively) |
+| Tests asserting any handler message string | **zero**, before this session |
+
+**Decisions and why:**
+
+1. **Refused §6.1's own prescribed remedy as written.** Logging the
+   `Error` would breach `cui-compliance-constraints §2d`. Only
+   `error.name` is emitted. A prescribed remedy is a claim too.
+2. **Corrected the register rather than inheriting it.**
+   `ai_narrative.js:140` was named as the pattern to generalise; it
+   carries the primary defect itself. §6.1, Correction 1.
+3. **Declined the shared helper A1 asked about.** Admissible, but three
+   template edits and a load-order hazard buy nothing a per-file shim
+   does not. Duplication accepted and recorded.
+4. **Fixed the `5xx` message** in `classification_toggle.js` although it
+   sits outside the terminal-handler population, because A3 explicitly
+   required all three classes to stop lying.
+5. **Did not touch `docs/BUILD-PLAN.md`** despite holding the operator's
+   M15 ruling. That amendment is unit 2's commit. §3.
+6. **Did not apply the SessionStart hook.** Operator ruled it a separate
+   unit. `.claude/settings.json` is unchanged.
+7. **Added a `node --check` gate.** `ruff` does not lint JavaScript, so a
+   syntax error in these files would pass local `pytest` *and*
+   `ruff check .` and surface only at CI's Playwright step.
+
+**Honest limits:** these are *source* contract tests. They prove the
+handlers are shaped correctly; they do **not** prove a browser renders
+the right words — and nothing else proves it either. The existing
+browser tests never submit the form, so CI does not close this gap.
+Stated plainly because an earlier draft of this section claimed CI
+covered it, which was wrong.
+
 ### 8.2 Corrections to earlier reconnaissance
 
 The kickoff carried a "reconnaissance already done and re-verified"
@@ -527,8 +659,9 @@ line binding sessions to run §0's five checks before acting.
 
 Carried forward honestly rather than quietly dropped.
 
-- **Whether the #88–#93 stream is intended as M15.** Plausible from the
-  subject matter; **no amendment records it.** `UNVERIFIED`.
+- ~~Whether the #88–#93 stream is intended as M15.~~ **RESOLVED** by
+  operator ruling 2026-09-21: it folds under M15. `docs/BUILD-PLAN.md`
+  still carries no amendment saying so — see §3.
 - **Whether M13 / M14 are genuinely incomplete or merely unclosed in the
   commit record.** Inferred from the absence of a closure commit, which
   is weaker evidence than a status marker. **BUILD-PLAN carries no
@@ -536,17 +669,24 @@ Carried forward honestly rather than quietly dropped.
 - **Whether the live tool's runtime behaviour matches README's feature
   list.** Not exercised. §6.2 corrects README's *paths*, which were
   measured; its *features* were not.
-- **Whether a shared JS error helper is admissible** under the CSP and
-  the browser-test script pins. §6.1 A1.
-- **Whether the `.catch` message text is observable by any existing
-  test.** The browser tests skip in this container. §6.1 A2.
+- ~~Whether a shared JS error helper is admissible.~~ **RESOLVED** — it
+  is (no CSP anywhere, `base.html:32` carries `{% block scripts %}`, no
+  test pins the script set), and it was deliberately not used. §6.1 A1.
+- ~~Whether the `.catch` message text is observable by any existing
+  test.~~ **RESOLVED** — it was not, by anything. It now is, at source
+  level only. **Whether any of these messages actually reaches the
+  analyst in a browser is `UNVERIFIED` and is not covered by CI**: the
+  six Playwright tests never submit the form. §6.1 A2.
 - **The exact effective context ceiling** used by the session token
   guardian. Provenance was `ASSUMED` (1,000,000 for `claude-opus-5`),
   never `MEASURED`. Do not restate it as fact.
 - **Whether `run.sh` / `run.bat` ever existed.** Absent from the live
-  tree and from the archive; not searched across all 133 commits.
+  tree and from the archive; not searched across all 135 commits.
 
 ---
 
-*Written 2026-09-21 against `a9c6edf`. If §0's checks disagree with your
-tree, this file is stale — report the mismatch, do not route around it.*
+*Written 2026-09-21 against `a9c6edf`; refreshed the same day against
+`1924cb5`, inside the commit that fixed §6.1. If §0's checks disagree
+with your tree, this file is stale — report the mismatch, do not route
+around it, and refresh it inside your own work commit rather than
+opening a docs-only PR.*

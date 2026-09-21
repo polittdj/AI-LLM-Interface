@@ -22,6 +22,26 @@
 (function () {
   "use strict";
 
+  /* Terminal-handler reporting.
+   *
+   * cui-compliance-constraints §2d permits logging error *classes*
+   * and forbids logging field values, because console output reaches
+   * enterprise observability stacks, screenshots, and retention
+   * beyond the analyst's session. An Error's message and stack are
+   * unbounded and can carry a filename or a response-body fragment,
+   * so only error.name is emitted — never the Error itself.
+   */
+  function reportFailure(operation, afterSuccess, error) {
+    console.error(
+      "schedule-forensics: " +
+        operation +
+        (afterSuccess
+          ? " — server completed the work, page failed to update"
+          : " — server not reached"),
+      error && error.name ? error.name : "UnknownError"
+    );
+  }
+
   // Defer-attribute note (M13 Block 4 Step C audit nit #3):
   // dashboard.html loads dashboard.js and ai_narrative.js without
   // `defer`, but this script with `defer`. The other two were wired
@@ -337,6 +357,11 @@
       return;
     }
     var state = modalState;
+    // Set once the server has accepted the classification change.
+    // Past that point the change is REAL, and a render fault must
+    // never be reported as "the change did not happen" — in a CUI
+    // tool that is the dangerous direction to be wrong in.
+    var succeeded = false;
     state.confirmBtn.disabled = true;
     if (state.statusDiv) {
       state.statusDiv.textContent = "Updating classification…";
@@ -350,6 +375,7 @@
     })
       .then(function (response) {
         if (response.status === 200) {
+          succeeded = true;
           if (state.statusDiv) {
             state.statusDiv.textContent =
               "Classification updated. Reloading…";
@@ -382,20 +408,27 @@
               state.confirmBtn.disabled = false;
             });
         }
-        // 5xx / unexpected status.
+        // 5xx / unexpected status. The server answered, so this is
+        // not a network fault and must not be described as one.
         if (state.statusDiv) {
           state.statusDiv.textContent =
-            "Network or server error. Please try again.";
+            "The server could not complete the change (status " +
+            response.status +
+            "). The classification was not changed. Please try again.";
         }
         state.confirmBtn.disabled = false;
         return null;
       })
-      .catch(function () {
+      .catch(function (error) {
         if (state.statusDiv) {
-          state.statusDiv.textContent =
-            "Network or server error. Please try again.";
+          state.statusDiv.textContent = succeeded
+            ? "The classification WAS changed on the server, but this " +
+              "page could not be updated. Reload before continuing."
+            : "Could not reach the server. The classification was not " +
+              "changed. Please try again.";
         }
         state.confirmBtn.disabled = false;
+        reportFailure("classificationChange", succeeded, error);
       });
   }
 

@@ -23,10 +23,19 @@
 
 ## 3. Branch Naming Convention
 
-- Milestone build sessions: `claude/milestone-N-{scope}-YYYY-MM-DD`.
-- Cleanup / audit / other session types:
-  `claude/session-NN-{scope}-YYYY-MM-DD`.
-- Override the harness if it proposes a different branch name.
+- Preferred names — milestone build sessions:
+  `claude/milestone-N-{scope}-YYYY-MM-DD`; cleanup / audit / other
+  session types: `claude/session-NN-{scope}-YYYY-MM-DD`.
+- **Where the harness designates a branch name, the harness wins.**
+  The harness forbids pushing to any branch other than the one it
+  designates; that is a hard constraint, while the names above are a
+  convention. A session on a harness-designated name records the
+  deviation in its PR body and proceeds — it does not stop to raise
+  the conflict.
+- Operator ruling, 2026-09-21. This supersedes the former instruction
+  to override the harness, which put every session in an unresolvable
+  position between two rules and was logged as an open conflict in
+  `docs/STATE/HANDOFF.md §1`.
 
 ## 4. One-Session-Per-Milestone Rule
 
