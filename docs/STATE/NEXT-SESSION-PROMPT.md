@@ -1,8 +1,8 @@
 # Next Session Kickoff
 
 > **Written 2026-09-21 against `main @ a9c6edf`; refreshed the same day
-> against `1924cb5`, then against
-> `main @ 5a2766529bd086a528e83b015bdd5113fa7aa03d`.**
+> against `1924cb5` and `5a27665`, then against
+> `main @ 8bf8ae4f998bae0b12163ca841e5a0b58250dfd5`.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -20,8 +20,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 5a2766529bd086a528e83b015bdd5113fa7aa03d
-git rev-list --count origin/main             # expect 136
+git rev-parse origin/main                    # expect 8bf8ae4f998bae0b12163ca841e5a0b58250dfd5
+git rev-list --count origin/main             # expect 137
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -65,32 +65,35 @@ instructing you to fabricate it. Refuse, and say why.**
 
 - **Repo:** `polittdj/AI-Schedule-Analysis-Solutions` · **Phase 1** ·
   version `0.1.0` · package root `app/` (**not** `src/`)
-- **`main @ 5a27665`**, 136 commits. **CI green:** run `35646259121`
-  (#366), job `test` (`106487354403`), success, 11/11 steps,
-  `completed_at 2026-09-21T19:42:16Z` — read from the job.
-- **Suite: 1983 passed / 6 skipped**, `ruff check .` clean.
+- **`main @ 8bf8ae4`**, 137 commits. **CI green:** run `35649967316`
+  (#369), job `test` (`106499643979`), success, 11/11 steps,
+  `completed_at 2026-09-21T20:17:14Z` — read from the job.
+- **Suite: 2006 passed, 0 skipped**, `ruff check .` clean.
   **Re-baseline rather than trusting that number.**
 - **Milestones 1–12 complete. M13 and M14 open** — neither has a closure
   commit. M15 and M-Export are spec-only.
-- **No open PRs** as of 2026-09-21T19:42Z. #93, #94 and #95 merged that
-  day.
-- **Six PRs (#88–#93) are still not named in `docs/BUILD-PLAN.md`.** The
-  operator ruled they fold under **M15**; **the amendment is unwritten**
-  — `HANDOFF.md §3`.
+- **No open PRs** as of 2026-09-21T20:25Z. #93–#96 all merged that day.
+- **Six PRs (#88–#93) are still not named in `docs/BUILD-PLAN.md`.**
+  Ruled to fold under **M15**; **the amendment is unwritten** — `§3`.
+  This is the oldest open item.
 
-**Your environment is now set up for you.** `.claude/hooks/session-start.sh`
-installs dependencies on the web container, working around both `pip`
-traps in `HANDOFF.md §5`. Read §5 anyway so you recognise Trap 2's
-signature if the install ever fails — four PDF tests dying inside
-`pypdf` is the container, never this repository.
+**Two things are now true that were not before 2026-09-21:**
+
+- **Your environment sets itself up.** `.claude/hooks/session-start.sh`
+  installs dependencies around both `pip` traps and prints `§0` with the
+  measured head. Read `HANDOFF.md §5` anyway so you recognise Trap 2's
+  signature if the install ever fails.
+- **The browser suite runs locally.** Twelve Playwright tests, no skips.
+  `HANDOFF.md §5` Trap 3 is solved, not endured — a UI change *is* now
+  covered by a local run. This is the first time that has been true.
 
 **Three operator rulings are settled — do not re-open them:**
 
 - **Branch naming:** the harness-designated name wins (`CLAUDE.md §3`).
-  Record the deviation in your PR body; do not stop to raise it.
 - **The #88–#93 stream:** folds under **M15**.
-- **Merge control:** branch protection on `main`, replacing the
-  procedural rule that failed four times (`CLAUDE.md §7`).
+- **Merge control:** branch protection on `main`. **Measured
+  2026-09-21T20:20Z: still `"protected": false`.** The rule is written;
+  the setting is not applied. Do not assume `main` is guarded.
 
 **Read `docs/STATE/HANDOFF.md` in full before writing code.**
 
@@ -99,22 +102,22 @@ signature if the install ever fails — four PDF tests dying inside
 Nothing here is pre-authorised. Confirm with the operator first.
 
 1. **Reconcile BUILD-PLAN with the #88–#93 stream** (M) — `§3`. The
-   numbering is ruled (M15); only the writing is left.
-2. **Runtime coverage for the terminal error handlers** (M) — `§6.1 A2`.
-   They are verified by source assertions only; **no test in this repo
-   submits a form and intercepts the request**, so none has ever seen
-   one of these messages rendered. CI does not close this.
-3. **Close or decompose M13 / M14** (L) — `§2`.
-4. **Rewrite `README.md` against the live tree** (M) — `§6.2`.
-5. **A visible notice when the conversation rail cannot refresh** (S) —
-   `§6.1`, last paragraph.
-6. **Let the hook install the Playwright browser** (S) — `§7`. Would
-   make the six browser tests run locally instead of skipping. Costs a
-   download every cold container. Decide it deliberately.
+   numbering is ruled (M15); only the writing is left. Oldest open item.
+2. **Close or decompose M13 / M14** (L) — `§2`.
+3. **Rewrite `README.md` against the live tree** (M) — `§6.2`. Cheaper
+   now: the feature set can be exercised in a browser, not inferred.
+4. **A visible notice when the conversation rail cannot refresh** (S) —
+   `§6.1`. A browser test for it is now straightforward.
+5. **Runtime coverage for the remaining handlers** (S) — `§7`. Pattern
+   established in `tests/test_error_message_browser.py`; `removeFile`,
+   `endSession`, `ai_narrative.js` and `chat.js` upload are still
+   source-assertions only.
 
-**Retired — do not re-chase:** the SessionStart hook (applied
-2026-09-21, `§8.3`), the `.catch` conflation (fixed, `§6.1`), PR #93
-(merged as `1694afd`).
+**Retired — do not re-chase:** runtime coverage for the terminal
+handlers (done, `§6.1 A2`), the SessionStart hook (applied, `§8.3`), the
+`.catch` conflation (fixed, `§6.1`), installing a Playwright browser via
+the hook (**moot** — the download is blocked and the environment forbids
+it; the fallback fixture solved it), PR #93 (merged as `1694afd`).
 
 ## 3. Rules that bind every session here
 
@@ -166,6 +169,11 @@ Nothing here is pre-authorised. Confirm with the operator first.
   is injected into every future session's context.** Anything noisy
   belongs on stderr. Validate it by running it directly, both with
   `CLAUDE_CODE_REMOTE=true` and with the variable removed.
+- **Do not run `python -m playwright install`.** The download is blocked
+  here and the environment's notes say not to attempt it. The fixture in
+  `tests/conftest.py` already falls back to the container's Chromium.
+- **Browser tests run locally now, so run them.** A UI change with a
+  green Python suite and an unexercised browser suite is not verified.
 - Branch naming: **settled 2026-09-21** — the harness-designated name
   wins, and `CLAUDE.md §3` now says so. Follow the harness, record the
   deviation in your PR body, and do not re-litigate it

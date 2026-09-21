@@ -25,7 +25,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
-from playwright.sync_api import Page, sync_playwright  # noqa: E402
+from playwright.sync_api import Page  # noqa: E402
 
 pytestmark = pytest.mark.browser
 
@@ -67,29 +67,6 @@ def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
         thread.join(timeout=5)
         Config.CUI_SAFE_MODE = original_cui_safe
         Config.UPLOAD_ROOT = original_upload_root
-
-
-@pytest.fixture(scope="module")
-def playwright_browser() -> Iterator[Any]:
-    """Launch headless Chromium for the module.
-
-    If Chromium binaries are not installed (e.g. running in a sandbox
-    without ``playwright install``), skip cleanly rather than erroring.
-    CI installs browsers via the dedicated workflow step.
-    """
-    pw = sync_playwright().start()
-    try:
-        try:
-            browser = pw.chromium.launch(headless=True)
-        except Exception as exc:
-            pytest.skip(f"Chromium browser unavailable: {exc}")
-            return
-        try:
-            yield browser
-        finally:
-            browser.close()
-    finally:
-        pw.stop()
 
 
 def _upload_and_open_dashboard(

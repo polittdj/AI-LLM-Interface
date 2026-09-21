@@ -93,11 +93,13 @@ not modify them.
   `cui-compliance-constraints §6`; it does not evade them.
 - Auto-merge is disabled at the repo level (confirmed by user
   settings check). Every Claude Code PR opens as **DRAFT**.
-- **Four impulse-merge incidents are recorded**: Sessions 2, 6,
-  17/18, and PR #95 on 2026-09-21 — marked ready for review at
-  `19:40:04Z` and merged at `19:40:07Z`, three seconds later, with no
-  human review and no bot review (the Codex reviewer had reported its
-  quota exhausted on that same PR).
+- **Five impulse-merge incidents are recorded**: Sessions 2, 6, 17/18,
+  and two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and
+  merged at `19:40:07Z` (three seconds); and PR #96, marked ready at
+  `20:15:41Z` and merged at `20:15:46Z` (five seconds). Neither had a
+  human review or a bot review; the Codex reviewer reported its quota
+  exhausted on both. **PR #96 was the pull request that recorded
+  incident #4 and prescribed the remedy below.**
 - The former mitigation — *do not open the PR tab in a browser before
   pasting the audit verdict into build-chat* — was procedural and
   failed on all four occasions. **Operator ruling 2026-09-21: it is
@@ -107,6 +109,12 @@ not modify them.
   admins are bound by it as well. A control the sole admin can bypass
   at will is not a control, and a written rule nobody follows corrodes
   the ones that matter.
+- **Status of that control, measured 2026-09-21T20:20Z: NOT ENABLED.**
+  `list_branches` reports `main` as `"protected": false`. Incident #5
+  did not bypass the protection; there is no protection to bypass. Until
+  the ruleset exists, the paragraph above describes an intention rather
+  than a control, and a session reading it should not assume `main` is
+  guarded.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from flask import Flask
@@ -47,3 +49,58 @@ def app() -> Flask:
 def client(app: Flask) -> Iterator[FlaskClient]:
     with app.test_client() as test_client:
         yield test_client
+
+
+# ---------------------------------------------------------------------------
+# Chromium for the browser suite
+# ---------------------------------------------------------------------------
+#
+# CI runs ``playwright install --with-deps chromium``, so the build this
+# Playwright release pins is present there and the ordinary launch
+# succeeds. The development container ships a *different* Chromium build
+# than the pinned version wants, the launch raises, and every browser
+# test skipped — which is why nothing in this repository had ever
+# observed the front end at runtime.
+#
+# Falling back to the pre-installed binary costs nothing in CI, where the
+# first launch never fails, and turns permanent local skips into real
+# runs. It is session-scoped because starting Chromium is the expensive
+# part and nothing here mutates browser-level state.
+
+_FALLBACK_CHROMIUM = ("/opt/pw-browsers/chromium",)
+
+
+@pytest.fixture(scope="session")
+def playwright_browser() -> Iterator[Any]:
+    """Headless Chromium, pinned build first and the container's as fallback.
+
+    Skips — rather than erroring — only when neither can be launched, so
+    an environment with no browser at all still runs the rest of the
+    suite.
+    """
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+    pw = sync_playwright().start()
+    try:
+        browser = None
+        attempts: list[str] = []
+        try:
+            browser = pw.chromium.launch(headless=True)
+        except Exception as exc:  # noqa: BLE001 - reported below, never swallowed
+            attempts.append(f"pinned build: {str(exc).splitlines()[0]}")
+            for path in _FALLBACK_CHROMIUM:
+                if not os.path.exists(path):
+                    attempts.append(f"{path}: not present")
+                    continue
+                try:
+                    browser = pw.chromium.launch(headless=True, executable_path=path)
+                    break
+                except Exception as fallback_exc:  # noqa: BLE001
+                    attempts.append(f"{path}: {str(fallback_exc).splitlines()[0]}")
+        if browser is None:
+            pytest.skip("no usable Chromium — " + " | ".join(attempts))
+        try:
+            yield browser
+        finally:
+            browser.close()
+    finally:
+        pw.stop()
