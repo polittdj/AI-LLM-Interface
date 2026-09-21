@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch origin
-git rev-parse origin/main                 # expect: 72eafccc4272fec700c16d118cea9ca11535b191
-git rev-list --count origin/main          # expect: 138
+git rev-parse origin/main                 # expect: e7b3a24e3c85a6a9d73f2ddc7d34953c26a648bb
+git rev-list --count origin/main          # expect: 139
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ```
@@ -122,15 +122,15 @@ Measured 2026-09-21. Commands shown are the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `72eafcc` | `git rev-parse origin/main` |
-| Commits on `main` | 138 | `git rev-list --count origin/main` |
+| Default branch head | `e7b3a24` | `git rev-parse origin/main` |
+| Commits on `main` | 139 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 97 | `list_pull_requests state=all` |
+| Highest PR number | 99 | `list_pull_requests state=all` |
 
 ### The clone arrives shallow
 
@@ -887,6 +887,59 @@ kickoff's source repository.
    PR is a repo rule violation. AM23 is the unit they ride with.
 4. **Did not decompose M15.** `CLAUDE.md §4` makes it a candidate; §4
    also makes that a plan-review decision. Raised, not taken.
+
+### 8.1g Session of 2026-09-21 — launcher, projects, and two self-inflicted failures
+
+Final unit of a long session. **Read §8.1h before trusting any count in
+this file.**
+
+**Landed on `main` (`e7b3a24`, PR #98):** the Windows desktop launcher
+(`scripts/*.ps1`, `docs/DESKTOP-INSTALL.md`) and AM23.
+
+**Open in PR #99, branch `claude/compassionate-carson-8hauc4` @
+`5e54844`:** project workspaces — `app/projects/store.py`,
+`app/routes/projects.py`, 44 tests, the README "Start here" section, and
+the `/projects/` gitignore anchor. **Suite 2063 passed locally; CI on
+that head was still running when the session ended and was NOT read to
+conclusion. Do not record it as green — read the job.**
+
+**Two failures worth more than the features:**
+
+1. **An unanchored `.gitignore` pattern hid the source package.**
+   `projects/` matches a directory of that name at *any* depth, so it
+   excluded `app/projects/`. `git add -A` skipped it silently, `git
+   status` showed nothing, the local suite stayed green, and two commits
+   shipped tests importing a module that was never committed. CI died in
+   **24 seconds** — far too fast to have run the suite, which is the
+   tell: a sub-30-second failure died in *collection*, not in a test.
+   Anchored to `/projects/`. **Two commit messages in the history claim
+   passing suites that were true of the working tree and false of the
+   commit.**
+2. **A scoped `git diff` was treated as complete.** Recovering from the
+   #98 squash, the files to carry forward were chosen from a diff
+   limited to named paths. `app/__init__.py` was not among those paths,
+   so the blueprint registration was dropped and twelve route tests
+   failed `404 == 201`. **Diff the whole tree, not a subset you chose.**
+
+Both are the same error: trusting a local view instead of the shipped
+artifact. The remedy now used before any claim:
+
+```bash
+git ls-tree -r --name-only HEAD | grep '^app/'   # what is actually committed
+git archive HEAD | tar -x -C /tmp/check          # boot what CI will get
+```
+
+**PR #98 squash-merged mid-flight** and captured only its first two
+commits. That is why #99 exists and why its base is `e7b3a24`. A squash
+merge takes a snapshot, not a branch — if a PR merges while you are
+still pushing to it, verify what landed rather than assuming the branch
+did.
+
+### 8.1h Counts in this file are provisional
+
+Written at ~86% of the session-token-guardian's effective wall. Every
+number was measured when written, but `main` moved four times during the
+session. **Run §0 and re-baseline before trusting anything here.**
 
 ### 8.2 Corrections to earlier reconnaissance
 
