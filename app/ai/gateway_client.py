@@ -12,21 +12,29 @@ Wire format is the OpenAI chat-completions API (``POST
 /v1/chat/completions``, SSE streaming, ``Authorization: Bearer``), which
 is what LiteLLM, vLLM, TGI, LM Studio, and Azure OpenAI all speak.
 
-Per §2d this module logs nothing. The API key is never written to a log,
-never included in an exception message, and never returned by any
-accessor — the closest anything comes is :meth:`key_fingerprint`, which
-reports length and prefix only, for diagnosing a credential mismatch
-without disclosing the credential.
+Per §2d this module records metadata only — counts, durations, error
+classes, and outcomes — and never content. The API key is never written
+to the audit trail, never included in an exception message, and never
+returned by any accessor; the closest anything comes is
+:meth:`key_fingerprint`, which reports length and prefix only, for
+diagnosing a credential mismatch without disclosing the credential.
+
+When an :class:`~app.ai.egress_log.EgressContext` is supplied, every
+transmission is recorded by the client itself rather than by its
+callers. An audit trail that depends on each call site opting in has
+gaps exactly where somebody was in a hurry.
 """
 
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator, Sequence
 
 from app.ai.base import AIClient
+from app.ai.egress_log import EgressContext, EgressRecord, Operation, Outcome
 from app.ai.gateway_registry import ApprovedGateway
 
 AVAILABILITY_TIMEOUT_SECONDS = 10.0
@@ -35,6 +43,27 @@ DEFAULT_MAX_TOKENS = 131072
 
 _SSE_DATA_PREFIX = "data:"
 _SSE_TERMINATOR = "[DONE]"
+
+
+class _ByteCounter:
+    """Pass-through line iterator that tallies raw bytes read.
+
+    Wraps the HTTP response so the audit trail can report how much came
+    back without the decoded text ever being retained. The counter holds
+    a running integer and nothing else — there is no buffer here that
+    could end up carrying response content.
+    """
+
+    __slots__ = ("_source", "total")
+
+    def __init__(self, source: Iterator[bytes]) -> None:
+        self._source = source
+        self.total = 0
+
+    def __iter__(self) -> Iterator[bytes]:
+        for chunk in self._source:
+            self.total += len(chunk)
+            yield chunk
 
 
 class GatewayClient(AIClient):
@@ -53,12 +82,53 @@ class GatewayClient(AIClient):
         *,
         timeout_seconds: float = DEFAULT_GENERATE_TIMEOUT_SECONDS,
         max_tokens: int = DEFAULT_MAX_TOKENS,
+        egress: EgressContext | None = None,
     ) -> None:
         self._gateway = gateway
         self._api_key = api_key
         self._model = model
         self._timeout_seconds = timeout_seconds
         self._max_tokens = max_tokens
+        self._egress = egress
+
+    def _record(
+        self,
+        operation: Operation,
+        outcome: Outcome,
+        *,
+        request_bytes: int = 0,
+        response_bytes: int = 0,
+        duration_ms: int = 0,
+        status_code: int | None = None,
+        error_class: str | None = None,
+    ) -> None:
+        """Append one audit record, when an egress context is configured.
+
+        Metadata only. There is no parameter here through which prompt
+        or response text could be passed, by design — see
+        :mod:`app.ai.egress_log`.
+        """
+        if self._egress is None:
+            return
+        self._egress.log.record(
+            EgressRecord.now(
+                operation=operation,
+                outcome=outcome,
+                gateway_id=self._gateway.id,
+                base_url=self._gateway.base_url,
+                classification=self._egress.classification,
+                model=self._model,
+                session_id=self._egress.session_id,
+                operator_attested=self._egress.operator_attested,
+                ato_reference=self._egress.ato_reference
+                or self._gateway.ato_reference,
+                request_bytes=request_bytes,
+                response_bytes=response_bytes,
+                duration_ms=duration_ms,
+                status_code=status_code,
+                error_class=error_class,
+            )
+        )
 
     @property
     def gateway(self) -> ApprovedGateway:
@@ -125,18 +195,45 @@ class GatewayClient(AIClient):
             headers={"Authorization": f"Bearer {self._api_key}"},
             method="GET",
         )
+        started = time.monotonic()
+
+        def elapsed_ms() -> int:
+            return int((time.monotonic() - started) * 1000)
+
         try:
             with urllib.request.urlopen(
                 request, timeout=AVAILABILITY_TIMEOUT_SECONDS
             ) as response:
-                document = json.loads(response.read().decode("utf-8"))
+                raw = response.read()
+                document = json.loads(raw.decode("utf-8"))
         except urllib.error.HTTPError as exc:
+            self._record(
+                Operation.LIST_MODELS,
+                Outcome.HTTP_ERROR,
+                duration_ms=elapsed_ms(),
+                status_code=exc.code,
+                error_class=type(exc).__name__,
+            )
             raise RuntimeError(self._describe_http_error(exc)) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            self._record(
+                Operation.LIST_MODELS,
+                Outcome.TRANSPORT_ERROR,
+                duration_ms=elapsed_ms(),
+                error_class=type(exc).__name__,
+            )
             raise RuntimeError(
                 f"Gateway transport error contacting {self._gateway.id}: "
                 f"{type(exc).__name__}"
             ) from exc
+
+        self._record(
+            Operation.LIST_MODELS,
+            Outcome.OK,
+            response_bytes=len(raw),
+            duration_ms=elapsed_ms(),
+            status_code=200,
+        )
 
         entries = document.get("data") or ()
         return tuple(str(entry["id"]) for entry in entries if "id" in entry)
@@ -192,16 +289,47 @@ class GatewayClient(AIClient):
             method="POST",
         )
 
+        started = time.monotonic()
+        counter = _ByteCounter(iter(()))
+        outcome = Outcome.TRANSPORT_ERROR
+        status: int | None = None
+        error_class: str | None = None
+
         try:
             with urllib.request.urlopen(request, timeout=self._timeout_seconds) as response:
-                yield from self._iter_sse_content(response)
+                counter = _ByteCounter(response)
+                yield from self._iter_sse_content(counter)
+            outcome, status = Outcome.OK, 200
         except urllib.error.HTTPError as exc:
+            outcome, status, error_class = (
+                Outcome.HTTP_ERROR,
+                exc.code,
+                type(exc).__name__,
+            )
             raise RuntimeError(self._describe_http_error(exc)) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            outcome, error_class = Outcome.TRANSPORT_ERROR, type(exc).__name__
             raise RuntimeError(
                 f"Gateway transport error contacting {self._gateway.id}: "
                 f"{type(exc).__name__}"
             ) from exc
+        except GeneratorExit:
+            # The consumer stopped reading part-way. The request was
+            # still sent and bytes still came back, so this is a
+            # completed transmission for audit purposes, annotated so
+            # the short response count is not read as a truncated reply.
+            outcome, error_class = Outcome.OK, "ConsumerAbandoned"
+            raise
+        finally:
+            self._record(
+                Operation.CHAT,
+                outcome,
+                request_bytes=len(payload),
+                response_bytes=counter.total,
+                duration_ms=int((time.monotonic() - started) * 1000),
+                status_code=status,
+                error_class=error_class,
+            )
 
     @staticmethod
     def _iter_sse_content(response: Iterator[bytes]) -> Iterator[str]:
