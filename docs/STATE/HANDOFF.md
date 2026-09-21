@@ -621,8 +621,12 @@ the operator picks.**
 | 4 | **Runtime coverage for the remaining handlers** | S | §6.1 A2. `removeFile`, `endSession`, `ai_narrative.js` (including its `AbortError` branch) and `chat.js` upload still have source assertions only. Pattern established in `tests/test_error_message_browser.py`; these are additions, not design. |
 | 5 | **Decide whether M15 should be decomposed** | M | AM23 §2.31 raises it and deliberately leaves it open. #89 and #91 are the natural candidates to move to a retrieval/context milestone. **Operator decision at plan review, not a Claude decision.** |
 
+| 6 | **Persistent project workspace** | L | **Requested by the operator 2026-09-21 and deliberately not built.** The ask: Claude-desktop-style projects that hold reference documents across sessions. The obstacle is not effort, it is posture. `cui-compliance-constraints §2a/§2c` is why chat attachments are extracted and their bytes deleted *in the same request*, and why conversations are memory-only: a persisted transcript is a CUI file that outlives the session, lands in a backup, and may sync to OneDrive. Building persistence is a **compliance decision, not a feature**, and it needs designing against `CLAUDE.md §1`'s CUI working directory held outside OneDrive, with the classification gate and `app/ai/egress_log.py` intact. Scope it as a milestone; do not bolt it onto the chat store. |
+| 7 | **A branded `.ico` for the desktop shortcut** | XS | `scripts/Install-DesktopShortcut.ps1` sets `IconLocation` to a stock `shell32.dll` index. One line, one asset. |
+
 **Retired:** *Reconcile BUILD-PLAN with the #88–#93 stream* — done
-2026-09-21, AM23 §2.31. *Runtime coverage for the terminal handlers* —
+2026-09-21, AM23 §2.31. *Desktop launcher* — done 2026-09-21,
+`scripts/*.ps1` + `docs/DESKTOP-INSTALL.md`. *Runtime coverage for the terminal handlers* —
 done, §6.1 A2. *Land the SessionStart hook* — applied, §8.3. *Fix the
 `.catch` conflation* — done, §6.1. *Let the hook install the Playwright
 browser* — moot, §5 Trap 3. *Drive PR #93* — merged as `1694afd`.
