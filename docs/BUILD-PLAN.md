@@ -1142,6 +1142,13 @@ sourced contradiction must flag it for M11 re-scoring review.
 
 ## 2.25 Amendment AM15 — Milestone 15 introduction: inference-backend abstraction (doc-only)
 
+  **Cross-reference (added by AM23, 2026-09-21):** the #88–#93 PR
+  stream is assigned to Milestone 15 by AM23 (§2.31). That assignment
+  is a filing decision and **does not discharge any scope item below** —
+  `InferenceBackend`, `backend_id`, `@runtime_checkable` and
+  `llamacpp_client.py` are all measured absent from the tree. M15
+  remains unimplemented as specified.
+
   **AM15/M15 disambiguation note (added by AM16, 2026-05-19):**
   Milestone 15 ("Inference-backend abstraction") is a net-new,
   sequentially-ordered milestone introduced by this amendment.
@@ -2900,6 +2907,76 @@ AM21 adopted the clean leaf-parity result over a conflicting probe without recor
 - `cross_process_probe.py` — workstation-only scratch determinism harness; not part of the committed repository tree.
 
 ---
+
+## 2.31 Amendment AM23 — The #88–#93 stream: six merged PRs reconciled to Milestone 15 (doc-only)
+
+**Date:** 2026-09-21
+
+**Type:** Doc-only
+
+**Preceded by:** AM15 (§2.25, PR #59, commit 192a8a4), which introduced Milestone 15 — "Inference-backend abstraction" — as a net-new milestone slotted after Milestone 14. AM23 does not alter M15's scope items (a)–(i), does not add or retire an acceptance criterion, and does not mark any part of M15 complete. It records work that landed *adjacent to* M15 without the spec ever naming it, and assigns that work a milestone number.
+
+**Changes:**
+
+1. **Six pull requests merged 2026-09-21 are not named anywhere in this document.** Measured, whole-file:
+
+   ```bash
+   grep -c -i 'gateway'    docs/BUILD-PLAN.md   # 0
+   grep -c 'app/documents' docs/BUILD-PLAN.md   # 0
+   grep -c 'app/knowledge' docs/BUILD-PLAN.md   # 0
+   grep -c 'app/chat'      docs/BUILD-PLAN.md   # 0
+   ```
+
+   | PR | Subject | Landed |
+   |---|---|---|
+   | #88 | Accredited remote gateway registry and OpenAI-compatible client | `app/ai/gateway_registry.py`, `app/ai/gateway_client.py` |
+   | #89 | Extraction layer for XLSX, PDF, PPTX, P6 XER and XML | `app/documents/` (8 modules) |
+   | #90 | Gateway settings endpoints and non-disclosing credential store | `app/ai/credential_store.py` |
+   | #91 | Local two-tier knowledge base over the curated corpus | `app/knowledge/` (4 modules, BM25) |
+   | #92 | Append-only audit trail for outbound gateway transmissions | `app/ai/egress_log.py` |
+   | #93 | Analyst chat — conversations, attachments, streaming, UI shell | `app/chat/`, `app/routes/chat.py`, `app/web/static/js/chat.js` |
+
+2. **Operator ruling, 2026-09-21: the stream folds under Milestone 15.** Recorded here as the authoritative assignment. A session reading §4 or §5 alone would otherwise find no milestone owning roughly two thousand lines of shipped, tested code.
+
+3. **This ruling does NOT discharge any Milestone 15 acceptance criterion.** This is the load-bearing clause of the amendment and it is measured, not inferred:
+
+   - `InferenceBackend` — **0 occurrences** anywhere under `app/` or `tests/`. It exists in this document and nowhere else.
+   - `Protocol`, `@runtime_checkable`, `backend_id` — **0 occurrences** in `app/ai/`. M15 item (a) specifies all three.
+   - `app/ai/llamacpp_client.py` — **absent**. M15 item (c) is untouched.
+   - What the stream actually used is `AIClient`, an **abstract base class** in `app/ai/base.py`, which `OllamaClient`, `ClaudeClient` and the new `GatewayClient` all subclass. `AIClient` was introduced by commit `962f89c` ("Phase 3: AI Integration Layer complete") and therefore **predates M15's introduction by AM15 entirely.** It is the pre-existing interface AM15 described as the one both clients "already implicitly satisfy" — the thing M15 proposed to *formalize*, not the formalization.
+
+   **Milestone 15 remains unimplemented as specified.** `GatewayClient` demonstrates that a third backend can be added under the existing ABC, which is evidence that M15's premise is sound; it is not evidence that M15 was built.
+
+4. **Scope fit, stated at the precision it was assessed.** The ruling is the operator's and stands. The fit is uneven and pretending otherwise would mislead whoever next opens §5:
+
+   - **#88, #90, #92 — strong fit.** An accredited remote gateway, its credential handling and its egress audit trail are inference-backend concerns in the ordinary sense. These sit comfortably inside M15's subject matter.
+   - **#93 — adjacent.** The chat layer *consumes* an inference backend; it is an application surface over the abstraction rather than part of it. Closer to the Milestone 13 UI family in character.
+   - **#89, #91 — poor fit, recorded as such.** Document extraction (XLSX/PDF/PPTX/XER/XML) and BM25 retrieval over the curated corpus are a context-assembly and retrieval layer. They are not inference-backend abstraction by any reading of M15 items (a)–(i). They are filed here because the operator assigned the stream as a unit, not because the heading describes them.
+
+   A future session that decomposes M15, or introduces a retrieval milestone, should treat #89 and #91 as the natural candidates to move, and should not read their presence here as a considered architectural claim.
+
+5. **Tension with `CLAUDE.md §4` noted, not resolved.** The one-session-per-milestone rule is exceeded by construction: six pull requests from at least two build sessions now sit under a single milestone number, and §4 names a milestone exceeding two sessions as "a decomposition candidate at plan-review time." M15 is now such a candidate. No decomposition is performed here — that is a plan-review decision, and this amendment exists to make the situation visible rather than to settle it.
+
+**Motivation:**
+
+`CLAUDE.md §5` names this document the authoritative Phase 1 specification. For roughly one day it was authoritative and silent about four package directories containing shipped, CI-green, tested code. The risk is not that the work is wrong; it is that the next session to read the spec would plan against a tree that no longer matches it, or would re-derive `app/ai/gateway*` from scratch believing it absent. AM23 closes the gap between what was built and what the spec admits was built, and records explicitly that closing it does not also close Milestone 15.
+
+**Scope and evidential limits:**
+
+- **Directory and grep counts are measured; architectural fit is judgement.** Items 1 and 3 are reproducible commands. Item 4 is an assessment and is labelled as one.
+- **No code was read for behavioural correctness.** AM23 reconciles the spec to the tree's *shape*. It makes no claim that the six PRs are individually correct, adequately tested, or CUI-compliant beyond the CI and review each received at merge time.
+- **PR numbering is carried from the repository, not re-verified against GitHub at amendment time.**
+
+**Block count impact:** None. Doc-only amendment. No code, no test, no AC-numbering change. Milestone 15's block count and acceptance criteria are unchanged, and it remains open.
+
+**Refs:**
+
+- AM15 (§2.25, PR #59, commit 192a8a4) — introduced Milestone 15; its scope items (a)–(i) are unchanged by this amendment.
+- `docs/STATE/HANDOFF.md §3` — recorded the stream as an open operator decision before this ruling; §2 carries the milestone completion map that now cites AM23.
+- `CLAUDE.md §4` (one-session-per-milestone) and `§5` (this document as authoritative spec).
+
+---
+
 
 ## 3. Starting State
 

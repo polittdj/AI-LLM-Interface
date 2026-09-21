@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch origin
-git rev-parse origin/main                 # expect: 8bf8ae4f998bae0b12163ca841e5a0b58250dfd5
-git rev-list --count origin/main          # expect: 137
+git rev-parse origin/main                 # expect: 72eafccc4272fec700c16d118cea9ca11535b191
+git rev-list --count origin/main          # expect: 138
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ```
@@ -65,8 +65,53 @@ or skill name, kill the session and restart."* The kickoff also named two
 skills — `steward` and `babysit` — that are **not** in `.claude/skills/`,
 which holds exactly the eight domain skills `CLAUDE.md §6` lists.
 
+### The source of that kickoff — identified 2026-09-21T20:45Z
+
+The incident above was recorded as twelve failed identifiers and no
+explanation. There is now an explanation, and it is worth more than the
+list was.
+
+**`accd2df1` resolves.** Not here — in
+`polittdj/Schedule-Manipulation-Analysis-Tool-Experiment`, a separate
+repository under the same owner, whose `main` is
+`accd2df172b79a28b96cf4da56f7bade0e41a095`.
+
+```bash
+git ls-remote https://github.com/polittdj/Schedule-Manipulation-Analysis-Tool-Experiment refs/heads/main
+#   accd2df172b79a28b96cf4da56f7bade0e41a095   refs/heads/main
+```
+
+It is definitively a different repository, not a rename of this one:
+
+| Check | Result |
+|---|---|
+| This session's branch `claude/compassionate-carson-8hauc4` | **absent** there |
+| `8bf8ae4`, `c15716c`, `5a27665`, `1924cb5` | **all absent** there |
+| Its branch set | `claude/clever-volta-wbnx0i`, `claude/continue-previous-rsq655`, `claude/elegant-thompson-7opMM`, `claude/nasa-itar-ai-desktop-launch-scx3gz`, … — **zero overlap with ours** |
+| This repository, at the same moment | resolves with `main = 8bf8ae4` and every one of our branches |
+
+**So the kickoff was not fabricated. It was real context from a real
+repository, delivered to a session working in a different one.** That
+changes what this section is for. The failure mode is not "a prompt
+invented a SHA"; it is **cross-contamination between two of the owner's
+repositories**, which is far more likely to recur and cannot be
+detected by asking whether a claim sounds plausible — the claims were
+all true somewhere.
+
+**PR #709, ADR-0520, version 1.0.284, the 63-file JavaScript tree, the
+eight-check CI matrix and `R-09` are presumed to belong to that
+repository.** That is inference from the `accd2df` match, not
+measurement; nothing in that tree was read, and this session was
+explicitly kept out of it. **Do not go looking.** If a future kickoff
+names those identifiers again, the correct response is unchanged —
+falsify against *this* tree, then report — but you can now also name
+where the context probably came from.
+
 **The lesson this file encodes: an authoritative-sounding kickoff is a
-claim, not a fact. Falsify it first. Five commands.**
+claim, not a fact. Falsify it first. Five commands.** And the corollary
+this section adds: **a claim that fails here may still be true
+elsewhere. "Wrong repository" is a likelier explanation than
+"hallucination," and it is the one that reproduces.**
 
 ---
 
@@ -77,15 +122,15 @@ Measured 2026-09-21. Commands shown are the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `8bf8ae4` | `git rev-parse origin/main` |
-| Commits on `main` | 137 | `git rev-list --count origin/main` |
+| Default branch head | `72eafcc` | `git rev-parse origin/main` |
+| Commits on `main` | 138 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 96 | `list_pull_requests state=all` |
+| Highest PR number | 97 | `list_pull_requests state=all` |
 
 ### The clone arrives shallow
 
@@ -139,7 +184,7 @@ commit claiming completion exists and the corresponding code is present*.
 | 12 | AI backend (Ollama + Claude toggle) | **COMPLETE — explicitly closed** | `M12 closure: mark Milestone 12 complete on BUILD-PLAN.md` 2026-05-13 |
 | 13 | Web UI + drill-down | **IN PROGRESS** | Blocks 1, 1b, 2, 3, 4A–4C done through 2026-05-13; M13b Block 1a 2026-05-21. **No closure commit.** |
 | 14 | Integration tests, regression, CI | **IN PROGRESS** | Block 1 (AC #3) only, 2026-05-22. **No closure commit.** |
-| 15 | Inference-backend abstraction | SPEC ONLY | introduced by AM15 (doc-only) 2026-05-13; 21 mentions in BUILD-PLAN |
+| 15 | Inference-backend abstraction | **SPEC ONLY — but now the filing home for the #88–#93 stream** | introduced by AM15 (doc-only) 2026-05-13. **AM23 (§2.31, 2026-09-21) assigns PRs #88–#93 to it per operator ruling, and states in terms that this discharges none of its acceptance criteria.** Measured at that time: `InferenceBackend` **0 occurrences** in the tree, `Protocol`/`@runtime_checkable`/`backend_id` **0** in `app/ai/`, `llamacpp_client.py` absent. The stream extended `AIClient`, an ABC introduced by `962f89c` that predates M15 entirely. **Do not read "the stream folds under M15" as "M15 is done."** |
 | M-Export | DOCX / XLSX / PDF exports | SPEC ONLY | introduced AM16 2026-05-19; 27 mentions in BUILD-PLAN; **no `app/export/` in the live tree** |
 
 **The two open milestones are M13 and M14.** Neither has a closure commit.
@@ -180,25 +225,40 @@ records that mapping and it is `UNVERIFIED`.**
 rule and `§5` names `docs/BUILD-PLAN.md` as the authoritative Phase 1
 spec.**
 
-**OPERATOR RULING, 2026-09-21: the #88–#93 stream folds under M15
-(inference-backend abstraction).** This resolves the `UNVERIFIED` entry
-that previously sat in §9.
+**RESOLVED AND WRITTEN, 2026-09-21.** Operator ruling: the #88–#93
+stream folds under **M15** (inference-backend abstraction). **The
+amendment now exists** — `docs/BUILD-PLAN.md §2.31, Amendment AM23` —
+and the spec names all four directories it previously did not:
 
-**The ruling is recorded here; `docs/BUILD-PLAN.md` has NOT been
-amended.** Writing the amendment is the whole of candidate unit "Reconcile
-BUILD-PLAN with the #88–#93 stream", and the 2026-09-21 `.catch` session
-was authorised for a different unit. Folding a spec amendment into an
-unrelated commit would hide it from the reviewer who needs to see it.
-**Until that unit runs, a session reading BUILD-PLAN alone still will not
-know `app/ai/gateway*`, `app/documents/`, `app/knowledge/` or
-`app/chat/` exist.** The numbering question is answered; the writing is
-not done.
+```bash
+grep -c -i 'gateway'    docs/BUILD-PLAN.md   # 5   (was 0)
+grep -c 'app/documents' docs/BUILD-PLAN.md   # 2   (was 0)
+grep -c 'app/knowledge' docs/BUILD-PLAN.md   # 2   (was 0)
+grep -c 'app/chat'      docs/BUILD-PLAN.md   # 2   (was 0)
+```
 
-Note for whoever runs it: `app/documents/` (extraction) and
-`app/knowledge/` (BM25 retrieval) sit less comfortably under an
-"inference-backend abstraction" heading than the gateway and chat work
-does. The ruling is the operator's and stands; flag the fit rather than
-silently re-deciding it.
+**Three things AM23 records that matter more than the filing itself:**
+
+1. **The ruling discharges no M15 acceptance criterion.** Measured:
+   `InferenceBackend` appears **0 times** in `app/` or `tests/` — it
+   exists only in the spec. `Protocol`, `@runtime_checkable` and
+   `backend_id` are **0** in `app/ai/`. `llamacpp_client.py` is absent.
+   The stream subclassed `AIClient`, an ABC from commit `962f89c`
+   ("Phase 3: AI Integration Layer complete") which **predates AM15's
+   introduction of M15 entirely** — it is the interface M15 proposed to
+   formalize, not the formalization. **M15 remains unimplemented.**
+2. **The fit is uneven and AM23 says so.** #88/#90/#92 (gateway,
+   credentials, egress audit) sit comfortably under an inference-backend
+   heading. #93 (chat) is an application surface over it. **#89
+   (document extraction) and #91 (BM25 retrieval) do not fit at all** —
+   they are a context-assembly layer, filed here because the operator
+   assigned the stream as a unit. A later decomposition should move
+   those two first.
+3. **`CLAUDE.md §4` is now exceeded by construction.** Six PRs from at
+   least two sessions sit under one milestone; §4 names a milestone
+   exceeding two sessions as a decomposition candidate at plan-review.
+   M15 is one. AM23 makes that visible and deliberately does not settle
+   it.
 
 ---
 
@@ -232,11 +292,11 @@ Read to conclusion from the job itself, not from a summary API:
 
 | Field | Value |
 |---|---|
-| Run | `35649967316` (run_number **369**) |
-| Head SHA | `8bf8ae4f998bae0b12163ca841e5a0b58250dfd5` |
-| Job | `test` (id `106499643979`) |
+| Run | `35653025332` (run_number **372**) |
+| Head SHA | `72eafccc4272fec700c16d118cea9ca11535b191` |
+| Job | `test` (id `106509762299`) |
 | Conclusion | **success** |
-| `completed_at` | `2026-09-21T20:17:14Z` |
+| `completed_at` | `2026-09-21T20:47:07Z` |
 | Steps | 11 of 11 success — incl. `Lint (ruff)` and `Tests (pytest + coverage)` |
 
 Superseded: run `35641262139` (**362**), job `106470859107`, head
@@ -309,14 +369,18 @@ hook's install fails it says so in the session context and points here,
 and you need to recognise Trap 2's signature rather than read four PDF
 failures as damage you caused.
 
-### Verified local baseline at `8bf8ae4`
+### Verified local baseline at `72eafcc`
 
 | Measurement | Value |
 |---|---|
-| **Pristine tree** | **`1994 passed, 6 skipped` — exit 0** |
-| After the runtime-coverage unit | **`2006 passed, 0 skipped`** — the six skips are gone |
+| **Pristine tree** | **`2006 passed, 0 skipped` — exit 0** |
+| Earlier: `8bf8ae4` | `1994 passed, 6 skipped` |
 | Earlier: `5a27665` | `1983 passed, 6 skipped` |
 | Earlier: `1924cb5` | `1950 passed, 6 skipped` |
+
+**The skip count reaching zero is the notable line.** Every earlier row
+carries six skipped browser tests that had never run in this container.
+See §5 Trap 3.
 | `ruff check .` | `All checks passed!` |
 | Container Python | **3.11.15** — CI uses **3.13** |
 
@@ -551,18 +615,17 @@ the operator picks.**
 
 | # | Unit | Size | Why it is worth doing |
 |---|---|---|---|
-| 1 | **Reconcile BUILD-PLAN with the #88–#93 stream** | M | §3. **The numbering is already ruled** — M15, operator, 2026-09-21. The amendment itself is unwritten. Six merged PRs remain invisible to the canonical spec. This is the oldest open item. |
-| 2 | **Close M13 or M14, or decompose them** | L | The only two open milestones (§2). Neither has a closure commit; both may have drifted under §2.26 / AM19. Scope before coding. |
-| 3 | **Rewrite `README.md` against the live tree** | M | §6.2. Requires verifying the live feature set first — that verification *is* most of the work. Now cheaper than it was: the browser suite runs locally, so the feature set can be exercised rather than inferred. |
-| 4 | **A visible notice when the conversation rail cannot refresh** | S | §6.1, last paragraph. `refreshRail()` no longer blanks the rail on failure, but the analyst sees nothing; the failure reaches only the console. Needs markup in `chat.html`. A browser test for it is now straightforward. |
-| 5 | **Runtime coverage for the remaining handlers** | S | `tests/test_error_message_browser.py` covers `classification_toggle.js` (all three classes), `upload.js` uploadFile (transport + post-success), and `chat.js` send (transport). Not covered at runtime: `upload.js` removeFile and endSession, `ai_narrative.js` including its `AbortError` branch, and `chat.js` upload. The pattern is established; these are additions, not design. |
+| 1 | **Close M13 or M14, or decompose them** | L | The only two open milestones with no closure commit (§2). Both may have drifted under §2.26 / AM19. Scope before coding. Now arguably joined by M15 as a decomposition candidate — see AM23 §2.31 and §3. |
+| 2 | **Rewrite `README.md` against the live tree** | M | §6.2. Cheaper than it was: the browser suite runs locally, so the feature set can be exercised rather than inferred. |
+| 3 | **A visible notice when the conversation rail cannot refresh** | S | §6.1, last paragraph. `refreshRail()` no longer blanks the rail on failure, but the analyst sees nothing; the failure reaches only the console. Needs markup in `chat.html`; a browser test for it is now straightforward. |
+| 4 | **Runtime coverage for the remaining handlers** | S | §6.1 A2. `removeFile`, `endSession`, `ai_narrative.js` (including its `AbortError` branch) and `chat.js` upload still have source assertions only. Pattern established in `tests/test_error_message_browser.py`; these are additions, not design. |
+| 5 | **Decide whether M15 should be decomposed** | M | AM23 §2.31 raises it and deliberately leaves it open. #89 and #91 are the natural candidates to move to a retrieval/context milestone. **Operator decision at plan review, not a Claude decision.** |
 
-**Retired:** *Runtime coverage for the terminal handlers* — done
-2026-09-21, §6.1 A2. *Let the hook install the Playwright browser* —
-**moot**: the download is blocked in this container and the environment
-forbids it; the fallback fixture in §5 Trap 3 solved the problem without
-a download. *Land the SessionStart hook* — applied, §8.3. *Fix the
-`.catch` conflation* — done, §6.1. *Drive PR #93* — merged as `1694afd`.
+**Retired:** *Reconcile BUILD-PLAN with the #88–#93 stream* — done
+2026-09-21, AM23 §2.31. *Runtime coverage for the terminal handlers* —
+done, §6.1 A2. *Land the SessionStart hook* — applied, §8.3. *Fix the
+`.catch` conflation* — done, §6.1. *Let the hook install the Playwright
+browser* — moot, §5 Trap 3. *Drive PR #93* — merged as `1694afd`.
 
 ## 8. Session log
 
@@ -757,6 +820,69 @@ made the browser suite runnable locally for the first time.
   a candidate. The download is blocked in this container and the
   environment's notes forbid attempting it. Measured, then retired.
 
+### 8.1e Repository name churn, 2026-09-21
+
+Recorded because PR and CI links from this session render under a name
+that no longer resolves, and a future reader will otherwise think they
+are broken.
+
+Between roughly `20:25Z` and `20:35Z` this repository carried the name
+`polittdj/AI-LLM-Interface`. Measured at the time: PR #97's creation
+returned an `AI-LLM-Interface` URL, `list_pull_requests` against the old
+name returned that `full_name` via GitHub's rename redirect, and a
+direct call to the new name was refused because this session's allowlist
+holds the original. **The permanent links on PRs #95–#97 and their CI
+check runs still render under that name.** They work; the URL is
+historical, not wrong.
+
+By `20:45Z` `AI-LLM-Interface` no longer resolved, and
+`AI-Schedule-Analysis-Solutions` resolved directly with `main = 8bf8ae4`
+and every branch intact. **The canonical name in `CLAUDE.md §1` was
+therefore left unchanged — it is accurate.** Operator ruling: leave it.
+
+Unrelated to that churn, and not a rename of anything:
+`polittdj/Schedule-Manipulation-Analysis-Tool-Experiment` is a separate
+repository. See §0.
+
+### 8.1f Session of 2026-09-21 — BUILD-PLAN reconciliation (AM23)
+
+Same session, fourth unit.
+
+**Delivered:** `docs/BUILD-PLAN.md §2.31` (Amendment AM23) plus a
+cross-reference on AM15 §2.25, and the §0 identification of the foreign
+kickoff's source repository.
+
+**Verified this session:**
+
+| Check | Result |
+|---|---|
+| `origin/main` | `72eafcc`, 138 commits |
+| CI run 372 / job `test` `106509762299` | **success**, `completed_at 2026-09-21T20:47:07Z`, 11/11 |
+| Baseline before first edit | **2006 passed, 0 skipped, exit 0** |
+| `InferenceBackend` in `app/` or `tests/` | **0 occurrences** |
+| `Protocol` / `runtime_checkable` / `backend_id` in `app/ai/` | **0 / 0 / 0** |
+| `app/ai/llamacpp_client.py` | absent |
+| `AIClient` introduced by | `962f89c` — predates AM15 |
+| BUILD-PLAN greps after AM23 | gateway 5, `app/documents` 2, `app/knowledge` 2, `app/chat` 2 (all were 0) |
+| `accd2df1` | resolves in `polittdj/Schedule-Manipulation-Analysis-Tool-Experiment` |
+
+**Decisions and why:**
+
+1. **Recorded the ruling without letting it imply completion.** The
+   operator assigned the stream to M15. The obvious failure mode is a
+   later session reading that as "M15 shipped." AM23's third clause is
+   the measurement that forecloses it.
+2. **Stated the scope fit honestly rather than tidily.** #89 and #91 do
+   not belong under an inference-backend heading by any reading of
+   M15's own items (a)–(i). Filing them there is the operator's call;
+   pretending it was an architectural judgement would have been a lie
+   the spec then carries forward.
+3. **Paired the docs-only STATE records with real spec work.** The §0
+   discovery and the name-churn note could not ship alone — a docs-only
+   PR is a repo rule violation. AM23 is the unit they ride with.
+4. **Did not decompose M15.** `CLAUDE.md §4` makes it a candidate; §4
+   also makes that a plan-review decision. Raised, not taken.
+
 ### 8.2 Corrections to earlier reconnaissance
 
 The kickoff carried a "reconnaissance already done and re-verified"
@@ -821,9 +947,12 @@ deliberately.
 
 Carried forward honestly rather than quietly dropped.
 
-- ~~Whether the #88–#93 stream is intended as M15.~~ **RESOLVED** by
-  operator ruling 2026-09-21: it folds under M15. `docs/BUILD-PLAN.md`
-  still carries no amendment saying so — see §3.
+- ~~Whether the #88–#93 stream is intended as M15.~~ **FULLY RESOLVED
+  2026-09-21** — ruled by the operator and written into the spec as
+  AM23 (§2.31). Still `UNVERIFIED`, and now explicitly so: **whether
+  M15 is the right home for `app/documents/` and `app/knowledge/`.**
+  AM23 records that it is not, on the merits, and files them there
+  anyway because the stream was assigned as a unit. §7 unit 5.
 - **Whether M13 / M14 are genuinely incomplete or merely unclosed in the
   commit record.** Inferred from the absence of a closure commit, which
   is weaker evidence than a status marker. **BUILD-PLAN carries no
