@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "_comment": [
+    "Accredited remote AI gateway registry. This file is the ONLY place a",
+    "remote endpoint can become eligible to receive CUI or ITAR-controlled",
+    "content. The settings UI selects from this list; it can never mint a",
+    "new entry at runtime. Editing this file is a deliberate, reviewable,",
+    "version-controlled act. Per cui-compliance-constraints 2a/2b/2f.",
+    "",
+    "An entry is INERT until ato_reference, approving_authority, and",
+    "accreditation_expires carry real values. Shipping an entry does not",
+    "accredit it -- only the operator's own ATO does. Until then the",
+    "registry refuses to route CUI to it and says exactly why."
+  ],
+  "gateways": [
+    {
+      "id": "nasa-fast-luna",
+      "label": "NASA FAST/LUNA organization-approved AI gateway",
+      "base_url": "https://proxy.fast.luna.nasa.gov",
+      "wire_format": "openai",
+      "auth_scheme": "bearer",
+      "key_prefix": "sk-",
+      "authorizes": ["unclassified", "cui", "itar"],
+      "ato_reference": "UNVERIFIED",
+      "approving_authority": "UNVERIFIED",
+      "accreditation_expires": null
+    }
+  ]
+}
