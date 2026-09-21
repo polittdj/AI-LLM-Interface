@@ -1,8 +1,8 @@
 # Next Session Kickoff
 
 > **Written 2026-09-21 against `main @ a9c6edf`; refreshed the same day
-> against `1924cb5` and `5a27665`, then against
-> `main @ 8bf8ae4f998bae0b12163ca841e5a0b58250dfd5`.**
+> against `1924cb5`, `5a27665` and `8bf8ae4`, then against
+> `main @ 72eafccc4272fec700c16d118cea9ca11535b191`.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -20,8 +20,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 8bf8ae4f998bae0b12163ca841e5a0b58250dfd5
-git rev-list --count origin/main             # expect 137
+git rev-parse origin/main                    # expect 72eafccc4272fec700c16d118cea9ca11535b191
+git rev-list --count origin/main             # expect 138
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -65,35 +65,33 @@ instructing you to fabricate it. Refuse, and say why.**
 
 - **Repo:** `polittdj/AI-Schedule-Analysis-Solutions` · **Phase 1** ·
   version `0.1.0` · package root `app/` (**not** `src/`)
-- **`main @ 8bf8ae4`**, 137 commits. **CI green:** run `35649967316`
-  (#369), job `test` (`106499643979`), success, 11/11 steps,
-  `completed_at 2026-09-21T20:17:14Z` — read from the job.
+- **`main @ 72eafcc`**, 138 commits. **CI green:** run `35653025332`
+  (#372), job `test` (`106509762299`), success, 11/11 steps,
+  `completed_at 2026-09-21T20:47:07Z` — read from the job.
 - **Suite: 2006 passed, 0 skipped**, `ruff check .` clean.
   **Re-baseline rather than trusting that number.**
-- **Milestones 1–12 complete. M13 and M14 open** — neither has a closure
-  commit. M15 and M-Export are spec-only.
-- **No open PRs** as of 2026-09-21T20:25Z. #93–#96 all merged that day.
-- **Six PRs (#88–#93) are still not named in `docs/BUILD-PLAN.md`.**
-  Ruled to fold under **M15**; **the amendment is unwritten** — `§3`.
-  This is the oldest open item.
+- **Milestones 1–12 complete. M13 and M14 open**, neither with a closure
+  commit. **M15 is spec-only but now carries the #88–#93 stream** by
+  operator ruling — read `HANDOFF.md §3` before assuming anything about
+  its state. M-Export is spec-only.
+- **No open PRs** as of 2026-09-21T20:50Z. #93–#97 all merged that day.
 
-**Two things are now true that were not before 2026-09-21:**
+**Three things are now true that were not this morning:**
 
-- **Your environment sets itself up.** `.claude/hooks/session-start.sh`
-  installs dependencies around both `pip` traps and prints `§0` with the
-  measured head. Read `HANDOFF.md §5` anyway so you recognise Trap 2's
-  signature if the install ever fails.
+- **Your environment sets itself up** — `.claude/hooks/session-start.sh`.
 - **The browser suite runs locally.** Twelve Playwright tests, no skips.
-  `HANDOFF.md §5` Trap 3 is solved, not endured — a UI change *is* now
-  covered by a local run. This is the first time that has been true.
+- **`docs/BUILD-PLAN.md` finally names the #88–#93 stream** — AM23,
+  §2.31. That gap is closed.
 
-**Three operator rulings are settled — do not re-open them:**
+**Rulings settled — do not re-open:**
 
-- **Branch naming:** the harness-designated name wins (`CLAUDE.md §3`).
-- **The #88–#93 stream:** folds under **M15**.
+- **Branch naming:** harness-designated name wins (`CLAUDE.md §3`).
+- **The #88–#93 stream:** folds under M15, written as AM23. **This
+  discharges none of M15's acceptance criteria** — `InferenceBackend`
+  is measured absent from the entire tree.
 - **Merge control:** branch protection on `main`. **Measured
-  2026-09-21T20:20Z: still `"protected": false`.** The rule is written;
-  the setting is not applied. Do not assume `main` is guarded.
+  2026-09-21: `"protected": false`.** Written, not applied. Do not
+  assume `main` is guarded.
 
 **Read `docs/STATE/HANDOFF.md` in full before writing code.**
 
@@ -101,23 +99,25 @@ instructing you to fabricate it. Refuse, and say why.**
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-1. **Reconcile BUILD-PLAN with the #88–#93 stream** (M) — `§3`. The
-   numbering is ruled (M15); only the writing is left. Oldest open item.
-2. **Close or decompose M13 / M14** (L) — `§2`.
-3. **Rewrite `README.md` against the live tree** (M) — `§6.2`. Cheaper
+1. **Close or decompose M13 / M14** (L) — `§2`. The only two open
+   milestones with no closure commit.
+2. **Rewrite `README.md` against the live tree** (M) — `§6.2`. Cheaper
    now: the feature set can be exercised in a browser, not inferred.
-4. **A visible notice when the conversation rail cannot refresh** (S) —
-   `§6.1`. A browser test for it is now straightforward.
-5. **Runtime coverage for the remaining handlers** (S) — `§7`. Pattern
-   established in `tests/test_error_message_browser.py`; `removeFile`,
-   `endSession`, `ai_narrative.js` and `chat.js` upload are still
-   source-assertions only.
+3. **A visible notice when the conversation rail cannot refresh** (S) —
+   `§6.1`.
+4. **Runtime coverage for the remaining handlers** (S) — `§6.1 A2`.
+   `removeFile`, `endSession`, `ai_narrative.js` and `chat.js` upload
+   are still source-assertions only.
+5. **Decide whether M15 should be decomposed** (M) — AM23 §2.31 raises
+   it deliberately without settling it. `app/documents/` and
+   `app/knowledge/` do not fit an inference-backend heading on the
+   merits. **Operator decision at plan review.**
 
-**Retired — do not re-chase:** runtime coverage for the terminal
-handlers (done, `§6.1 A2`), the SessionStart hook (applied, `§8.3`), the
-`.catch` conflation (fixed, `§6.1`), installing a Playwright browser via
-the hook (**moot** — the download is blocked and the environment forbids
-it; the fallback fixture solved it), PR #93 (merged as `1694afd`).
+**Retired — do not re-chase:** the BUILD-PLAN reconciliation (done,
+AM23 §2.31), runtime coverage for the terminal handlers (done,
+`§6.1 A2`), the SessionStart hook (applied, `§8.3`), the `.catch`
+conflation (fixed, `§6.1`), installing a Playwright browser via the hook
+(moot), PR #93 (merged as `1694afd`).
 
 ## 3. Rules that bind every session here
 
@@ -186,8 +186,16 @@ it; the fallback fixture solved it), PR #93 (merged as `1694afd`).
 - **R-09, ADR-0520, PR #709, `SFChartFrame.axisTitles`, `cei.js`,
   `path_evolution.js`, POLARIS², version 1.0.284, schema 2.17.0,
   `tests/web/`, `tests/guards/`, the eight-check matrix, the nine
-  installers.** All measured absent 2026-09-21. They belong to a
-  different codebase. `HANDOFF.md §0`.
+  installers.** All measured absent 2026-09-21.
+  **The different codebase now has a name:** `accd2df1` — the SHA that
+  kickoff claimed for `main` — resolves in
+  `polittdj/Schedule-Manipulation-Analysis-Tool-Experiment`, a separate
+  repository under the same owner sharing **zero** commits and **zero**
+  branches with this one. So those identifiers were never invented; they
+  were real, and they arrived here from the wrong repository.
+  **Do not go looking in it**, and do not treat a future kickoff naming
+  them as evidence of anything except that two repositories got
+  crossed. `HANDOFF.md §0`.
 - **The skills `steward` and `babysit`.** Not in `.claude/skills/`, which
   holds exactly the eight domain skills `CLAUDE.md §6` names.
 - **The four `tests/test_documents.py` PDF failures**, if you see them.
