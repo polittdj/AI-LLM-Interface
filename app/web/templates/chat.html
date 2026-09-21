@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Schedule Forensics — Analyst Chat</title>
+  {# Inline data-URI favicon. Browsers request /favicon.ico on every
+     page load whether or not one is declared, and an undeclared one
+     logs a 404 each time. Inlining it answers the request without a
+     file, a route, or a byte of egress. #}
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2016%2016%27%3E%3Crect%20width%3D%2716%27%20height%3D%2716%27%20rx%3D%273%27%20fill%3D%27%23b4572a%27%2F%3E%3Crect%20x%3D%273%27%20y%3D%274%27%20width%3D%279%27%20height%3D%271.6%27%20fill%3D%27%23fff%27%2F%3E%3Crect%20x%3D%273%27%20y%3D%277.2%27%20width%3D%276%27%20height%3D%271.6%27%20fill%3D%27%23fff%27%2F%3E%3Crect%20x%3D%273%27%20y%3D%2710.4%27%20width%3D%277.5%27%20height%3D%271.6%27%20fill%3D%27%23fff%27%2F%3E%3C%2Fsvg%3E">
+  <link rel="stylesheet" href="/static/css/chat.css">
+</head>
+<body data-classification="{{ classification }}">
+
+<!-- Egress banner. Rendered hidden and revealed by settings state rather
+     than omitted, so the element always exists for the script and for a
+     test to assert against. -->
+<div id="egress-banner" role="alert" hidden>
+  <strong>REMOTE GATEWAY ACTIVE.</strong>
+  <span id="egress-banner-detail"></span>
+  Message content and attachment text are transmitted off this
+  workstation to the named endpoint. Every transmission is recorded in
+  the egress audit trail.
+</div>
+
+<div id="shell">
+
+  <!-- ─────────────── conversation rail ─────────────── -->
+  <nav id="rail" aria-label="Conversations">
+    <div class="rail-head">
+      <span class="wordmark">Schedule Forensics</span>
+      <button type="button" id="new-conversation" class="primary">
+        New chat
+      </button>
+    </div>
+
+    <ul id="conversation-list" aria-live="polite"></ul>
+
+    <div class="rail-foot">
+      <button type="button" id="open-settings" class="ghost">
+        AI Settings
+      </button>
+      <button type="button" id="clear-all" class="ghost danger">
+        Clear session
+      </button>
+    </div>
+  </nav>
+
+  <!-- ─────────────── transcript ─────────────── -->
+  <main id="pane">
+    <header id="pane-head">
+      <h1 id="conversation-title">New conversation</h1>
+      <span id="classification-badge"
+            class="badge badge-{{ classification }}"
+            title="Session classification governs where analysis may run.">
+        {{ classification|upper }}
+      </span>
+    </header>
+
+    <div id="transcript" role="log" aria-live="polite" aria-relevant="additions">
+      <div class="empty-state">
+        <h2>Ask about a schedule</h2>
+        <p>
+          Attach an Excel workbook, a PDF, a PowerPoint deck, or a
+          Primavera P6 export (<code>.xer</code>, <code>.xml</code>),
+          then ask a question about it.
+        </p>
+        <p class="muted">
+          Figures are computed by the engine, not by the model. Anything
+          the model states that the engine did not compute is marked as
+          model-derived.
+        </p>
+      </div>
+    </div>
+
+    <div id="attachment-tray" hidden>
+      <span class="tray-label">Attached</span>
+      <ul id="attachment-list"></ul>
+    </div>
+
+    <form id="composer" autocomplete="off">
+      <label for="composer-input" class="visually-hidden">Message</label>
+      <textarea id="composer-input"
+                rows="1"
+                placeholder="Ask a question about the attached schedule…"
+                aria-describedby="composer-hint"></textarea>
+
+      <div class="composer-actions">
+        <label for="file-input" class="attach-button" title="Attach a file">
+          Attach
+          <input type="file" id="file-input"
+                 accept=".xlsx,.xlsm,.pdf,.pptx,.xer,.xml,.pmxml" hidden>
+        </label>
+        <span id="composer-hint" class="muted"></span>
+        <button type="submit" id="send" class="primary">Send</button>
+      </div>
+    </form>
+  </main>
+</div>
+
+<!-- ─────────────── settings drawer ─────────────── -->
+<div id="settings-backdrop" hidden></div>
+<aside id="settings" aria-labelledby="settings-title" hidden>
+  <header>
+    <h2 id="settings-title">AI Settings</h2>
+    <button type="button" id="close-settings" class="ghost">Close</button>
+  </header>
+
+  <p class="note">
+    The tool runs fully offline with no AI. A local model adds written
+    narrative over figures the engine already computed. A remote gateway
+    sends content off this workstation and may only be used where your
+    organization has accredited it for this session's classification.
+  </p>
+
+  <div class="field">
+    <label for="classification-select">Classification</label>
+    <select id="classification-select">
+      <option value="cui">CUI — controlled</option>
+      <option value="unclassified">Unclassified</option>
+    </select>
+  </div>
+
+  <div class="field">
+    <label for="gateway-select">
+      Approved gateway endpoint
+      <span class="muted">(organization-approved list only)</span>
+    </label>
+    <select id="gateway-select">
+      <option value="">Local only — no remote gateway</option>
+    </select>
+    <p id="gateway-problems" class="problems" hidden></p>
+  </div>
+
+  <div class="field">
+    <label for="model-select">Model</label>
+    <select id="model-select">
+      <option value="">(select a gateway, then test the connection)</option>
+    </select>
+  </div>
+
+  <div class="field checkbox">
+    <input type="checkbox" id="attested">
+    <label for="attested">
+      I confirm this gateway endpoint is approved by my organization for
+      this session's data classification, including ITAR/CUI where
+      asserted. The tool records this assertion and logs every
+      transmission — it cannot verify the approval itself.
+    </label>
+  </div>
+
+  <div class="field">
+    <label for="api-key">
+      Gateway API key
+      <span class="muted">
+        (sent only as the gateway's <code>Authorization</code> header;
+        never logged, never shown again)
+      </span>
+    </label>
+    <input type="password" id="api-key" placeholder="sk-…" autocomplete="off">
+    <p id="key-state" class="muted"></p>
+  </div>
+
+  <div class="settings-actions">
+    <button type="button" id="save-settings" class="primary">Save</button>
+    <button type="button" id="test-connection" class="ghost">
+      Test connection
+    </button>
+    <button type="button" id="forget-key" class="ghost danger">
+      Forget key
+    </button>
+  </div>
+
+  <p id="settings-status" role="status"></p>
+</aside>
+
+<script src="/static/js/chat.js"></script>
+</body>
+</html>

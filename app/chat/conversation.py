@@ -1,0 +1,436 @@
+"""Conversation transcripts and attachments for the analyst chat surface.
+
+Everything here is CUI by default. A transcript about a schedule quotes
+the schedule: task names, dates, float values, and the analyst's own
+reasoning about a claim. That makes a conversation exactly as sensitive
+as the ``.mpp`` it discusses (``cui-compliance-constraints §2a``), and
+it is treated that way.
+
+Three consequences shape the design:
+
+* **Memory only, session-scoped.** Nothing is written to disk. A
+  persisted transcript is a CUI file that outlives the analyst's
+  session, lands in a backup, and may sync to OneDrive — the exact
+  outcome §2c exists to prevent. Restarting the tool loses the
+  conversation, which is the correct trade for material this sensitive.
+* **Uploaded bytes are discarded after extraction.** The model consumes
+  text, not the original file, so keeping the bytes afterwards widens
+  the window in which a CUI file sits in process memory for no benefit.
+  The digest is kept so the same upload can be recognized.
+* **Nothing here is logged.** §2d permits counts, durations, and error
+  classes; message text is none of those.
+
+A context budget is enforced when a transcript is rendered for a model.
+An IMS export can carry tens of thousands of rows, and a naive prompt
+builder will happily push the entire thing at a gateway, displace the
+conversation that gives it meaning, and bill for the privilege.
+Attachments are budgeted first, oldest turns drop next, and both
+truncations are announced in the prompt rather than performed silently.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import threading
+import uuid
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+
+from app.documents.base import ExtractedDocument
+
+DEFAULT_ATTACHMENT_BUDGET_CHARS = 60_000
+DEFAULT_TRANSCRIPT_BUDGET_CHARS = 40_000
+DEFAULT_MAX_CONVERSATIONS_PER_SESSION = 100
+DEFAULT_TITLE = "New conversation"
+_TITLE_MAX_CHARS = 60
+
+
+class Role(StrEnum):
+    """Who produced a turn."""
+
+    USER = "user"
+    ASSISTANT = "assistant"
+    SYSTEM = "system"
+
+
+_TOUCH_SEQUENCE = itertools.count(1)
+"""Monotonic counter used to order conversations.
+
+``updated_at`` is a wall-clock string for display. Ordering must not
+depend on it: two conversations touched inside the same clock tick
+compare equal, so the rail would reshuffle between requests, and a clock
+that steps backwards would reorder history. A process-monotonic counter
+orders correctly at any timestamp resolution. ``itertools.count`` is
+advanced under the store's lock, and its ``__next__`` is atomic under
+CPython in any case.
+"""
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def _next_touch() -> int:
+    return next(_TOUCH_SEQUENCE)
+
+
+@dataclass(frozen=True, slots=True)
+class Message:
+    """One turn. ``content`` is CUI and never leaves this process except
+    through an accredited gateway."""
+
+    role: Role
+    content: str
+    timestamp: str = field(default_factory=_now)
+    attachment_ids: tuple[str, ...] = ()
+
+    def to_wire(self) -> dict[str, str]:
+        """Render for the gateway's chat-completions payload."""
+        return {"role": str(self.role), "content": self.content}
+
+
+@dataclass(frozen=True, slots=True)
+class Attachment:
+    """An extracted document bound to a conversation.
+
+    Holds the extraction, not the upload: ``ExtractedDocument`` carries
+    labelled text and provenance, and the original bytes are dropped
+    once it exists.
+    """
+
+    attachment_id: str
+    filename: str
+    kind: str
+    byte_size: int
+    sha256: str
+    document: ExtractedDocument
+    uploaded_at: str = field(default_factory=_now)
+
+    @property
+    def section_count(self) -> int:
+        return self.document.section_count
+
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        return self.document.warnings
+
+    @property
+    def is_empty(self) -> bool:
+        """True when extraction yielded no text — a scanned PDF, say.
+
+        Surfaced so the analyst is told the file contributed nothing,
+        rather than discovering it when an answer omits what they
+        uploaded it for.
+        """
+        return self.document.is_empty
+
+    def summary(self) -> dict[str, object]:
+        """Metadata for the UI. Carries no extracted content."""
+        return {
+            "attachment_id": self.attachment_id,
+            "filename": self.filename,
+            "kind": self.kind,
+            "byte_size": self.byte_size,
+            "sha256": self.sha256,
+            "sections": self.section_count,
+            "is_empty": self.is_empty,
+            "warnings": list(self.warnings),
+            "uploaded_at": self.uploaded_at,
+        }
+
+
+@dataclass
+class Conversation:
+    """One transcript plus its attachments, owned by one session."""
+
+    conversation_id: str
+    session_id: str
+    title: str = DEFAULT_TITLE
+    classification: str = "cui"
+    messages: list[Message] = field(default_factory=list)
+    attachments: dict[str, Attachment] = field(default_factory=dict)
+    created_at: str = field(default_factory=_now)
+    updated_at: str = field(default_factory=_now)
+    touch_seq: int = field(default_factory=_next_touch)
+    """Monotonic ordering key. See :data:`_TOUCH_SEQUENCE`."""
+
+    def _touch(self) -> None:
+        self.updated_at = _now()
+        self.touch_seq = _next_touch()
+
+    def append(self, message: Message) -> Message:
+        """Add a turn, retitling from the first user message.
+
+        The title is derived from the analyst's own words rather than
+        generated: naming a conversation would mean sending its content
+        somewhere to be named, which is a transmission this tool will
+        not make for a cosmetic feature.
+        """
+        self.messages.append(message)
+        self._touch()
+        if self.title == DEFAULT_TITLE and message.role is Role.USER:
+            self.title = _derive_title(message.content)
+        return message
+
+    def attach(self, attachment: Attachment) -> Attachment:
+        self.attachments[attachment.attachment_id] = attachment
+        self._touch()
+        return attachment
+
+    def detach(self, attachment_id: str) -> bool:
+        removed = self.attachments.pop(attachment_id, None) is not None
+        if removed:
+            self._touch()
+        return removed
+
+    def summary(self) -> dict[str, object]:
+        """Metadata for the conversation rail.
+
+        Carries no message bodies, but it is **not** CUI-free: ``title``
+        is derived from the analyst's first message, so a conversation
+        about a controlled schedule produces a controlled title. Any
+        surface that renders a summary — the rail, an export, a
+        screenshot — inherits the conversation's classification. The
+        alternative, a model-generated title, would require transmitting
+        the content to have it named, which is a worse trade for a
+        cosmetic feature.
+        """
+        return {
+            "conversation_id": self.conversation_id,
+            "title": self.title,
+            "classification": self.classification,
+            "message_count": len(self.messages),
+            "attachment_count": len(self.attachments),
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+        }
+
+    def build_wire_messages(
+        self,
+        system_prompt: str = "",
+        attachment_budget: int = DEFAULT_ATTACHMENT_BUDGET_CHARS,
+        transcript_budget: int = DEFAULT_TRANSCRIPT_BUDGET_CHARS,
+    ) -> list[dict[str, str]]:
+        """Render the payload sent to the gateway, within budget.
+
+        Order matters. The system prompt is first, attachment context
+        second, then as much of the recent transcript as fits. Older
+        turns drop before newer ones, because the question just asked is
+        worth more than the one asked twenty turns ago.
+
+        Both truncations are stated in the text. A model handed a
+        silently trimmed transcript will answer as though it saw
+        everything.
+        """
+        wire: list[dict[str, str]] = []
+
+        if system_prompt:
+            wire.append({"role": str(Role.SYSTEM), "content": system_prompt})
+
+        context = self.render_attachment_context(attachment_budget)
+        if context:
+            wire.append({"role": str(Role.SYSTEM), "content": context})
+
+        kept, dropped = _fit_recent(self.messages, transcript_budget)
+        if dropped:
+            wire.append(
+                {
+                    "role": str(Role.SYSTEM),
+                    "content": (
+                        f"[{dropped} earlier turn(s) of this conversation were "
+                        f"omitted to fit the context budget. Answer only from "
+                        f"what is shown; say so if the omitted turns matter.]"
+                    ),
+                }
+            )
+        wire.extend(message.to_wire() for message in kept)
+        return wire
+
+    def render_attachment_context(
+        self, budget: int = DEFAULT_ATTACHMENT_BUDGET_CHARS
+    ) -> str:
+        """Render attached documents as cited context, within ``budget``.
+
+        The budget is shared across attachments so one large export
+        cannot consume the whole window and silently exclude the others.
+        """
+        if not self.attachments:
+            return ""
+
+        share = max(budget // len(self.attachments), 1000)
+        blocks: list[str] = []
+
+        for attachment in self.attachments.values():
+            if attachment.is_empty:
+                blocks.append(
+                    f"=== {attachment.filename} ({attachment.kind}) ===\n"
+                    f"[No text could be extracted from this file. Any "
+                    f"question about its contents cannot be answered from it.]"
+                )
+                continue
+            body = attachment.document.to_prompt_text(max_chars=share)
+            blocks.append(
+                f"=== {attachment.filename} ({attachment.kind}) ===\n{body}"
+            )
+
+        return (
+            "Attached documents follow. Cite the section label when you "
+            "quote one, and do not infer values that are not shown.\n\n"
+            + "\n\n".join(blocks)
+        )
+
+
+def _derive_title(text: str) -> str:
+    """First line of the analyst's message, trimmed to a rail-sized label."""
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    if not first:
+        return DEFAULT_TITLE
+    if len(first) <= _TITLE_MAX_CHARS:
+        return first
+    return first[: _TITLE_MAX_CHARS - 1].rstrip() + "…"
+
+
+def _fit_recent(
+    messages: Sequence[Message], budget: int
+) -> tuple[list[Message], int]:
+    """Keep the newest messages that fit. Returns (kept, dropped_count)."""
+    kept: list[Message] = []
+    used = 0
+    for message in reversed(messages):
+        cost = len(message.content)
+        if kept and used + cost > budget:
+            break
+        kept.append(message)
+        used += cost
+    kept.reverse()
+    return kept, len(messages) - len(kept)
+
+
+class ConversationStore:
+    """Session-scoped conversation storage. Memory only, thread-safe.
+
+    Bounded per session: an unbounded store is a memory leak that holds
+    CUI, which is worse than a memory leak that holds anything else.
+    When the bound is reached the least recently updated conversation is
+    evicted.
+    """
+
+    def __init__(
+        self, max_per_session: int = DEFAULT_MAX_CONVERSATIONS_PER_SESSION
+    ) -> None:
+        self._by_id: dict[str, Conversation] = {}
+        self._max_per_session = max_per_session
+        self._lock = threading.Lock()
+
+    def create(
+        self, session_id: str, classification: str = "cui", title: str | None = None
+    ) -> Conversation:
+        conversation = Conversation(
+            conversation_id=uuid.uuid4().hex,
+            session_id=session_id,
+            classification=classification,
+            title=title or DEFAULT_TITLE,
+        )
+        with self._lock:
+            self._by_id[conversation.conversation_id] = conversation
+            self._evict_over_bound(session_id)
+        return conversation
+
+    def _evict_over_bound(self, session_id: str) -> None:
+        """Caller holds the lock."""
+        owned = [c for c in self._by_id.values() if c.session_id == session_id]
+        if len(owned) <= self._max_per_session:
+            return
+        owned.sort(key=lambda c: c.touch_seq)
+        for doomed in owned[: len(owned) - self._max_per_session]:
+            self._by_id.pop(doomed.conversation_id, None)
+
+    def get(self, session_id: str, conversation_id: str) -> Conversation | None:
+        """Return the conversation, or None if absent **or another session's**.
+
+        Ownership is checked here rather than by callers. A conversation
+        id is guessable-adjacent, and a lookup that ignores the owning
+        session is a cross-session CUI disclosure one URL away.
+        """
+        with self._lock:
+            found = self._by_id.get(conversation_id)
+        if found is None or found.session_id != session_id:
+            return None
+        return found
+
+    def list(self, session_id: str) -> list[Conversation]:
+        """Conversations for this session, most recently updated first."""
+        with self._lock:
+            owned = [c for c in self._by_id.values() if c.session_id == session_id]
+        owned.sort(key=lambda c: c.touch_seq, reverse=True)
+        return owned
+
+    def delete(self, session_id: str, conversation_id: str) -> bool:
+        with self._lock:
+            found = self._by_id.get(conversation_id)
+            if found is None or found.session_id != session_id:
+                return False
+            del self._by_id[conversation_id]
+            return True
+
+    def clear_session(self, session_id: str) -> int:
+        """Drop every conversation for a session. Returns the count.
+
+        The explicit control for §2c's zero-persistence posture, separate
+        from process restart.
+        """
+        with self._lock:
+            doomed = [
+                cid
+                for cid, conv in self._by_id.items()
+                if conv.session_id == session_id
+            ]
+            for cid in doomed:
+                del self._by_id[cid]
+            return len(doomed)
+
+    def clear_all(self) -> None:
+        with self._lock:
+            self._by_id.clear()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._by_id)
+
+    def __iter__(self) -> Iterator[Conversation]:
+        with self._lock:
+            return iter(list(self._by_id.values()))
+
+
+def digest_bytes(payload: bytes) -> str:
+    """Lowercase hex SHA-256, matching the UploadedFile contract's form."""
+    return hashlib.sha256(payload).hexdigest()
+
+
+_DEFAULT_STORE: ConversationStore | None = None
+
+
+def default_store() -> ConversationStore:
+    """Process-wide conversation store."""
+    global _DEFAULT_STORE
+    if _DEFAULT_STORE is None:
+        _DEFAULT_STORE = ConversationStore()
+    return _DEFAULT_STORE
+
+
+__all__ = [
+    "DEFAULT_ATTACHMENT_BUDGET_CHARS",
+    "DEFAULT_MAX_CONVERSATIONS_PER_SESSION",
+    "DEFAULT_TITLE",
+    "DEFAULT_TRANSCRIPT_BUDGET_CHARS",
+    "Attachment",
+    "Conversation",
+    "ConversationStore",
+    "Message",
+    "Role",
+    "default_store",
+    "digest_bytes",
+]
