@@ -1,5 +1,14 @@
 from app.ai.base import AIClient, CuiViolationError
 from app.ai.claude_client import CLAUDE_API_ENDPOINT, CLAUDE_MODEL_ID, ClaudeClient
+from app.ai.egress_log import (
+    EgressContext,
+    EgressLog,
+    EgressRecord,
+    Operation,
+    Outcome,
+    default_log,
+    record_refusal,
+)
 from app.ai.gateway_client import (
     DEFAULT_GENERATE_TIMEOUT_SECONDS,
     DEFAULT_MAX_TOKENS,
@@ -35,13 +44,20 @@ __all__ = (
     "ClaudeClient",
     "CuiViolationError",
     "DataSanitizer",
+    "EgressContext",
+    "EgressLog",
+    "EgressRecord",
     "GatewayClient",
     "OllamaClient",
+    "Operation",
+    "Outcome",
     "SanitizationMap",
     "build_prompt",
+    "default_log",
     "desanitize_text",
     "get_gateway",
     "list_gateways",
+    "record_refusal",
     "resolve_gateway",
     "select_client",
     "validate_api_key",
