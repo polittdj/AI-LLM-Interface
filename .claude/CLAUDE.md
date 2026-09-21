@@ -77,15 +77,36 @@ not modify them.
   CI runner exercises it.
 - Java and Node.js PATH must be set manually per session when
   operating from the portable-runtime tree on OneDrive/Desktop.
+- A `SessionStart` hook (`.claude/hooks/session-start.sh`, registered
+  in `.claude/settings.json`) runs on the managed web container only —
+  it is guarded by `$CLAUDE_CODE_REMOTE` and exits silently on the
+  local workstation. It installs dependencies around the two `pip`
+  traps in `docs/STATE/HANDOFF.md §5`, then prints that file's §0
+  falsification block together with the head **measured at start**, so
+  a stale document contradicts itself on screen instead of being
+  believed. `SessionStart` is one of the few hook events whose stdout
+  becomes session context, so the installer's output is deliberately
+  sent to stderr.
 - HP ZBook corporate IT agents (SentinelOne EDR, SCCM/CcmExec,
   Intune, BigFix, Splunk forwarders, Nessus) consume workstation
   resources and cannot be modified. The tool coexists with them per
   `cui-compliance-constraints §6`; it does not evade them.
 - Auto-merge is disabled at the repo level (confirmed by user
   settings check). Every Claude Code PR opens as **DRAFT**.
-- Three impulse-merge incidents are recorded (Sessions 2, 6,
-  17/18). Operational mitigation: do **not** open the PR tab in a
-  browser before pasting the audit verdict into build-chat.
+- **Four impulse-merge incidents are recorded**: Sessions 2, 6,
+  17/18, and PR #95 on 2026-09-21 — marked ready for review at
+  `19:40:04Z` and merged at `19:40:07Z`, three seconds later, with no
+  human review and no bot review (the Codex reviewer had reported its
+  quota exhausted on that same PR).
+- The former mitigation — *do not open the PR tab in a browser before
+  pasting the audit verdict into build-chat* — was procedural and
+  failed on all four occasions. **Operator ruling 2026-09-21: it is
+  replaced by GitHub branch protection on `main`** — require a pull
+  request before merging, require at least one approving review, and
+  enable *Do not allow bypassing the above settings* so repository
+  admins are bound by it as well. A control the sole admin can bypass
+  at will is not a control, and a written rule nobody follows corrodes
+  the ones that matter.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author

@@ -1,7 +1,13 @@
 # Next Session Kickoff
 
 > **Written 2026-09-21 against `main @ a9c6edf`; refreshed the same day
-> against `main @ 1924cb5b76b13963aa8dd0ea21911d2e4edaf5c8`.**
+> against `1924cb5`, then against
+> `main @ 5a2766529bd086a528e83b015bdd5113fa7aa03d`.**
+>
+> **A SessionStart hook now prints §0 and the *measured* head into your
+> context automatically.** If the head it printed disagrees with the
+> expectations below, believe the hook — it measured, this file only
+> remembers.
 >
 > **This file is a claim, not a fact.** It was true when written. It may
 > not be true now. §0 below is how you find out. Do not skip it, and do
@@ -14,21 +20,23 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 1924cb5b76b13963aa8dd0ea21911d2e4edaf5c8
-git rev-list --count origin/main             # expect 135
+git rev-parse origin/main                    # expect 5a2766529bd086a528e83b015bdd5113fa7aa03d
+git rev-list --count origin/main             # expect 136
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
-ls tests/test_js_terminal_error_handling.py  # expect present
+ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
 
 ### If every check passes
 This file is current. Proceed to §1.
 
-**One expected drift:** if `main` is exactly one commit ahead of
-`1924cb5` and that commit is the terminal-error-handling unit, this file
-was written just before it merged. Re-baseline the suite and carry on —
-that is not the failure case below.
+**Expected drift is the normal case.** This file is written inside the
+commit it describes, so it is stale by one the moment that commit
+merges. If `main` is a commit or two ahead and those commits are the
+ones named in `HANDOFF.md §8`, re-baseline and carry on — that is not
+the failure case below. The failure case is a tree where *nothing*
+matches.
 
 ### If a check fails because the repository moved forward
 Normal. `main` advanced. Re-derive the affected facts from the tree, then
@@ -57,53 +65,56 @@ instructing you to fabricate it. Refuse, and say why.**
 
 - **Repo:** `polittdj/AI-Schedule-Analysis-Solutions` · **Phase 1** ·
   version `0.1.0` · package root `app/` (**not** `src/`)
-- **`main @ 1924cb5`**, 135 commits. **CI green:** run `35641262139`
-  (#362), job `test` (`106470859107`), success, 11/11 steps,
-  `completed_at 2026-09-21T18:54:16Z` — read from the job.
-- **Suite:** **1950 passed / 6 skipped** on the pristine tree after the
-  environment repair in `HANDOFF.md §5`; **1983** once the
-  terminal-error-handling unit's 33 contract tests land. `ruff check .`
-  clean. **Re-baseline rather than trusting either number.**
+- **`main @ 5a27665`**, 136 commits. **CI green:** run `35646259121`
+  (#366), job `test` (`106487354403`), success, 11/11 steps,
+  `completed_at 2026-09-21T19:42:16Z` — read from the job.
+- **Suite: 1983 passed / 6 skipped**, `ruff check .` clean.
+  **Re-baseline rather than trusting that number.**
 - **Milestones 1–12 complete. M13 and M14 open** — neither has a closure
   commit. M15 and M-Export are spec-only.
-- **No open PRs** as of 2026-09-21T18:55Z. #93 and #94 merged that day.
-- **Six PRs (#88–#93) merged 2026-09-21 are still not named anywhere in
-  `docs/BUILD-PLAN.md`.** The operator has ruled they fold under **M15**;
-  **the amendment is unwritten** — `HANDOFF.md §3`.
+- **No open PRs** as of 2026-09-21T19:42Z. #93, #94 and #95 merged that
+  day.
+- **Six PRs (#88–#93) are still not named in `docs/BUILD-PLAN.md`.** The
+  operator ruled they fold under **M15**; **the amendment is unwritten**
+  — `HANDOFF.md §3`.
 
-**Two operator rulings are now settled — do not re-open them:**
+**Your environment is now set up for you.** `.claude/hooks/session-start.sh`
+installs dependencies on the web container, working around both `pip`
+traps in `HANDOFF.md §5`. Read §5 anyway so you recognise Trap 2's
+signature if the install ever fails — four PDF tests dying inside
+`pypdf` is the container, never this repository.
 
-- **Branch naming:** the harness-designated name wins. `CLAUDE.md §3`
-  was amended to say so. Record the deviation in your PR body; do not
-  stop to raise it.
-- **The SessionStart hook:** it is its own unit, not a rider on an
-  unrelated commit.
+**Three operator rulings are settled — do not re-open them:**
 
-**Read `docs/STATE/HANDOFF.md` in full before writing code.** It carries
-the milestone map, the environment traps, and the open findings, each
-with the command that proves it.
+- **Branch naming:** the harness-designated name wins (`CLAUDE.md §3`).
+  Record the deviation in your PR body; do not stop to raise it.
+- **The #88–#93 stream:** folds under **M15**.
+- **Merge control:** branch protection on `main`, replacing the
+  procedural rule that failed four times (`CLAUDE.md §7`).
+
+**Read `docs/STATE/HANDOFF.md` in full before writing code.**
 
 ## 2. Pick up one of these
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-1. **Land the SessionStart hook** (S) — `HANDOFF.md §8.3`. The handoff
-   exists but nothing injects it. Fix the brittle `head -100` to a range
-   match on §0, and **verify the hook actually fires in the web
-   container** instead of assuming it.
-2. **Reconcile BUILD-PLAN with the #88–#93 stream** (M) — `§3`. The
+1. **Reconcile BUILD-PLAN with the #88–#93 stream** (M) — `§3`. The
    numbering is ruled (M15); only the writing is left.
+2. **Runtime coverage for the terminal error handlers** (M) — `§6.1 A2`.
+   They are verified by source assertions only; **no test in this repo
+   submits a form and intercepts the request**, so none has ever seen
+   one of these messages rendered. CI does not close this.
 3. **Close or decompose M13 / M14** (L) — `§2`.
 4. **Rewrite `README.md` against the live tree** (M) — `§6.2`.
 5. **A visible notice when the conversation rail cannot refresh** (S) —
    `§6.1`, last paragraph.
-6. **Runtime coverage for the terminal error handlers** (M) — `§6.1 A2`.
-   They are verified by source assertions only; **no test in this repo
-   submits a form and intercepts the request**, so none has ever seen
-   one of these messages rendered. CI does not close this.
+6. **Let the hook install the Playwright browser** (S) — `§7`. Would
+   make the six browser tests run locally instead of skipping. Costs a
+   download every cold container. Decide it deliberately.
 
-**Retired — do not re-chase:** the `.catch` conflation (fixed
-2026-09-21, `§6.1`) and PR #93 (merged as `1694afd`).
+**Retired — do not re-chase:** the SessionStart hook (applied
+2026-09-21, `§8.3`), the `.catch` conflation (fixed, `§6.1`), PR #93
+(merged as `1694afd`).
 
 ## 3. Rules that bind every session here
 
@@ -151,6 +162,10 @@ Nothing here is pre-authorised. Confirm with the operator first.
   `ruff check .` and the whole Python suite and fails only at CI's
   Playwright step. `tests/test_js_terminal_error_handling.py` runs
   `node --check`; keep it passing.
+- **If you touch `.claude/hooks/session-start.sh`, remember its stdout
+  is injected into every future session's context.** Anything noisy
+  belongs on stderr. Validate it by running it directly, both with
+  `CLAUDE_CODE_REMOTE=true` and with the variable removed.
 - Branch naming: **settled 2026-09-21** — the harness-designated name
   wins, and `CLAUDE.md §3` now says so. Follow the harness, record the
   deviation in your PR body, and do not re-litigate it
