@@ -21,6 +21,7 @@ from app.engine.manipulation_scoring import score_manipulation
 from app.errors import register_error_handlers
 from app.routes.ai_analyze import ai_analyze_bp
 from app.routes.ai_settings import ai_settings_bp
+from app.routes.chat import chat_bp
 from app.routes.classification import classification_bp
 from app.routes.health import health_bp
 from app.web.dashboard_series_view import dashboard_series_view_bp
@@ -71,6 +72,7 @@ def create_app(config: type[Config] | Config | None = None) -> Flask:
     app.register_blueprint(classification_bp)
     app.register_blueprint(ai_analyze_bp)
     app.register_blueprint(ai_settings_bp)
+    app.register_blueprint(chat_bp)
     app.register_blueprint(upload_bp)
     app.register_blueprint(upload_view_bp)
     app.register_blueprint(dashboard_view_bp)
