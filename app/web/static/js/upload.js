@@ -12,6 +12,26 @@
 (function () {
   "use strict";
 
+  /* Terminal-handler reporting.
+   *
+   * cui-compliance-constraints §2d permits logging error *classes*
+   * and forbids logging field values, because console output reaches
+   * enterprise observability stacks, screenshots, and retention
+   * beyond the analyst's session. An Error's message and stack are
+   * unbounded and can carry a filename or a response-body fragment,
+   * so only error.name is emitted — never the Error itself.
+   */
+  function reportFailure(operation, afterSuccess, error) {
+    console.error(
+      "schedule-forensics: " +
+        operation +
+        (afterSuccess
+          ? " — server completed the work, page failed to update"
+          : " — server not reached"),
+      error && error.name ? error.name : "UnknownError"
+    );
+  }
+
   var STATUS_CLEAR_MS = 3000;
 
   function onReady() {
@@ -141,6 +161,12 @@
   }
 
   function uploadFile(file) {
+    // Set once the server has confirmed the work is done. Everything
+    // after that point is presentation, so the terminal handler can
+    // tell "we never reached the server" from "the server did it and
+    // the page failed to redraw". Declared per call: two concurrent
+    // uploads must not share a phase flag.
+    var succeeded = false;
     var formData = new FormData();
     formData.append("file", file);
     setStatus("Uploading " + file.name + "...");
@@ -160,6 +186,8 @@
       })
       .then(function (result) {
         if (result.status === 201 && result.body) {
+          // The file is on the server from here on.
+          succeeded = true;
           appendFileRow(result.body);
           setStatusTransient("Uploaded " + result.body.original_filename);
         } else if (result.body && result.body.error) {
@@ -168,15 +196,28 @@
           setStatus("Upload failed (status " + result.status + ")");
         }
       })
-      .catch(function () {
-        setStatus("Upload failed — please try again");
+      .catch(function (error) {
+        if (succeeded) {
+          setStatus(
+            "Upload completed on the server, but this page could not be " +
+              "updated. Reload to see the current file list."
+          );
+        } else {
+          setStatus(
+            "Upload failed — could not reach the server. Please try again."
+          );
+        }
+        reportFailure("upload", succeeded, error);
       });
   }
 
   function removeFile(fileId, rowEl) {
+    var succeeded = false;
     fetch("/session/files/" + fileId, { method: "DELETE" })
       .then(function (response) {
         if (response.status === 204) {
+          // 204 means the server has already deleted it.
+          succeeded = true;
           if (rowEl && rowEl.parentNode) {
             rowEl.parentNode.removeChild(rowEl);
           }
@@ -197,15 +238,27 @@
             }
           });
       })
-      .catch(function () {
-        setStatus("Remove failed — please try again");
+      .catch(function (error) {
+        if (succeeded) {
+          setStatus(
+            "The file was removed on the server, but this page could not " +
+              "be updated. Reload to see the current file list."
+          );
+        } else {
+          setStatus(
+            "Remove failed — could not reach the server. Please try again."
+          );
+        }
+        reportFailure("removeFile", succeeded, error);
       });
   }
 
   function endSession() {
+    var succeeded = false;
     fetch("/session", { method: "DELETE" })
       .then(function (response) {
         if (response.status === 200) {
+          succeeded = true;
           window.location.reload();
           return null;
         }
@@ -222,8 +275,18 @@
             }
           });
       })
-      .catch(function () {
-        setStatus("End session failed — please try again");
+      .catch(function (error) {
+        if (succeeded) {
+          setStatus(
+            "The session was ended on the server, but this page could not " +
+              "be updated. Reload to continue."
+          );
+        } else {
+          setStatus(
+            "End session failed — could not reach the server. Please try again."
+          );
+        }
+        reportFailure("endSession", succeeded, error);
       });
   }
 

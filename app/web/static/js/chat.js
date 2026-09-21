@@ -20,6 +20,27 @@
 (() => {
   "use strict";
 
+  /* Terminal-handler reporting.
+   *
+   * cui-compliance-constraints §2d permits logging error *classes*
+   * and forbids logging field values, because console output reaches
+   * enterprise observability stacks, screenshots, and retention
+   * beyond the analyst's session. An Error's message and stack are
+   * unbounded and can carry a filename, an extracted document
+   * fragment, or a model reply, so only error.name is emitted —
+   * never the Error itself.
+   */
+  function reportFailure(operation, afterSuccess, error) {
+    console.error(
+      "schedule-forensics: " +
+        operation +
+        (afterSuccess
+          ? " — server completed the work, page failed to update"
+          : " — server not reached"),
+      error && error.name ? error.name : "UnknownError"
+    );
+  }
+
   const $ = (id) => document.getElementById(id);
 
   const el = {
@@ -66,21 +87,47 @@
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
     }
-    const response = await fetch(url, init);
-    const text = await response.text();
+    // `reached` is what lets a caller tell "the server said no" from
+    // "the server never heard us". They are different facts and they
+    // need different words; status 0 marks the second.
+    let response;
+    try {
+      response = await fetch(url, init);
+    } catch (error) {
+      reportFailure(`api ${method}`, false, error);
+      return { ok: false, status: 0, body: null, reached: false };
+    }
+
+    let text = "";
+    try {
+      text = await response.text();
+    } catch (error) {
+      // The response arrived; the body did not. Report the real
+      // status rather than pretending the server was unreachable.
+      reportFailure(`api ${method}`, true, error);
+      return { ok: false, status: response.status, body: null, reached: true };
+    }
+
     let parsed = null;
     try {
       parsed = text ? JSON.parse(text) : null;
     } catch {
       parsed = null;
     }
-    return { ok: response.ok, status: response.status, body: parsed };
+    return { ok: response.ok, status: response.status, body: parsed, reached: true };
   }
 
   // ── conversation rail ──────────────────────────────────────
 
   async function refreshRail() {
-    const { body } = await api("GET", "/chat/conversations");
+    const { ok, body } = await api("GET", "/chat/conversations");
+    if (!ok) {
+      // Leave the rail exactly as it is. Clearing it here would show
+      // the analyst an empty conversation list when the server is
+      // merely unreachable — indistinguishable, on screen, from
+      // having lost their work.
+      return;
+    }
     const conversations = (body && body.conversations) || [];
     el.rail.textContent = "";
 
@@ -144,8 +191,17 @@
   }
 
   async function createConversation() {
-    const { body } = await api("POST", "/chat/conversations");
-    if (body) await open(body.conversation_id);
+    const { ok, body, reached } = await api("POST", "/chat/conversations");
+    if (!ok || !body) {
+      turn(
+        "error",
+        reached
+          ? "Could not start a new conversation. Please try again."
+          : "Could not start a new conversation — the server was not reached."
+      );
+      return;
+    }
+    await open(body.conversation_id);
   }
 
   // ── attachments ────────────────────────────────────────────
@@ -196,10 +252,19 @@
 
     const form = new FormData();
     form.append("file", file);
-    const response = await fetch(`/chat/conversations/${currentId}/attachments`, {
-      method: "POST",
-      body: form,
-    });
+    let response;
+    try {
+      response = await fetch(`/chat/conversations/${currentId}/attachments`, {
+        method: "POST",
+        body: form,
+      });
+    } catch (error) {
+      // Without this the hint reads "Extracting …" forever.
+      el.hint.textContent = "";
+      turn("error", `Could not upload ${file.name} — the server was not reached.`);
+      reportFailure("chatUpload", false, error);
+      return;
+    }
 
     if (!response.ok) {
       let message = `Upload failed (HTTP ${response.status}).`;
@@ -252,11 +317,24 @@
     el.send.disabled = true;
     turn("user", text);
 
-    const response = await fetch(`/chat/conversations/${currentId}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ content: text }),
-    });
+    let response;
+    try {
+      response = await fetch(`/chat/conversations/${currentId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: text }),
+      });
+    } catch (error) {
+      // `sending` and the disabled send button were set above, and the
+      // try/finally further down guards only the read loop — which is
+      // never entered when the fetch itself rejects. Without this
+      // branch the composer stays dead until the analyst reloads.
+      turn("error", "Message not sent — the server was not reached.");
+      sending = false;
+      el.send.disabled = false;
+      reportFailure("chatSend", false, error);
+      return;
+    }
 
     // A refusal arrives as an HTTP error before the stream opens, which
     // is why it can be rendered as a message rather than dug out of a

@@ -14,6 +14,26 @@
 (function () {
   "use strict";
 
+  /* Terminal-handler reporting.
+   *
+   * cui-compliance-constraints §2d permits logging error *classes*
+   * and forbids logging field values, because console output reaches
+   * enterprise observability stacks, screenshots, and retention
+   * beyond the analyst's session. An Error's message and stack are
+   * unbounded and can carry a filename or a response-body fragment,
+   * so only error.name is emitted — never the Error itself.
+   */
+  function reportFailure(operation, afterSuccess, error) {
+    console.error(
+      "schedule-forensics: " +
+        operation +
+        (afterSuccess
+          ? " — server completed the work, page failed to update"
+          : " — server not reached"),
+      error && error.name ? error.name : "UnknownError"
+    );
+  }
+
   var REQUEST_TIMEOUT_MS = 60000;
 
   function onReady() {
@@ -76,6 +96,9 @@
   }
 
   function runAiNarrative(button) {
+    // Set once the narrative is in hand. A throw in applyNarrative()
+    // after a 200 is a render fault, not a failed request.
+    var succeeded = false;
     var payload = readPayload();
     if (!payload) {
       setStatus("AI narrative payload missing or malformed.", true);
@@ -102,9 +125,25 @@
           response.status === 200 &&
           contentType.indexOf("application/json") !== -1
         ) {
-          return response.json().then(function (body) {
-            applyNarrative(body, button);
-          });
+          return response
+            .json()
+            .catch(function () {
+              // A 200 whose body will not parse is a bad response, not
+              // a render fault. Keep it out of the post-success class.
+              return null;
+            })
+            .then(function (body) {
+              if (body === null) {
+                setStatus(
+                  "AI narrative response could not be read. Please try again.",
+                  true
+                );
+                button.disabled = false;
+                return;
+              }
+              succeeded = true;
+              applyNarrative(body, button);
+            });
         }
         if (response.status === 503) {
           return response.text().then(function () {
@@ -144,13 +183,21 @@
             "AI narrative request timed out. Please try again.",
             true
           );
+        } else if (succeeded) {
+          setStatus(
+            "The AI narrative was generated, but this page could not " +
+              "display it. Reload to try again.",
+            true
+          );
         } else {
           setStatus(
-            "AI narrative request failed. Please try again.",
+            "AI narrative request failed — could not reach the server. " +
+              "Please try again.",
             true
           );
         }
         button.disabled = false;
+        reportFailure("aiNarrative", succeeded, error);
       });
   }
 
