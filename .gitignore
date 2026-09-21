@@ -18,6 +18,19 @@ build/
 # contain CUI-classified data — they must never be committed.
 uploads/
 
+# Project workspaces. PROJECT_ROOT defaults to the system temporary
+# directory and should point at the CUI working directory held outside
+# OneDrive (CLAUDE.md §1). This entry is defensive: if anyone ever aims
+# it inside the repository, extracted CUI text must still be
+# uncommittable. See app/projects/store.py.
+#
+# ANCHORED with a leading slash on purpose. An unanchored "projects/"
+# matches a directory of that name at ANY depth, which silently
+# excluded the app/projects/ source package itself -- `git add -A`
+# skipped it, the commit shipped tests importing a module that was not
+# there, and CI died in collection. Root-relative is what was meant.
+/projects/
+
 # Runtime feedback log. Operator ratings on AI analyses land here;
 # they may contain operator names, project identifiers, or quoted
 # narrative excerpts that fall under the same CUI handling rule
