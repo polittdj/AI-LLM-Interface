@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch origin
-git rev-parse origin/main                 # expect: 5a2766529bd086a528e83b015bdd5113fa7aa03d
-git rev-list --count origin/main          # expect: 136
+git rev-parse origin/main                 # expect: 8bf8ae4f998bae0b12163ca841e5a0b58250dfd5
+git rev-list --count origin/main          # expect: 137
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ```
@@ -77,15 +77,15 @@ Measured 2026-09-21. Commands shown are the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `5a27665` | `git rev-parse origin/main` |
-| Commits on `main` | 136 | `git rev-list --count origin/main` |
+| Default branch head | `8bf8ae4` | `git rev-parse origin/main` |
+| Commits on `main` | 137 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 95 | `list_pull_requests state=all` |
+| Highest PR number | 96 | `list_pull_requests state=all` |
 
 ### The clone arrives shallow
 
@@ -232,11 +232,11 @@ Read to conclusion from the job itself, not from a summary API:
 
 | Field | Value |
 |---|---|
-| Run | `35646259121` (run_number **366**) |
-| Head SHA | `5a2766529bd086a528e83b015bdd5113fa7aa03d` |
-| Job | `test` (id `106487354403`) |
+| Run | `35649967316` (run_number **369**) |
+| Head SHA | `8bf8ae4f998bae0b12163ca841e5a0b58250dfd5` |
+| Job | `test` (id `106499643979`) |
 | Conclusion | **success** |
-| `completed_at` | `2026-09-21T19:42:16Z` |
+| `completed_at` | `2026-09-21T20:17:14Z` |
 | Steps | 11 of 11 success — incl. `Lint (ruff)` and `Tests (pytest + coverage)` |
 
 Superseded: run `35641262139` (**362**), job `106470859107`, head
@@ -309,12 +309,14 @@ hook's install fails it says so in the session context and points here,
 and you need to recognise Trap 2's signature rather than read four PDF
 failures as damage you caused.
 
-### Verified local baseline at `5a27665`
+### Verified local baseline at `8bf8ae4`
 
 | Measurement | Value |
 |---|---|
-| **Pristine tree, after both install traps** | **`1983 passed, 6 skipped` — exit 0** |
-| Earlier, at `1924cb5` before the `.catch` unit | `1950 passed, 6 skipped` — exit 0 |
+| **Pristine tree** | **`1994 passed, 6 skipped` — exit 0** |
+| After the runtime-coverage unit | **`2006 passed, 0 skipped`** — the six skips are gone |
+| Earlier: `5a27665` | `1983 passed, 6 skipped` |
+| Earlier: `1924cb5` | `1950 passed, 6 skipped` |
 | `ruff check .` | `All checks passed!` |
 | Container Python | **3.11.15** — CI uses **3.13** |
 
@@ -327,18 +329,31 @@ do not carry a number forward from this file.**
 **Take this baseline BEFORE your first edit.** It is the only thing that
 distinguishes "the tree was already like that" from "I broke it."
 
-### Trap 3 — Playwright browser tests skip, they do not fail
+### Trap 3 — SOLVED 2026-09-21: browser tests now run locally
 
-6 tests in `tests/test_classification_modal_browser.py` skip with
-`Chromium browser unavailable: Executable doesn't exist at
-/opt/pw-browsers/chromium_headless_shell-1243/...`. The pre-installed
-container Chromium does not match the pinned Playwright build. **They
-degrade to SKIP by design — that is correct behaviour, not a failure to
-chase.** CI runs `playwright install --with-deps chromium` and executes
-them for real. A change to browser-tested UI is **not** covered by a
-local green run; only CI covers it.
+**Previously:** six tests in `tests/test_classification_modal_browser.py`
+skipped with `Chromium browser unavailable`, and that was recorded here
+as correct behaviour to leave alone. It was not correct, it was merely
+understood — and it meant **no test in this repository had ever observed
+the front end at runtime.**
 
----
+**Root cause, measured:** Playwright `1.63.0` pins Chromium build
+**1243**; the container ships build **1194** at `/opt/pw-browsers/`.
+`pw.chromium.launch()` therefore raises and the fixture skipped.
+`python -m playwright install chromium` does **not** fix it here — the
+download is blocked, and the environment's own notes say not to run it.
+
+**Fix:** the shared `playwright_browser` fixture in `tests/conftest.py`
+tries the pinned build first and falls back to
+`executable_path="/opt/pw-browsers/chromium"`. In CI the first launch
+succeeds, so nothing changes there. Locally the fallback launches
+Chromium `141.0.7390.37` and **all twelve browser tests run**: the six
+that had always skipped, plus the six added by the runtime-coverage
+unit. It still skips — rather than erroring — when neither can launch,
+so an environment with no browser at all runs the rest of the suite.
+
+**Consequence for you:** a change to browser-tested UI *is* now covered
+by a local run. That was not true before 2026-09-21.
 
 ## 6. Open findings
 
@@ -420,18 +435,28 @@ side to err on in this tool.
   (`_code_only`, read the source, assert the implementation), of which
   **24 fail against the pre-fix tree** — verified by reverting the JS and
   re-running.
-  **There is no runtime coverage of these handlers anywhere — not
-  locally, and not in CI.** The six Playwright tests in
-  `tests/test_classification_modal_browser.py` exercise the modal's
-  focus trap, Escape and backdrop dismissal, and the type-to-confirm
-  enable logic. **None of them submits the form.** There is no
-  `page.route`, no aborted request and no injected 5xx anywhere in the
-  suite, so `submitClassificationChange` and every other terminal
-  handler is unexercised at runtime. Source contract tests are the
-  *only* coverage these handlers have. Closing that gap means Playwright
-  tests that intercept the request — abort it for transport, fulfil a
-  500 for non-2xx, and fulfil a 200 while breaking the DOM for the
-  post-success class — and is a named follow-up in §7.
+  **Runtime coverage now exists** — `tests/test_error_message_browser.py`,
+  added 2026-09-21. Six Playwright tests drive a real Chromium and
+  intercept the request with `page.route`: `abort()` for transport,
+  `fulfill(500)` for non-2xx, and `fulfill(2xx)` with a DOM primitive
+  made to throw for the post-success class. **All six fail against the
+  pre-fix tree**, verified by checking the JavaScript out at `1924cb5`
+  and re-running, and the failure output is the defect stated in the
+  browser's own words: all three classification classes produced the
+  identical string `"Network or server error. Please try again."`,
+  including the 200 where the change had actually succeeded. The
+  `chat.js` case fails by *timeout* rather than assertion — no error
+  turn ever appears, which is the silent wedge.
+
+  The injections are surgical by design rather than by luck.
+  `upload.js`'s success path ends in `appendChild` while its error path
+  writes `textContent` only, so breaking `appendChild` breaks exactly
+  the render and leaves the message able to display.
+  `classification_toggle.js` calls `window.setTimeout` after its success
+  branch's DOM write and never from its catch, so breaking `setTimeout`
+  lands in the post-success branch without disturbing the branch under
+  test. **If you change either success path, check that its injection
+  still lands where it is supposed to.**
 - **A3 (message vocabulary) — three classes, distinct words.**
   *transport*: "could not reach the server" — nothing happened.
   *non-2xx*: the server answered and refused, reported with its status.
@@ -526,16 +551,18 @@ the operator picks.**
 
 | # | Unit | Size | Why it is worth doing |
 |---|---|---|---|
-| 1 | **Reconcile BUILD-PLAN with the #88–#93 stream** | M | §3. **The numbering question is already answered** — operator ruled M15 on 2026-09-21. The amendment itself is unwritten. Six merged PRs remain invisible to the canonical spec. |
-| 2 | **Runtime coverage for the terminal handlers** | M | §6.1 A2. The handlers are verified by source assertions only. No test in this repository submits a form and intercepts the request, so no test has ever seen one of these messages rendered. Needs Playwright `page.route`: abort for transport, fulfil 500 for non-2xx, fulfil 200 then break the DOM for post-success. |
-| 3 | **Close M13 or M14, or decompose them** | L | The only two open milestones (§2). Neither has a closure commit; both may have drifted under §2.26 / AM19. Scope before coding. |
-| 4 | **Rewrite `README.md` against the live tree** | M | §6.2. Requires verifying the live feature set first — that verification *is* most of the work. |
-| 5 | **A visible notice when the conversation rail cannot refresh** | S | §6.1, last paragraph. `refreshRail()` no longer blanks the rail on failure, but the analyst sees nothing; the failure reaches only the console. Needs markup in `chat.html`, so it belongs to a UI unit. |
-| 6 | **Let the hook install the Playwright browser** | S | Optional, and weigh it. Adding `python -m playwright install chromium` to the SessionStart hook would make the six browser tests run locally instead of skipping (§5 Trap 3), which is the only way a session sees real browser behaviour before CI. Costs a browser download on every cold container. Not done; decide deliberately rather than by default. |
+| 1 | **Reconcile BUILD-PLAN with the #88–#93 stream** | M | §3. **The numbering is already ruled** — M15, operator, 2026-09-21. The amendment itself is unwritten. Six merged PRs remain invisible to the canonical spec. This is the oldest open item. |
+| 2 | **Close M13 or M14, or decompose them** | L | The only two open milestones (§2). Neither has a closure commit; both may have drifted under §2.26 / AM19. Scope before coding. |
+| 3 | **Rewrite `README.md` against the live tree** | M | §6.2. Requires verifying the live feature set first — that verification *is* most of the work. Now cheaper than it was: the browser suite runs locally, so the feature set can be exercised rather than inferred. |
+| 4 | **A visible notice when the conversation rail cannot refresh** | S | §6.1, last paragraph. `refreshRail()` no longer blanks the rail on failure, but the analyst sees nothing; the failure reaches only the console. Needs markup in `chat.html`. A browser test for it is now straightforward. |
+| 5 | **Runtime coverage for the remaining handlers** | S | `tests/test_error_message_browser.py` covers `classification_toggle.js` (all three classes), `upload.js` uploadFile (transport + post-success), and `chat.js` send (transport). Not covered at runtime: `upload.js` removeFile and endSession, `ai_narrative.js` including its `AbortError` branch, and `chat.js` upload. The pattern is established; these are additions, not design. |
 
-**Retired:** *Land the SessionStart hook* — applied 2026-09-21, §8.3.
-*Fix the `.catch` conflation* — done 2026-09-21, §6.1.
-*Drive PR #93* — merged 2026-09-21 as `1694afd`.
+**Retired:** *Runtime coverage for the terminal handlers* — done
+2026-09-21, §6.1 A2. *Let the hook install the Playwright browser* —
+**moot**: the download is blocked in this container and the environment
+forbids it; the fallback fixture in §5 Trap 3 solved the problem without
+a download. *Land the SessionStart hook* — applied, §8.3. *Fix the
+`.catch` conflation* — done, §6.1. *Drive PR #93* — merged as `1694afd`.
 
 ## 8. Session log
 
@@ -676,6 +703,60 @@ implied `head -100` was already broken. Measured: it still lands on §0
 today. It is a latent hazard, not a current defect, and the range match
 is a robustness improvement.
 
+### 8.1d Session of 2026-09-21 — runtime coverage
+
+Same session, third unit. The operator delegated the choice; this was
+picked over the BUILD-PLAN amendment because it closes a hole in code
+already merged rather than adding new surface, and because two PRs had
+by then merged with no reviewer but Claude.
+
+**Delivered:** `tests/test_error_message_browser.py` (6 runtime tests)
+and a shared `playwright_browser` fixture in `tests/conftest.py` that
+made the browser suite runnable locally for the first time.
+
+**Verified this session:**
+
+| Check | Result |
+|---|---|
+| `origin/main` | `8bf8ae4`, 137 commits |
+| CI run 369 / job `test` `106499643979` | **success**, `completed_at 2026-09-21T20:17:14Z`, 11/11 |
+| Baseline before first edit | **1994 passed, 6 skipped, exit 0** |
+| After this unit | **2006 passed, 0 skipped, exit 0** |
+| New tests against the pre-fix JS (`1924cb5`) | **6 of 6 fail** |
+| Pre-existing browser tests, local | **skip → 6 passed** |
+| Chromium fallback | `141.0.7390.37` via `/opt/pw-browsers/chromium` |
+| `main` branch protection | **`"protected": false`** — not enabled |
+
+**Decisions and why:**
+
+1. **Fixed the browser fixture before writing browser tests.** Shipping
+   Playwright tests that had never been executed would have repeated the
+   exact failure this unit exists to correct. The fallback was proven by
+   making the six pre-existing tests pass locally *before* anything new
+   was written on top of it.
+2. **Chose injections that leave the error path working.** A test that
+   breaks the thing it is trying to observe proves nothing.
+3. **Did not migrate `live_server` to `conftest.py`.** It is duplicated
+   between the two browser modules. That is ~40 lines of scaffolding
+   against a refactor of a passing module that mutates `Config` globals;
+   the duplication is the cheaper risk and is recorded rather than
+   hidden.
+4. **Recorded impulse-merge incident #5** and measured that branch
+   protection is still absent. PR #96 — the pull request that recorded
+   incident #4 and prescribed the remedy — was itself merged five
+   seconds after being marked ready.
+
+**Corrections to earlier claims in this file:**
+
+- §5 Trap 3 said the browser skips were "correct behaviour, not a
+  failure to chase." That was wrong in substance: the skips were a
+  toolchain mismatch with a one-line fix, and accepting them is why
+  nothing here had ever run the front end. Trap 3 is now a solved
+  problem, not a constraint.
+- §7 previously listed "let the hook install the Playwright browser" as
+  a candidate. The download is blocked in this container and the
+  environment's notes forbid attempting it. Measured, then retired.
+
 ### 8.2 Corrections to earlier reconnaissance
 
 The kickoff carried a "reconnaissance already done and re-verified"
@@ -754,10 +835,11 @@ Carried forward honestly rather than quietly dropped.
   is (no CSP anywhere, `base.html:32` carries `{% block scripts %}`, no
   test pins the script set), and it was deliberately not used. §6.1 A1.
 - ~~Whether the `.catch` message text is observable by any existing
-  test.~~ **RESOLVED** — it was not, by anything. It now is, at source
-  level only. **Whether any of these messages actually reaches the
-  analyst in a browser is `UNVERIFIED` and is not covered by CI**: the
-  six Playwright tests never submit the form. §6.1 A2.
+  test.~~ **FULLY RESOLVED 2026-09-21** — it now is, at source level
+  *and* at runtime in a real browser, locally and in CI. §6.1 A2.
+  Still `UNVERIFIED`: the runtime coverage is partial — `removeFile`,
+  `endSession`, `ai_narrative.js` and `chat.js` upload have source
+  assertions only. §7 unit 5.
 - **The exact effective context ceiling** used by the session token
   guardian. Provenance was `ASSUMED` (1,000,000 for `claude-opus-5`),
   never `MEASURED`. Do not restate it as fact.
@@ -766,9 +848,8 @@ Carried forward honestly rather than quietly dropped.
 
 ---
 
-*Written 2026-09-21 against `a9c6edf`; refreshed against `1924cb5`
-inside the commit that fixed §6.1, and against `5a27665` inside the
-commit that landed the SessionStart hook. **This file goes stale one
+*Written 2026-09-21 against `a9c6edf`; refreshed against `1924cb5`,
+`5a27665` and `8bf8ae4`, each time inside the commit doing the work. **This file goes stale one
 commit after every merge — that is permanent.** The hook now prints the
 measured head directly above §0's expectations, so the staleness
 announces itself rather than being believed. Refresh this file inside
