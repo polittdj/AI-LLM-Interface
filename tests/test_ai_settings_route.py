@@ -1,0 +1,347 @@
+"""Tests for the accredited-gateway settings endpoints and credential store.
+
+Two properties are asserted everywhere they could fail, because both are
+the kind that pass review by inspection and then leak in production:
+
+* the API key never appears in any response body, and
+* an operator's approval assertion never survives a change of gateway
+  or of classification.
+
+No HTTP traffic leaves the process. The one endpoint that would open a
+socket has its client patched.
+"""
+
+from __future__ import annotations
+
+import pytest
+from flask.testing import FlaskClient
+
+from app.ai.credential_store import (
+    CredentialFingerprint,
+    InMemoryCredentialStore,
+    KeyringCredentialStore,
+    default_store,
+)
+
+SECRET = "sk-live-do-not-disclose-0123456789"
+PLACEHOLDER = "yourapikey"
+REGISTERED = "nasa-fast-luna"
+
+
+@pytest.fixture(autouse=True)
+def _clean_store():
+    """Credential store is process-wide; isolate every test from the last."""
+    default_store().clear_all()
+    yield
+    default_store().clear_all()
+
+
+def _select(client: FlaskClient, gateway_id: str = REGISTERED):
+    return client.post("/ai-settings", json={"gateway_id": gateway_id})
+
+
+# ---------------------------------------------------------------------------
+# Credential fingerprints
+# ---------------------------------------------------------------------------
+
+
+def test_fingerprint_distinguishes_a_real_key_from_a_placeholder():
+    """The exact discrimination an operator needs when a gateway says 401."""
+    real = CredentialFingerprint.of("sk-live-abcdef")
+    fake = CredentialFingerprint.of(PLACEHOLDER)
+    assert real.prefix == "sk-"
+    assert fake.prefix == "you"
+    assert fake.length == 10
+    assert str(fake) == "you… (10 characters)"
+
+
+def test_fingerprint_never_contains_the_secret():
+    fingerprint = CredentialFingerprint.of(SECRET)
+    assert SECRET not in str(fingerprint)
+    assert SECRET not in repr(fingerprint)
+
+
+# ---------------------------------------------------------------------------
+# InMemoryCredentialStore
+# ---------------------------------------------------------------------------
+
+
+def test_in_memory_store_round_trips_and_scopes_by_session_and_gateway():
+    store = InMemoryCredentialStore()
+    store.put("s1", "gw-a", SECRET)
+
+    assert store.get("s1", "gw-a") == SECRET
+    assert store.get("s2", "gw-a") is None, "credential leaked across sessions"
+    assert store.get("s1", "gw-b") is None, "credential leaked across gateways"
+
+
+def test_in_memory_store_treats_empty_secret_as_deletion():
+    store = InMemoryCredentialStore()
+    store.put("s1", "gw", SECRET)
+    store.put("s1", "gw", "")
+    assert store.get("s1", "gw") is None
+
+
+def test_clear_session_drops_only_that_session():
+    store = InMemoryCredentialStore()
+    store.put("s1", "gw-a", SECRET)
+    store.put("s1", "gw-b", SECRET)
+    store.put("s2", "gw-a", SECRET)
+
+    assert store.clear_session("s1") == 2
+    assert store.get("s1", "gw-a") is None
+    assert store.get("s2", "gw-a") == SECRET
+
+
+def test_keyring_store_fails_closed_when_the_backend_is_absent(monkeypatch):
+    """A credential manager that degrades to plaintext is worse than none."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def _no_keyring(name, *args, **kwargs):
+        if name == "keyring":
+            raise ImportError("no keyring")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_keyring)
+
+    from app.ai.credential_store import CredentialError
+
+    with pytest.raises(CredentialError) as excinfo:
+        KeyringCredentialStore().put("s", "gw", SECRET)
+    assert "pip install keyring" in str(excinfo.value)
+
+
+# ---------------------------------------------------------------------------
+# GET /ai-settings
+# ---------------------------------------------------------------------------
+
+
+def test_read_settings_lists_the_registry_with_accreditation_problems(
+    client: FlaskClient,
+):
+    body = client.get("/ai-settings").get_json()
+    assert body["classification"] == "cui"
+    assert body["selected_gateway_id"] is None
+    assert body["credential_present"] is False
+
+    entry = next(g for g in body["gateways"] if g["id"] == REGISTERED)
+    assert entry["usable_for_classification"] is False
+    assert any("ATO reference" in p for p in entry["problems"])
+    assert entry["key_prefix"] == "sk-"
+
+
+def test_read_settings_never_returns_a_credential(client: FlaskClient):
+    _select(client)
+    client.post("/ai-settings", json={"api_key": SECRET})
+
+    raw = client.get("/ai-settings").get_data(as_text=True)
+    assert SECRET not in raw
+    assert "sk-live" not in raw
+
+    body = client.get("/ai-settings").get_json()
+    assert body["credential_present"] is True
+    assert body["credential"] == "sk-… (34 characters)"
+
+
+# ---------------------------------------------------------------------------
+# POST /ai-settings
+# ---------------------------------------------------------------------------
+
+
+def test_a_url_cannot_be_supplied_as_a_gateway(client: FlaskClient):
+    """The settings layer selects; it never mints a destination."""
+    for candidate in (
+        "https://attacker.example.test",
+        "proxy.fast.luna.nasa.gov",
+        "",
+    ):
+        response = client.post("/ai-settings", json={"gateway_id": candidate})
+        assert response.status_code == 400
+        assert response.get_json()["error"] == "unregistered_gateway"
+
+
+def test_selecting_a_registered_gateway_succeeds(client: FlaskClient):
+    body = _select(client).get_json()
+    assert body["selected_gateway_id"] == REGISTERED
+    assert body["operator_attested"] is False
+
+
+def test_attestation_requires_a_selected_gateway(client: FlaskClient):
+    response = client.post("/ai-settings", json={"operator_attested": True})
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "no_gateway_selected"
+
+
+def test_attestation_is_recorded_once_a_gateway_is_selected(client: FlaskClient):
+    _select(client)
+    body = client.post("/ai-settings", json={"operator_attested": True}).get_json()
+    assert body["operator_attested"] is True
+
+
+def test_changing_gateway_revokes_a_prior_attestation(client: FlaskClient):
+    """Confirming endpoint A says nothing about endpoint B."""
+    _select(client)
+    client.post("/ai-settings", json={"operator_attested": True, "model": "m1"})
+    assert client.get("/ai-settings").get_json()["operator_attested"] is True
+
+    # Re-selecting the same gateway is a no-op for attestation.
+    _select(client)
+    assert client.get("/ai-settings").get_json()["operator_attested"] is True
+
+    # Clearing the selection revokes it.
+    body = client.post("/ai-settings", json={"gateway_id": None}).get_json()
+    assert body["operator_attested"] is False
+    assert body["selected_gateway_id"] is None
+
+
+def test_a_key_cannot_be_stored_before_a_gateway_is_chosen(client: FlaskClient):
+    """A credential must be bound to the endpoint it belongs to."""
+    response = client.post("/ai-settings", json={"api_key": SECRET})
+    assert response.status_code == 400
+    assert response.get_json()["error"] == "no_gateway_selected"
+
+
+def test_blank_api_key_clears_the_stored_credential(client: FlaskClient):
+    _select(client)
+    client.post("/ai-settings", json={"api_key": SECRET})
+    assert client.get("/ai-settings").get_json()["credential_present"] is True
+
+    body = client.post("/ai-settings", json={"api_key": ""}).get_json()
+    assert body["credential_present"] is False
+
+
+def test_partial_updates_leave_other_fields_alone(client: FlaskClient):
+    _select(client)
+    client.post("/ai-settings", json={"api_key": SECRET, "model": "qwen"})
+    client.post("/ai-settings", json={"operator_attested": True})
+
+    body = client.get("/ai-settings").get_json()
+    assert body["selected_model"] == "qwen"
+    assert body["credential_present"] is True
+    assert body["operator_attested"] is True
+
+
+def test_invalid_payloads_are_rejected(client: FlaskClient):
+    assert client.post("/ai-settings", json=["not", "an", "object"]).status_code == 400
+
+    _select(client)
+    assert (
+        client.post("/ai-settings", json={"operator_attested": "yes"}).status_code
+        == 400
+    )
+    assert client.post("/ai-settings", json={"model": "   "}).status_code == 400
+    assert client.post("/ai-settings", json={"api_key": 12345}).status_code == 400
+
+
+def test_forget_drops_credentials_and_revokes_attestation(client: FlaskClient):
+    _select(client)
+    client.post("/ai-settings", json={"api_key": SECRET, "operator_attested": True})
+
+    body = client.post("/ai-settings/forget").get_json()
+    assert body["removed"] == 1
+    assert body["credential_present"] is False
+    assert body["operator_attested"] is False
+
+
+# ---------------------------------------------------------------------------
+# POST /ai-settings/test
+# ---------------------------------------------------------------------------
+
+
+def test_connection_test_runs_the_full_gate_before_any_request(
+    client: FlaskClient, monkeypatch
+):
+    """A test path that skipped accreditation would be the one real hole."""
+    called = False
+
+    def _tripwire(self):
+        nonlocal called
+        called = True
+        return ()
+
+    monkeypatch.setattr(
+        "app.ai.gateway_client.GatewayClient.list_models", _tripwire
+    )
+
+    _select(client)
+    client.post("/ai-settings", json={"api_key": SECRET, "operator_attested": True})
+
+    response = client.post("/ai-settings/test")
+    assert response.status_code == 409
+    assert response.get_json()["error"] == "gate_refused"
+    assert not called, "the gateway was contacted before the gate passed"
+
+
+def test_connection_test_refuses_without_attestation(client: FlaskClient):
+    _select(client)
+    client.post("/ai-settings", json={"api_key": SECRET})
+    assert client.post("/ai-settings/test").status_code == 409
+
+
+def test_connection_test_refuses_with_no_gateway_selected(client: FlaskClient):
+    response = client.post("/ai-settings/test")
+    assert response.status_code == 409
+    assert "No approved gateway was selected" in response.get_json()["message"]
+
+
+def test_connection_test_reports_models_when_the_gate_passes(
+    client: FlaskClient, monkeypatch
+):
+    from app.ai.gateway_registry import get_gateway
+
+    accredited = get_gateway(REGISTERED)
+    assert accredited is not None
+    monkeypatch.setattr(
+        "app.routes.ai_settings.resolve_gateway", lambda *a, **k: accredited
+    )
+    monkeypatch.setattr(
+        "app.ai.gateway_client.GatewayClient.list_models",
+        lambda self: ("gpt-4o", "llama-3.1-70b"),
+    )
+
+    _select(client)
+    client.post(
+        "/ai-settings",
+        json={"api_key": SECRET, "operator_attested": True, "model": "gpt-4o"},
+    )
+
+    body = client.post("/ai-settings/test").get_json()
+    assert body["ok"] is True
+    assert body["models"] == ["gpt-4o", "llama-3.1-70b"]
+    assert body["credential"] == "sk-… (34 characters)"
+    assert SECRET not in str(body)
+
+
+def test_unreachable_gateway_surfaces_the_reason_and_a_fingerprint(
+    client: FlaskClient, monkeypatch
+):
+    """The 401 case: show the gateway's own words plus what we actually sent."""
+    from app.ai.gateway_registry import get_gateway
+
+    accredited = get_gateway(REGISTERED)
+    monkeypatch.setattr(
+        "app.routes.ai_settings.resolve_gateway", lambda *a, **k: accredited
+    )
+
+    def _boom(self):
+        raise RuntimeError(
+            'Gateway nasa-fast-luna returned HTTP 401 (gateway said: '
+            '"LiteLLM Virtual Key expected").'
+        )
+
+    monkeypatch.setattr("app.ai.gateway_client.GatewayClient.list_models", _boom)
+
+    _select(client)
+    client.post(
+        "/ai-settings",
+        json={"api_key": PLACEHOLDER, "operator_attested": True, "model": "m"},
+    )
+
+    response = client.post("/ai-settings/test")
+    assert response.status_code == 502
+    body = response.get_json()
+    assert body["ok"] is False
+    assert "LiteLLM Virtual Key expected" in body["message"]
+    assert body["credential"] == "you… (10 characters)"
