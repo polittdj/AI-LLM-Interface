@@ -54,11 +54,16 @@ def render(findings: list[Finding], *, sheet: str) -> str:
 
     shown = findings[:MAX_FINDINGS_PER_SHEET]
     lines = [
-        f"Arithmetic reconciliation of worksheet {sheet} — computed by "
-        f"this tool from the cell values, not inferred by a model. Each "
-        f"line names the cells it was computed from so it can be checked "
-        f"in the workbook. These are the checks that FIRED; a sheet can "
-        f"be wrong in ways no rule here tests, and cells with no readable "
+        # Neutral nouns on purpose. This renderer serves worksheets and
+        # tables recovered from PDFs alike; wording that said "worksheet"
+        # and "workbook" was wrong for half of what it describes, and a
+        # second renderer for the other half is exactly the drift
+        # HANDOFF.md 8.1o records.
+        f"Arithmetic reconciliation of {sheet} — computed by this tool "
+        f"from the cell values, not inferred by a model. Each line names "
+        f"the cells it was computed from so it can be checked against the "
+        f"source. These are the checks that FIRED; the source can be "
+        f"wrong in ways no rule here tests, and cells with no readable "
         f"value are not checked at all.",
     ]
     for finding in shown:

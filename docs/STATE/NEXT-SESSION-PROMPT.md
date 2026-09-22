@@ -23,8 +23,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect e173b32 (156) or later
-git rev-list --count origin/main             # expect 156+
+git rev-parse origin/main                    # expect 1800a0d (157) or later
+git rev-list --count origin/main             # expect 157+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -218,15 +218,22 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `XlsxExtractor`. Read `§8.1ab` before touching it: three of its
    defects were the author's own, and one was a false positive on a
    *correct* sheet. **L1 is now complete for `.xlsx`.**
+   **PDFs are covered too as of 2026-09-22, `§8.1ac`** —
+   `app/documents/pdf_tables.py` recovers table structure and feeds the
+   same engine, so a PDF cost figure now gets a column and gets
+   checked. Read `§8.1ac` before touching `requirements.txt`: the
+   `pdfplumber<0.11.10` bound is **load-bearing** and stops
+   `pypdfium2` being upgraded out from under the OCR stack.
    **Next is L2, and it is blocked on the operator**: external
-   reasonableness needs the historical actuals and rate data they said
-   they have, and **the format is still unstated — ask before
-   designing.** Also open: Q2 compliance is **citation-bound indicators
-   plus a separately-marked model opinion, and the opinion layer gets
-   no citation privileges** (operator ruling; not built). And
-   **nothing reconciles PDFs** — the corpus is `.xlsx` *and* `.pdf`,
-   and a cost figure in a PDF table is outside every rule written so
-   far.
+   reasonableness needs historical actuals / rate data, and the
+   operator stated 2026-09-22 it is **"not in one place / not sure
+   yet"** — so design the intake for several shapes rather than asking
+   again for one format, and until something is loaded the tool must
+   not opine on whether a rate is high for the market. Also open: Q2
+   compliance is **citation-bound indicators plus a separately-marked
+   model opinion, and the opinion layer gets no citation privileges**
+   (operator ruling; not built, needs the authority text from the
+   operator).
 1. **The former queue item, now superseded in framing** (L) —
    in their order: (a) remove "schedule" from the general interface —
    `SYSTEM_PROMPT` in `app/routes/chat.py`, the `/chat` empty state, the
@@ -310,7 +317,11 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *Arithmetic done by the model instead of the engine* —
+**Retired:** *PDF cost figures with no column and no arithmetic* —
+fixed 2026-09-22, `§8.1ac`; read it for the dependency trap that would
+have bricked the launcher, and for a finding that named the same cell
+as both footing and not footing.
+*Arithmetic done by the model instead of the engine* —
 `app/reconcile/` landed 2026-09-22, `§8.1ab`; read it before changing
 any threshold, and read it for a guard that was added on a wrong
 diagnosis with a docstring that asserted a benefit it did not have.

@@ -139,9 +139,26 @@ def find_total_breaks(grid: Grid) -> list[Finding]:
             at = grid.coordinate(row_index, column)
             first = grid.coordinate(run_first, column)
             last = grid.coordinate(run_last, column)
+            # The column under test never appears in its own supporting
+            # evidence. It can be in ``footing`` — agreeing within the
+            # loose discovery bound while still exceeding the tight
+            # reporting one — and listing it produced a sentence saying
+            # the same cell both foots and does not foot.
             agreeing = sorted(
-                grid.coordinate(row_index, other) for other in footing
+                grid.coordinate(row_index, other)
+                for other in footing
+                if other != column
             )
+            others = (
+                f" It also foots in {', '.join(agreeing)}." if agreeing else ""
+            )
+            if column in footing:
+                detail = (
+                    f"{at} is within the tolerance used to recognise a "
+                    f"total row, but out by more than rounding explains"
+                )
+            else:
+                detail = f"{at} does not foot"
             findings.append(
                 Finding(
                     kind="column_total",
@@ -152,9 +169,8 @@ def find_total_breaks(grid: Grid) -> list[Finding]:
                     inputs=(f"{first}:{last}",),
                     explanation=(
                         f"{first}:{last} sums to {implied:,.2f}, but {at} "
-                        f"states {stated:,.2f}. Row {row_index + 1} foots "
-                        f"correctly in {', '.join(agreeing)}, so it is a "
-                        f"total row and this column does not foot"
+                        f"states {stated:,.2f}. Row {row_index + 1} is a "
+                        f"total row.{others} {detail}"
                     ),
                     support=len(footing),
                     tested=len(footing) + len(failing),
