@@ -34,6 +34,12 @@ from flask.wrappers import Response
 
 from app.ai.base import CuiViolationError
 from app.ai.credential_store import CredentialStore, default_store
+from app.ai.egress_log import (
+    EgressContext,
+    Operation,
+    default_log,
+    record_refusal,
+)
 from app.ai.gateway_client import GatewayClient
 from app.ai.gateway_registry import (
     ApprovedGateway,
@@ -273,9 +279,31 @@ def test_connection() -> tuple[Response, int]:
             api_key=api_key,
         )
     except CuiViolationError as exc:
+        # A connectivity test is a refusal worth recording like any
+        # other: it is an attempt to reach the endpoint, and the trail
+        # that replaced the registry's ATO halt has to show attempts
+        # that were stopped as well as those that went through.
+        record_refusal(
+            default_log(),
+            gateway_id=gateway_id or "",
+            classification=classification,
+            session_id=_session_id(),
+            reason=str(exc),
+            operation=Operation.LIST_MODELS,
+        )
         return jsonify({"ok": False, "error": "gate_refused", "message": str(exc)}), 409
 
-    client = GatewayClient(gateway, api_key or "", session.get(GATEWAY_MODEL_KEY) or "")
+    client = GatewayClient(
+        gateway,
+        api_key or "",
+        session.get(GATEWAY_MODEL_KEY) or "",
+        egress=EgressContext(
+            log=default_log(),
+            session_id=_session_id(),
+            classification=classification,
+            operator_attested=bool(session.get(GATEWAY_ATTESTED_KEY, False)),
+        ),
+    )
 
     try:
         models = client.list_models()

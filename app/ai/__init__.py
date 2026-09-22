@@ -7,6 +7,7 @@ from app.ai.egress_log import (
     Operation,
     Outcome,
     default_log,
+    egress_log_path,
     record_refusal,
 )
 from app.ai.gateway_client import (
@@ -54,6 +55,7 @@ __all__ = (
     "SanitizationMap",
     "build_prompt",
     "default_log",
+    "egress_log_path",
     "desanitize_text",
     "get_gateway",
     "list_gateways",

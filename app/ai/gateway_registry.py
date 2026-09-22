@@ -120,6 +120,22 @@ class ApprovedGateway:
         problems at once, rather than the first, keeps the operator from
         fixing one field at a time through four separate failures.
         """
+        return self.blocking_problems(
+            classification, today
+        ) + self.advisory_problems()
+
+    def blocking_problems(
+        self, classification: str, today: dt.date | None = None
+    ) -> tuple[str, ...]:
+        """Reasons this endpoint must NOT receive ``classification``.
+
+        These halt. Each is a statement the registry can make on its
+        own evidence: the entry does not claim this classification, or
+        the accreditation it does record has lapsed or is unreadable.
+        No operator assertion can override them — an analyst cannot
+        attest an endpoint into covering a classification its own
+        registry entry excludes.
+        """
         problems: list[str] = []
         wanted = classification.strip().lower()
 
@@ -127,16 +143,6 @@ class ApprovedGateway:
             problems.append(
                 f"registry entry {self.id!r} is not accredited for "
                 f"classification {wanted!r}; it lists {list(self.authorizes)}"
-            )
-        if not self.ato_reference or self.ato_reference == UNVERIFIED:
-            problems.append(
-                f"registry entry {self.id!r} has no ATO reference recorded "
-                f"(ato_reference is {UNVERIFIED!r})"
-            )
-        if not self.approving_authority or self.approving_authority == UNVERIFIED:
-            problems.append(
-                f"registry entry {self.id!r} has no approving authority "
-                f"recorded (approving_authority is {UNVERIFIED!r})"
             )
 
         try:
@@ -148,18 +154,58 @@ class ApprovedGateway:
                 f"({self.accreditation_expires!r}); expected ISO YYYY-MM-DD"
             )
         else:
+            if expires is not None and expires < (today or dt.date.today()):
+                problems.append(
+                    f"registry entry {self.id!r} accreditation expired on "
+                    f"{expires.isoformat()}"
+                )
+
+        return tuple(problems)
+
+    def advisory_problems(self) -> tuple[str, ...]:
+        """Paperwork the registry is missing. Reported, does not halt.
+
+        **Operator ruling 2026-09-22.** These three used to halt, and
+        the result was a tool that could not reach any model at all
+        while the operator used a different tool of their own against
+        the *same* endpoint, gated on attestation and an audit log. A
+        control nobody can satisfy is not a stricter control, it is an
+        unused one, and it was pushing the work onto a surface with no
+        audit trail whatsoever.
+
+        The trade is explicit and it is only sound because the other
+        half now exists: every transmission **and every refusal** is
+        recorded in :mod:`app.ai.egress_log`, which until the same date
+        had no caller anywhere in the application. Attestation plus a
+        durable append-only trail replaces accreditation-on-file.
+
+        What is lost is real and is not hidden: the trail records that
+        the operator asserted approval, not who granted it. Recording
+        the ATO reference still improves the audit position and the
+        surfaces say so. It is no longer a precondition for working.
+        """
+        problems: list[str] = []
+        if not self.ato_reference or self.ato_reference == UNVERIFIED:
+            problems.append(
+                f"registry entry {self.id!r} has no ATO reference recorded "
+                f"(ato_reference is {UNVERIFIED!r})"
+            )
+        if not self.approving_authority or self.approving_authority == UNVERIFIED:
+            problems.append(
+                f"registry entry {self.id!r} has no approving authority "
+                f"recorded (approving_authority is {UNVERIFIED!r})"
+            )
+        try:
+            expires = self.expiry_date()
+        except ValueError:
+            pass
+        else:
             if expires is None:
                 problems.append(
                     f"registry entry {self.id!r} has no accreditation expiry "
                     f"recorded; an accreditation without an end date cannot "
                     f"be verified as current"
                 )
-            elif expires < (today or dt.date.today()):
-                problems.append(
-                    f"registry entry {self.id!r} accreditation expired on "
-                    f"{expires.isoformat()}"
-                )
-
         return tuple(problems)
 
 
@@ -298,9 +344,9 @@ def resolve_gateway(
             f"URL can never become an authorized destination."
         )
 
-    problems = gateway.accreditation_problems(classification, today)
-    if problems:
-        detail = "; ".join(problems)
+    blocking = gateway.blocking_problems(classification, today)
+    if blocking:
+        detail = "; ".join(blocking)
         raise CuiViolationError(
             f"Gateway {gateway.id!r} is not authorized to receive "
             f"{classification!r} content: {detail}. Per "

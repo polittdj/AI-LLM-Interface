@@ -40,6 +40,8 @@ not one.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field
@@ -131,6 +133,15 @@ class EgressLog:
         self._retention = retention
         self._lock = threading.Lock()
         self._dropped = 0
+
+    def sink_paths(self) -> tuple[Path, ...]:
+        """Sinks currently attached. Empty means memory only.
+
+        Exposed so a surface can tell the analyst whether the trail
+        survives the process, rather than implying it does.
+        """
+        with self._lock:
+            return tuple(self._sinks)
 
     def attach_sink(self, path: Path) -> None:
         """Append future records to ``path`` as JSON Lines.
@@ -246,14 +257,56 @@ class EgressContext:
     extra: dict[str, str] = field(default_factory=dict)
 
 
+def egress_log_path() -> Path:
+    """Where the JSON Lines audit trail is written.
+
+    Read at call time rather than import time so an operator who sets
+    the variable after launch is not defeated by a value frozen during
+    import — the same reasoning as
+    :func:`app.projects.store.project_root`.
+
+    ``EGRESS_LOG_PATH`` unset resolves under the system temporary
+    directory. That is deliberate and it mirrors ``PROJECT_ROOT``:
+    nothing durable lands anywhere by accident, and the operator
+    chooses the location. Per ``CLAUDE.md §1`` that location must be
+    outside OneDrive — the records hold no content, but a synced trail
+    still replicates evidence of CUI activity to cloud storage — and
+    outside the repository, so it cannot be committed.
+    """
+    configured = os.environ.get("EGRESS_LOG_PATH")
+    if configured:
+        return Path(configured)
+    return Path(tempfile.gettempdir()) / "asas_egress" / "ai-transactions.jsonl"
+
+
 _DEFAULT_LOG: EgressLog | None = None
 
 
 def default_log() -> EgressLog:
-    """Process-wide egress log."""
+    """Process-wide egress log, with its sink attached on first use.
+
+    **The sink is attached here rather than left to a caller.** Until
+    2026-09-22 nothing in the application called ``attach_sink`` and
+    nothing called :func:`record_refusal`, so this module — append-only,
+    content-free, thoroughly tested — was never reached by any code
+    path. The audit trail existed as a design and not as a fact.
+
+    That mattered the moment the registry's ATO requirement was
+    downgraded from a halt to a warning: the control being traded away
+    was traded for a log that did not run.
+    """
     global _DEFAULT_LOG
     if _DEFAULT_LOG is None:
-        _DEFAULT_LOG = EgressLog()
+        log = EgressLog()
+        try:
+            log.attach_sink(egress_log_path())
+        except OSError:
+            # An unwritable location must not prevent the tool from
+            # starting, and must not silently look like a working
+            # trail either: the in-memory log still records, and
+            # sink_paths() reports empty so a surface can say so.
+            pass
+        _DEFAULT_LOG = log
     return _DEFAULT_LOG
 
 

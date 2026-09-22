@@ -152,25 +152,54 @@ def test_runtime_url_can_never_become_a_destination(registry_file):
 # --------------------------------------------------------------------------
 
 
-def test_unverified_ato_reference_halts(registry_file):
+# Operator ruling 2026-09-22: missing paperwork is advisory, missing
+# authorization still halts. These three previously asserted that each
+# paperwork field halted. They now assert the replacement contract
+# rather than being removed, because the distinction between "not
+# authorized" and "authorized but undocumented" is the whole point of
+# the change and is worth a failing test if anyone blurs it again.
+
+
+def test_unverified_ato_reference_is_advisory_not_blocking(registry_file):
     path = registry_file(ato_reference=UNVERIFIED)
-    with pytest.raises(CuiViolationError) as excinfo:
-        _resolve(path)
-    assert "no ATO reference recorded" in str(excinfo.value)
+    gateway = _resolve(path)
+    assert gateway.blocking_problems("cui") == ()
+    assert any("no ATO reference recorded" in p for p in gateway.advisory_problems())
 
 
-def test_unverified_approving_authority_halts(registry_file):
+def test_unverified_approving_authority_is_advisory_not_blocking(registry_file):
     path = registry_file(approving_authority=UNVERIFIED)
-    with pytest.raises(CuiViolationError) as excinfo:
-        _resolve(path)
-    assert "no approving authority" in str(excinfo.value)
+    gateway = _resolve(path)
+    assert gateway.blocking_problems("cui") == ()
+    assert any("no approving authority" in p for p in gateway.advisory_problems())
 
 
-def test_missing_expiry_halts(registry_file):
+def test_missing_expiry_is_advisory_not_blocking(registry_file):
+    """Absent is advisory; *lapsed* still halts — asserted below."""
     path = registry_file(accreditation_expires=None)
-    with pytest.raises(CuiViolationError) as excinfo:
-        _resolve(path)
-    assert "no accreditation expiry recorded" in str(excinfo.value)
+    gateway = _resolve(path)
+    assert gateway.blocking_problems("cui") == ()
+    assert any(
+        "no accreditation expiry recorded" in p for p in gateway.advisory_problems()
+    )
+
+
+def test_advisory_problems_are_still_reported_not_swallowed(registry_file):
+    """Downgraded from halting, not from being said out loud.
+
+    An advisory nobody surfaces is the same as no record at all, and
+    the operator traded the ATO halt for visibility plus an audit
+    trail — not for silence.
+    """
+    path = registry_file(
+        ato_reference=UNVERIFIED,
+        approving_authority=UNVERIFIED,
+        accreditation_expires=None,
+    )
+    reported = " ".join(_resolve(path).accreditation_problems("cui"))
+    assert "ATO reference" in reported
+    assert "approving authority" in reported
+    assert "no accreditation expiry recorded" in reported
 
 
 def test_expired_accreditation_halts(registry_file):
@@ -194,7 +223,13 @@ def test_classification_outside_accreditation_halts(registry_file):
     assert "not accredited for classification 'cui'" in str(excinfo.value)
 
 
-def test_all_accreditation_problems_are_reported_together(registry_file):
+def test_a_lapsed_accreditation_still_halts_alongside_advisories(registry_file):
+    """The halt survives the downgrade when a real blocker is present.
+
+    An expiry that has *passed* is the registry contradicting itself on
+    its own evidence, which no operator assertion can cure. Missing
+    paperwork sitting beside it must not soften that.
+    """
     path = registry_file(
         ato_reference=UNVERIFIED,
         approving_authority=UNVERIFIED,
@@ -202,10 +237,7 @@ def test_all_accreditation_problems_are_reported_together(registry_file):
     )
     with pytest.raises(CuiViolationError) as excinfo:
         _resolve(path)
-    message = str(excinfo.value)
-    assert "ATO reference" in message
-    assert "approving authority" in message
-    assert "expired" in message
+    assert "expired" in str(excinfo.value)
 
 
 # --------------------------------------------------------------------------
@@ -353,15 +385,40 @@ def test_router_returns_gateway_client_on_the_full_happy_path(
 
 
 def test_router_does_not_fall_back_to_ollama_when_the_gateway_is_rejected():
-    """A rejected gateway must raise, never quietly downgrade to local."""
+    """A rejected gateway must raise, never quietly downgrade to local.
+
+    The rejection is now triggered by a *blocking* reason. This test
+    used to rely on the shipped entry's UNVERIFIED paperwork rejecting
+    it, which as of the 2026-09-22 ruling it does not — so left alone
+    it would have stopped testing anything while still passing. The
+    guarantee is unchanged and is asserted on a classification the
+    entry does not claim.
+    """
     with pytest.raises(CuiViolationError):
         select_client(
-            "cui",
+            "secret",
             gateway_id="nasa-fast-luna",
             operator_attested=True,
             api_key="sk-live-abcdef123456",
             model="some-model",
         )
+
+
+def test_an_undocumented_but_authorized_gateway_now_resolves():
+    """The ruling, end to end, on the shipped registry entry.
+
+    The counterpart to the test above: with attestation and a
+    well-formed key, the entry the operator actually uses resolves
+    instead of halting on its own missing paperwork.
+    """
+    client = select_client(
+        "cui",
+        gateway_id="nasa-fast-luna",
+        operator_attested=True,
+        api_key="sk-live-abcdef123456",
+        model="claude-opus-5-itar",
+    )
+    assert type(client).__name__ == "GatewayClient"
 
 
 # --------------------------------------------------------------------------

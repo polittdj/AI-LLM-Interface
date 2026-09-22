@@ -30,6 +30,7 @@ from flask import Blueprint, Response, current_app, jsonify, request, session
 from werkzeug.datastructures import FileStorage
 
 from app.ai.base import CuiViolationError
+from app.ai.egress_log import EgressContext, default_log
 from app.ai.router import effective_classification, select_client
 from app.chat.conversation import (
     Attachment,
@@ -394,13 +395,26 @@ def send_message(conversation_id: str):
         _credential_store().get(_session_id(), gateway_id) if gateway_id else None
     )
 
+    attested = bool(session.get(GATEWAY_ATTESTED_KEY, False))
     try:
         client = select_client(
             classification,
             gateway_id=gateway_id,
-            operator_attested=bool(session.get(GATEWAY_ATTESTED_KEY, False)),
+            operator_attested=attested,
             api_key=api_key,
             model=session.get(GATEWAY_MODEL_KEY),
+            # The audit trail is not optional on this path. Since the
+            # 2026-09-22 ruling downgraded the registry's ATO fields
+            # from a halt to an advisory, this log is the control that
+            # replaced them: it records every transmission and every
+            # refusal. Removing it does not merely lose visibility, it
+            # leaves the loosened gate guarding nothing.
+            egress=EgressContext(
+                log=default_log(),
+                session_id=_session_id(),
+                classification=classification,
+                operator_attested=attested,
+            ),
         )
     except CuiViolationError as exc:
         return jsonify({"error": "gate_refused", "message": str(exc)}), 409

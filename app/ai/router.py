@@ -64,6 +64,7 @@ from __future__ import annotations
 
 from app.ai.base import AIClient, CuiViolationError
 from app.ai.claude_client import ClaudeClient
+from app.ai.egress_log import EgressContext, record_refusal
 from app.ai.gateway_client import (
     DEFAULT_GENERATE_TIMEOUT_SECONDS,
     DEFAULT_MAX_TOKENS,
@@ -130,6 +131,7 @@ def select_client(
     model: str | None = None,
     timeout_seconds: float = DEFAULT_GENERATE_TIMEOUT_SECONDS,
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    egress: EgressContext | None = None,
 ) -> AIClient:
     """Return the appropriate AIClient for the given classification.
 
@@ -154,15 +156,40 @@ def select_client(
     raises. ``model`` is required on that path: the tool will not guess a
     model id for a remote request carrying controlled content.
     """
+    def _refuse(reason: str) -> CuiViolationError:
+        """Record the refusal, then return the error for the caller to raise.
+
+        **Recorded here rather than at the call sites.** This function
+        is the single gate; a refusal logged by whichever route
+        remembered to would have gaps exactly where somebody was in a
+        hurry, and a blocked transmission is the most useful line in
+        the trail — it is positive evidence the gate fired. A log
+        holding only successes cannot distinguish a control that worked
+        from one that was never exercised.
+        """
+        if egress is not None:
+            record_refusal(
+                egress.log,
+                gateway_id=gateway_id or "",
+                classification=classification,
+                session_id=egress.session_id,
+                reason=reason,
+            )
+        return CuiViolationError(reason)
+
     if gateway_id is not None:
-        gateway = resolve_gateway(
-            classification,
-            gateway_id,
-            operator_attested=operator_attested,
-            api_key=api_key,
-        )
+        try:
+            gateway = resolve_gateway(
+                classification,
+                gateway_id,
+                operator_attested=operator_attested,
+                api_key=api_key,
+            )
+        except CuiViolationError as exc:
+            raise _refuse(str(exc)) from exc
+
         if not model:
-            raise CuiViolationError(
+            raise _refuse(
                 f"No model selected for gateway {gateway.id!r}. A remote "
                 f"request carrying {classification!r} content must name the "
                 f"model explicitly; the tool will not substitute a default."
@@ -173,11 +200,12 @@ def select_client(
             model,
             timeout_seconds=timeout_seconds,
             max_tokens=max_tokens,
+            egress=egress,
         )
 
     if classification == "unclassified":
         if Config.is_cui_safe_mode():
-            raise CuiViolationError(
+            raise _refuse(
                 "select_client refused to construct a cloud-bound "
                 "client: classification was 'unclassified' but "
                 "Config.is_cui_safe_mode() is True. The Config flag "
