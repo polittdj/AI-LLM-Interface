@@ -38,6 +38,31 @@ python-pptx>=1.0,<2.0
 snowballstemmer>=2.2,<4.0
 
 pypdfium2>=4.0,<5.0
+
+# Table structure recovery from PDFs, so a cost figure in a PDF carries a
+# column and app/reconcile can check its arithmetic. Without it a table
+# flattens into one token stream and an empty cell vanishes, so a TOTAL
+# row arrives with three values where every other row has four and no
+# reader can tell which column the grand total is in.
+#
+# THE UPPER BOUND IS LOAD-BEARING. DO NOT RAISE IT CASUALLY.
+# pdfplumber 0.11.10 requires pypdfium2>=5.9.0; the pin above holds
+# pypdfium2 below 5.0 for the OCR stack. Installing 0.11.10 silently
+# upgrades pypdfium2 out from under rapidocr, and
+# scripts/Start-AnalystAI.ps1 exits on a failed dependency install, so
+# the failure lands on startup rather than on a document. Measured
+# 2026-09-22: 0.11.0 through 0.11.9 all require only pypdfium2>=4.18.0,
+# and installing 0.11.9 left pypdfium2 at 4.30.0 with the OCR tests
+# still green. Raising this bound means first proving rapidocr works
+# against pypdfium2 5.x.
+#
+# pdfplumber pins pdfminer.six exactly (==20251230 at 0.11.9), so that
+# package's version is not ours to choose. Both publish py3-none-any
+# wheels -- measured, not assumed -- so neither needs a compiler or
+# administrator rights (CLAUDE.md 1). Imported at extraction time and
+# optional at startup: a runtime without it loses table recovery and
+# says so, and still reads every PDF as text.
+pdfplumber>=0.11.7,<0.11.10
 rapidocr-onnxruntime>=1.2,<2.0
 numpy>=1.26,<3.0
 pytest>=8.0,<9.0

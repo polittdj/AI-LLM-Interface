@@ -73,9 +73,11 @@ class PdfExtractor(DocumentExtractor):
         max_pages: int | None = DEFAULT_MAX_PAGES,
         *,
         ocr: bool = True,
+        recover_tables: bool = True,
     ) -> None:
         self._max_pages = max_pages
         self._ocr = ocr
+        self._recover_tables = recover_tables
 
     def _try_ocr(self, path: Path, index: int):  # noqa: ANN202 - OcrResult | None
         """Read one page image, or return None and say nothing.
@@ -100,6 +102,71 @@ class PdfExtractor(DocumentExtractor):
             return None
 
         return result if result.text.strip() else None
+
+    def _recovered_tables(
+        self, path: Path, warnings: list[str]
+    ) -> list[DocumentSection]:
+        """Table structure, and the arithmetic it makes possible.
+
+        ``pypdf``'s text layer flattens a table into one token stream:
+        a four-column cost table's ``TOTAL`` row loses its empty *Rate*
+        cell and arrives with three values, so no reader can tell which
+        column the grand total sits in. ``app/documents/pdf_tables.py``
+        recovers the grid, which is what lets ``app/reconcile`` check a
+        PDF's arithmetic at all.
+
+        **Additive, and never fatal.** The page text above is unchanged
+        — a table recovered from whitespace is an inference, and
+        discarding the literal text in favour of it would trade a
+        certainty for a guess. If ``pdfplumber`` is absent or a page
+        defeats it, the document still extracts exactly as it did
+        before and the analyst is told which capability was lost, not
+        handed a failure. ``scripts/Start-AnalystAI.ps1`` exits on a
+        failed dependency install, so an optional reader must never be
+        able to stop the application working.
+        """
+        if not self._recover_tables:
+            return []
+
+        from app.documents.pdf_tables import recover_tables
+
+        try:
+            tables = recover_tables(path)
+        except ExtractorUnavailableError as exc:
+            warnings.append(
+                f"Table structure was not recovered from {path.name}: "
+                f"{exc} Figures in its tables are readable as text but "
+                f"carry no column, so this tool cannot check their "
+                f"arithmetic."
+            )
+            return []
+        except Exception as exc:  # noqa: BLE001 - never lose the document
+            warnings.append(
+                f"Table recovery failed on {path.name} "
+                f"({type(exc).__name__}). The page text above is "
+                f"unaffected; only the column structure, and the "
+                f"arithmetic checks that depend on it, were lost."
+            )
+            return []
+
+        built: list[DocumentSection] = []
+        for table in tables:
+            built.append(
+                DocumentSection(
+                    label=f"{table.label} (recovered)",
+                    text=table.render(),
+                    row_count=len(table.rows),
+                )
+            )
+            reconciliation = table.reconciliation()
+            if reconciliation:
+                built.append(
+                    DocumentSection(
+                        label=f"Arithmetic reconciliation of {table.label}",
+                        text=reconciliation,
+                    )
+                )
+        return built
 
     def extract(self, path: Path) -> ExtractedDocument:
         pypdf = _require_pypdf()
@@ -253,6 +320,8 @@ class PdfExtractor(DocumentExtractor):
                 f"{empty_pages} of {len(sections)} page(s) had no extractable "
                 f"text, and OCR ran on them without recovering any."
             )
+
+        sections.extend(self._recovered_tables(path, warnings))
 
         return ExtractedDocument(
             source_name=path.name,

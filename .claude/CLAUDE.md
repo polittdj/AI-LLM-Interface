@@ -141,9 +141,15 @@ not modify them.
   in flight — so the cost was zero, which is the only thing that
   distinguishes it from #9 and is not a reason to expect the same next
   time.
+- **Eleventh incident, 2026-09-22: PR #116, marked ready at `20:23:52Z`
+  and merged at `20:23:56Z` — four seconds.** A new record, beating #10
+  by one second. Nothing orphaned; the session had already finished the
+  unit. **That is twice in a row that luck, not a control, prevented
+  the loss** — and the two occasions it did not hold (#7, #8, #9) cost
+  a rebase each.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Seven for seven across #95, #96, #100, #101, #103,
-  #114 and #115.
+  steady state.** Eight for eight across #95, #96, #100, #101, #103,
+  #114, #115 and #116.
   Treat "ready for review" on this
   repository as meaning *no review will occur* unless a human performs
   one, because no bot is going to.

@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: e173b32
-git rev-list --count origin/main          # expect: 156
+git rev-parse origin/main                 # expect: 1800a0d
+git rev-list --count origin/main          # expect: 157
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -3048,3 +3048,146 @@ total. Known blind spot, not a claim of correctness.
 **Nothing here touches PDFs.** The operator's corpus is `.xlsx` *and*
 `.pdf`, and a cost figure in a PDF table is outside every rule in this
 package.
+
+---
+
+### 8.1ac Session of 2026-09-22 — the half of the corpus nothing could read
+
+Baseline on `main @ 1800a0d`: **`2366 passed, 0 skipped`**. After:
+**`2396 passed, 0 skipped`**, `ruff` clean whole-tree.
+
+`app/documents/pdf_tables.py` recovers table structure from PDFs and
+feeds it to `app/reconcile`. New dependency: `pdfplumber`.
+
+#### The measurement that justified the unit
+
+The operator's corpus is `.xlsx` **and** `.pdf`. `§8.1ab` gave the
+workbook half an arithmetic engine. The PDF half had nothing, and
+measurement showed why it was worse than "no reconciliation":
+
+```
+Category\nHours\nRate\nExtended\nSr Engineer\n1200\n185.50\n
+222,600.00\n...\nTOTAL\n2450\n366,400.00\n
+```
+
+Every column gone — and the `TOTAL` row's **empty Rate cell vanished
+with them**, so it carries three values where every other row carries
+four. Nothing downstream, model or human, can tell whether
+`366,400.00` is a rate or an extended cost, and a four-column reshape
+files the grand total under the wrong heading. `pdfplumber` returns
+`['TOTAL', '2450', '', '366,400.00']` — blank preserved, in position.
+
+Both planted errors are now found **in a PDF**: a product break
+(`B4 x C4 = 65,250.00, but D4 states 70,000.00`) and a total that does
+not foot.
+
+#### The dependency trap, caught before it shipped
+
+`pdfplumber 0.11.10` requires **`pypdfium2>=5.9.0`**. `requirements.txt`
+pins `pypdfium2>=4.0,<5.0` for the OCR stack. Installing current
+`pdfplumber` silently upgrades `pypdfium2` out from under `rapidocr` —
+and `scripts/Start-AnalystAI.ps1:102-107` `exit 1`s on a failed
+dependency install, so the failure lands **on startup**, not on a
+document. This is `§8.1y`'s keyring hazard with a different package.
+
+Measured: `0.11.0` through `0.11.9` require only `pypdfium2>=4.18.0`.
+Pinned `pdfplumber>=0.11.7,<0.11.10`; after install `pypdfium2` stayed
+at `4.30.0`, Pillow unchanged, and the 61 document tests stayed green.
+**The upper bound is load-bearing and says so in `requirements.txt`**,
+because an unexplained upper bound gets removed by the next person
+tidying up. Raising it means first proving `rapidocr` works against
+`pypdfium2` 5.x.
+
+Both new wheels are `py3-none-any` — **measured from the wheel
+filenames, not assumed** — so neither needs a compiler or admin rights.
+
+#### Two strategies, because one finds nothing
+
+============  ==============  ==================
+strategy      ruled table     borderless table
+============  ==============  ==================
+`lines`       1 table         **0 tables**
+`text`        1 table         1 table
+============  ==============  ==================
+
+`lines` is tried first — drawn boundaries beat inferred ones — with
+`text` as fallback, and **which one produced the table is recorded and
+rendered**, because a grid inferred from whitespace deserves less
+confidence than one read off rules. The `text` strategy also emits a
+blank row between every real one (2,436 recovered from a 1,201-row
+source, measured); fully empty rows are dropped, rows with *any*
+content kept, because a blank inside a populated row is the thing this
+whole unit exists to preserve.
+
+#### An asymmetry that is deliberate, and one that is a limitation
+
+**Numbers are parsed here and refused in the workbook reader.**
+`xlsx._as_number` refuses text-that-looks-numeric because Excel types
+a numeric cell as a number, so the ambiguity is avoidable. **In a PDF
+every cell is text**, so parsing is the only way any PDF figure is ever
+checked. Bounded by parsing conservatively — accounting parentheses for
+negatives, thousands separators, a leading currency symbol; **refusing
+percentages outright** (`12.5%` is 12.5 or 0.125 by a convention the
+tool cannot see, and guessing invents arithmetic the document never
+stated) — and by `app/reconcile`'s support thresholds.
+
+**A recovered coordinate is not a document address.** `D5` in a
+worksheet is a cell an analyst types into Excel. `D5` in a recovered
+table is a position in a grid this tool inferred; no such address
+exists in the PDF. Every rendered table and finding says so.
+
+#### A self-contradicting finding, found by reading real output
+
+`§8.1ab`'s fix — applying both tolerance bounds to the same rows — had
+a consequence nothing tested. A cell can sit in `footing` (agreeing
+within the loose bound used to recognise a total row) *and* be
+reportable (exceeding the tight bound). The explanation then listed it
+in its own supporting evidence:
+
+> Row 7 foots correctly in **B7, D7**, so it is a total row and **this
+> column does not foot**
+
+The finding was right; the sentence was nonsense. **The column under
+test is now excluded from its own evidence**, and when it did loosely
+foot the wording says so explicitly rather than pretending it did not.
+No test caught this — 53 reconcile tests passed with it — because none
+pinned the explanation's wording. One does now.
+
+`engine.render()`'s header also said "worksheet" and "workbook", wrong
+for half of what it now describes. Neutral nouns, one renderer: a
+second renderer for PDFs is exactly the drift `§8.1o` records.
+
+#### Additive, and never fatal
+
+The page text is unchanged and recovered tables are added beside it. A
+grid inferred from whitespace is an inference, and discarding the
+literal text for it trades a certainty for a guess. A missing
+`pdfplumber` or a crash in recovery costs the *tables*, names the
+capability lost, and leaves the document intact — mutation-tested.
+
+**Cost:** table-heavy PDFs now emit roughly twice the text (flat page +
+recovered grid). Measured at 2.77s for a 36-page, 1,200-row table
+(~77ms/page) against 0.54s for text alone. Whether the duplication
+should eventually replace the flat text is **open** — it would lose
+narrative prose around the tables.
+
+#### Mutations
+
+Nine, all red: text-strategy fallback removed (4), percentages parsed
+(2), accounting parentheses lose their sign (1), blank filler rows kept
+(5), rows with any blank cell dropped (4), recovery never called (3), a
+recovery crash losing the document (1), the column under test in its
+own evidence (1). Control: **144 passed**.
+
+#### Still open
+
+**Operator stated 2026-09-22 that the historical actuals and rate data
+are "not in one place / not sure yet".** So external reasonableness
+stays unbuilt and the intake must be designed to accept several shapes
+rather than one. Until something is loaded the tool must not opine on
+whether a rate is high for the market.
+
+The compliance layer (`§8.1aa`: citation-bound indicators **plus** a
+separately-marked model opinion, the opinion layer holding **no
+citation privileges**) is still not built and needs the operator to
+supply the authority text.
