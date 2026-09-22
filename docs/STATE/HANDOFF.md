@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: d57552a
-git rev-list --count origin/main          # expect: 154
+git rev-parse origin/main                 # expect: c1c43be
+git rev-list --count origin/main          # expect: 155
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -2701,3 +2701,171 @@ values. Three environment-override tests failed against correct code.
 The helper now takes a **snapshot** while the override is still in
 force. **A reload-based test that returns the module tests the
 teardown, not the setup.**
+
+---
+
+### 8.1aa Session of 2026-09-22 — the five questions, and the totals that were never there
+
+Baseline on `main @ c1c43be`: **`2286 passed, 0 skipped`**, exit 0.
+After this unit: **`2304 passed, 0 skipped`**, `ruff check .` clean
+whole-tree, `node --check` clean. Branch `claude/brave-dirac-vbh7nr`
+(harness-designated, `CLAUDE.md §3`), rebased onto `c1c43be` after
+incident #9 merged `§8.1z` out from under it.
+
+#### The operator stated the actual requirement, and it is not one feature
+
+Load multiple `.xlsx` and `.pdf` files and answer:
+
+1. Are there internal disconnects or contradictions in this set?
+2. Has the Prime followed all federal regulations in this proposal?
+3. Top 5 cost risks — values and descriptions?
+4. Are any cost or schedule estimates unreasonable?
+5. Is any element of cost missing versus standard proposals?
+
+**These are four different problems wearing one coat, and map-reduce —
+the thing queued for a day as *the* answer — is only the fourth.**
+
+| Q | Class | What it actually needs |
+|---|---|---|
+| 1 | Cross-document reconciliation — mostly **arithmetic** | Computation, not language |
+| 2 | Compliance determination vs external authority | A loaded authority corpus; **never a verdict** |
+| 3 | Extraction + ranking + quantification | Citation-bound values |
+| 4 | Two questions: internal consistency vs market reasonableness | Computation; and a numeric basis the tool lacks |
+| 5 | **Absence detection** | A checklist. Absence is in no document. |
+
+**The insight that reorders the queue:** `§8.1x` recorded that BM25
+cannot answer these because *"absence has no text to match"*, then
+prescribed map-reduce. **Map-reduce has the identical blind spot.** More
+context does not create a reference, and more passes do not create
+arithmetic. A mapper reading twenty documents still cannot tell you an
+element is missing, because the missing element is in none of them.
+
+So the architecture is three layers, not one:
+
+- **L1 — computed reconciliation.** Deterministic arithmetic over
+  addressed cells. Answers Q1 and the internal half of Q4, auditably,
+  and keeps the on-screen promise that *figures are computed by the
+  engine, not by the model*.
+- **L2 — a curated reference tier.** `TrustTier.CURATED` already
+  exists. Answers Q5 and reframes Q2.
+- **L3 — the map-reduce narrative pass.** Reads L1's findings and
+  per-document summaries; ranks and describes. Answers Q3.
+
+**Shipping L3 without L1 gives a confident essay with invented
+numbers**, which in a proposal-audit context goes into a filing.
+Operator chose L1 first, 2026-09-22.
+
+#### Operator rulings, 2026-09-22
+
+- **Build order: L1 first.** Cell addressing, then computed
+  reconciliation.
+- **Q4 external reasonableness: the operator has historical actuals and
+  rate data to load.** Format not yet stated — that is the open
+  question for L2/L4. Until it is loaded, Q4 is internal-consistency
+  only and the tool must not opine on whether a rate is high.
+- **Q2 compliance posture: citation-bound indicators AND a marked model
+  opinion — options 1 and 3 together.** The session recommended against
+  option 3 alone. **1+3 is sound, and better than 1 alone, on one
+  structural condition: the opinion layer gets no citation privileges.**
+  Every regulatory citation in any output comes from the indicator
+  layer, which is bound to loaded authority text; the opinion layer
+  speaks in prose only and is separately labelled in the export's
+  provenance. A disclaimer does not cure a fabricated citation — a layer
+  that cannot emit one does. Not yet built.
+
+#### What this unit is: every figure now has an address, and every hole a name
+
+Two defects stood between the extractor and any of the five questions,
+**and both were silent.**
+
+**1. Rows had no identity.** The renderer emitted one line per non-blank
+row with nothing naming which row it was. A figure could be cited no
+more precisely than to its worksheet. Counting lines does not recover
+it, because blank rows are skipped, so the line count and the row
+number diverge by an amount that *changes down the sheet* — every
+citation wrong by a different offset. Rows now carry their true
+worksheet number and each sheet is headed by a column guide, so a value
+is citable as `CostVol!D14` and checkable in Excel.
+
+Measured, not assumed: `enumerate(iter_rows(), start=1)` **is** the
+worksheet row — `iter_rows` pads leading blank rows, verified on a sheet
+whose used range starts at `D10` — and tuple position 0 is always column
+A. `EmptyCell` has **no `.row` and no `.coordinate`**, so the cell
+objects could not have supplied either.
+
+**2. Uncached formulas were dropped, in exactly the case that matters.**
+`openpyxl` cannot evaluate formulas; under `data_only=True` a formula
+with no cached result and an empty cell both read `None`. The extractor
+warned only when a sheet rendered *entirely* blank — so a cost sheet
+with typed labour rows and formula totals produced **no warning at
+all**. Measured on a four-row sheet before the fix:
+
+```
+Category | Hours | Rate | Extended
+Sr Engineer | 1200 | 185.5
+Technician | 800 | 92.25
+TOTAL
+```
+
+**Every extended cost gone. The TOTAL row reduced to the word TOTAL.
+Nothing said so.** And because the renderer trims trailing blanks, the
+dropped total *shortened the row*, leaving four headers over three
+fields — so a model reads `185.5` as the extended cost.
+
+The fix is a second read of the same bytes with `data_only=False`,
+where a formula cell holds its formula string. There is no cheaper way:
+**the distinction is not in the data the first pass returns.** The cell
+is now rendered in position as `[=formula, no cached value]` — a marker,
+not a footnote, because a marker is non-empty and therefore survives the
+trailing trim and holds the column alignment. The warning names every
+coordinate, bounded at 50 with an exact count and an explicit "and N
+more".
+
+#### Decisions worth keeping
+
+- **A marker in position beats a warning in the metadata.** A warning
+  reaches the analyst; the *model* reasons over the section text. The
+  hole has to be visible where the number should have been.
+- **The false-positive direction is chosen.** A formula whose cached
+  result is genuinely empty is marked as uncached. One extra marker
+  beside a blank cell, against losing a proposal's totals in silence —
+  the same asymmetry `GatewayClient._looks_oversized` is built on.
+- **The second pass is best-effort and never fatal.** If the re-open
+  fails, `_open_formula_pass` returns `None`. The first pass already
+  succeeded, so losing the *diagnosis* must not cost the analyst the
+  *document*.
+- **The old all-blank warning is not dead code.** With detection
+  switched off it is the fallback, and a test pins that one path so a
+  future reader does not delete it as unreachable.
+
+#### Tests, and the fixture that had to forge a cache
+
+18 new tests. Nine mutants, **all red**: row prefix removed (5 red);
+numbered by rendered line rather than worksheet row (1 red — and that
+one test is the whole point of the file); column guide removed (2);
+marker dropped (5); second pass never opens (9); cached formulas marked
+too (2); `_column_letter` arithmetic broken past Z (6); trailing trim
+eats markers (17); warning count off by one (3). Control: **79 passed**.
+
+**`openpyxl` cannot write a formula cache**, so the cached-formula case
+— the one proving the marker never prints over a value that is really
+there — required rewriting `xl/worksheets/sheet1.xml` inside the
+archive. The member is addressed **by name**. `§8.1x` records the
+fixture that patched the first `PK\x03\x04` it found and hit an inner
+workbook, because an `.xlsx` is itself a zip; addressing by name is
+immune to that by construction.
+
+#### Still open
+
+`REQUEST_SANITY_LIMIT_CHARS` is now 4,000,000 (`§8.1z`), and this change
+*adds* characters — roughly 4–8 per rendered row for the number, plus
+one guide line per sheet, plus 27 per uncached formula cell. On a
+100k-row corpus that is material and was not measured against a real
+submission. The gateway's "1 million per session" remains unresolved and
+**cannot be settled from the container**: `getaddrinfo` for
+`proxy.fast.luna.nasa.gov` succeeds here and returns a Google Cloud
+address belonging to the agent proxy, which is not NASA, so a
+reachability test actively lies. One authenticated call from the
+operator's own workstation is the only thing that settles it — and under
+`gateway_client.py:435-444` that call is itself a gated, logged CUI
+egress event, so it is the operator's to make.
