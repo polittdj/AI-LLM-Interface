@@ -20,6 +20,7 @@ workbook's classification; per §2d this module logs nothing.
 
 from __future__ import annotations
 
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,37 @@ warning that matters.
 """
 
 
+UNCACHED_FORMULA_MARKER = "[=formula, no cached value]"
+"""Rendered in a cell's own position when a formula has no cached result.
+
+**A marker in position, not a footnote.** ``openpyxl`` cannot evaluate
+formulas; with ``data_only=True`` an uncached formula cell is
+indistinguishable from an empty one — both read ``None``. Dropping it
+does three things, and each is worse than the last: the value is lost;
+the *column* shifts left when the cell is trailing, so a four-column
+header sits above a three-column row; and nothing says either happened.
+
+Measured on a four-row cost sheet before this existed: two labour rows
+and a total rendered as ``Category | Hours | Rate | Extended`` followed
+by ``Sr Engineer | 1200 | 185.5`` — **every extended cost gone, the
+TOTAL row reduced to the word TOTAL, and no warning at all.** A model
+reading that will take the rate for the extended cost, and this tool's
+own chat surface promises the analyst that figures are computed rather
+than guessed.
+
+The marker is non-empty, so the trailing-blank trim below keeps it and
+the column alignment survives.
+"""
+
+FORMULA_COORDINATE_REPORT_LIMIT = 50
+"""Uncached-formula coordinates named individually in a warning.
+
+Bounded because a workbook can hold hundreds of thousands of them and a
+multi-megabyte warning is not a warning. The *count* is always exact and
+always stated; only the enumeration is cut, and the cut says so.
+"""
+
+
 def _require_openpyxl() -> Any:
     try:
         import openpyxl
@@ -71,6 +103,38 @@ def _require_openpyxl() -> Any:
             "installed in this runtime. Install it with: pip install openpyxl"
         ) from exc
     return openpyxl
+
+
+def _column_letter(index: int) -> str:
+    """A1-style column letter for a 0-based tuple position.
+
+    Local rather than ``openpyxl.utils.get_column_letter`` because this
+    module defers its ``openpyxl`` import to extraction time so the
+    package stays importable where the reader is absent, and a
+    module-level import of a utility would undo that.
+    """
+    letters = ""
+    number = index + 1
+    while number > 0:
+        number, remainder = divmod(number - 1, 26)
+        letters = chr(ord("A") + remainder) + letters
+    return letters
+
+
+def _is_formula(value: object) -> bool:
+    """Does this cell, read without ``data_only``, hold a formula?
+
+    A ``str`` beginning ``=`` is the ordinary representation. Anything
+    else — including an array-formula object on some ``openpyxl``
+    versions — is deliberately *not* treated as one, so the marker is
+    never printed over a value that is really there.
+
+    **The asymmetry is chosen.** A false positive prints one marker
+    beside a cell that was genuinely blank; a false negative loses a
+    proposal's totals in silence. The same reasoning governs
+    ``GatewayClient._looks_oversized``.
+    """
+    return isinstance(value, str) and value.startswith("=")
 
 
 def _cell_to_text(value: object) -> str:
@@ -91,9 +155,11 @@ class XlsxExtractor(DocumentExtractor):
         self,
         max_rows_per_sheet: int | None = DEFAULT_MAX_ROWS_PER_SHEET,
         max_columns: int | None = DEFAULT_MAX_COLUMNS,
+        detect_uncached_formulas: bool = True,
     ) -> None:
         self._max_rows = max_rows_per_sheet
         self._max_columns = max_columns
+        self._detect_uncached_formulas = detect_uncached_formulas
 
     def extract(self, path: Path) -> ExtractedDocument:
         openpyxl = _require_openpyxl()
@@ -108,6 +174,8 @@ class XlsxExtractor(DocumentExtractor):
                 f"{type(exc).__name__}."
             ) from exc
 
+        formula_workbook = self._open_formula_pass(openpyxl, path)
+
         sections: list[DocumentSection] = []
         warnings: list[str] = []
 
@@ -116,8 +184,14 @@ class XlsxExtractor(DocumentExtractor):
 
             for name in sheet_names:
                 sheet = workbook[name]
-                rendered, row_count, truncated, columns_lost = (
-                    self._render_sheet(sheet)
+                formula_sheet = (
+                    formula_workbook[name]
+                    if formula_workbook is not None
+                    and name in formula_workbook.sheetnames
+                    else None
+                )
+                rendered, row_count, truncated, columns_lost, uncached = (
+                    self._render_sheet(sheet, formula_sheet)
                 )
 
                 if truncated:
@@ -130,6 +204,20 @@ class XlsxExtractor(DocumentExtractor):
                         f"Sheet {name!r}: columns beyond the first "
                         f"{self._max_columns} held data and were NOT "
                         f"rendered into text."
+                    )
+                if uncached:
+                    shown = uncached[:FORMULA_COORDINATE_REPORT_LIMIT]
+                    more = len(uncached) - len(shown)
+                    tail = f", and {more} more" if more else ""
+                    warnings.append(
+                        f"Sheet {name!r}: {len(uncached)} formula cell(s) "
+                        f"have no cached result, so this tool does not know "
+                        f"their values — {', '.join(shown)}{tail}. They are "
+                        f"marked in position as "
+                        f"{UNCACHED_FORMULA_MARKER}. Open the workbook in "
+                        f"Excel and re-save it, then re-upload, to recover "
+                        f"them. Totals and extended costs are the cells most "
+                        f"often affected."
                     )
                 if not rendered.strip() and row_count:
                     warnings.append(
@@ -149,6 +237,8 @@ class XlsxExtractor(DocumentExtractor):
                 )
         finally:
             workbook.close()
+            if formula_workbook is not None:
+                formula_workbook.close()
 
         return ExtractedDocument(
             source_name=path.name,
@@ -162,20 +252,78 @@ class XlsxExtractor(DocumentExtractor):
             warnings=tuple(warnings),
         )
 
-    def _render_sheet(self, sheet: Any) -> tuple[str, int, bool, bool]:
-        """Render a worksheet.
+    def _open_formula_pass(self, openpyxl: Any, path: Path) -> Any:
+        """Open a second, un-evaluated view of the same workbook.
 
-        Returns ``(text, rows_seen, rows_truncated, columns_lost)``.
-        ``columns_lost`` is True only when a column past the cap held
-        something — see :data:`DEFAULT_MAX_COLUMNS` for why padding does
-        not count.
+        ``data_only=True`` hands back the cached result of a formula and
+        ``None`` when there is no cache — which is the same thing an
+        empty cell hands back. The two are only separable by reading the
+        file again *without* ``data_only``, where a formula cell holds
+        its formula string. There is no cheaper way: the distinction is
+        not in the data the first pass returns.
+
+        The cost is a second parse of the same bytes, which is why the
+        constructor can switch it off. It is on by default because the
+        failure it detects is silent and total, and a caller with a
+        reason to skip it is rarer than an analyst who needs their
+        totals.
+
+        Returns ``None`` rather than raising if the second open fails.
+        The first pass already succeeded, so the extraction is viable;
+        losing the *diagnosis* must not cost the analyst the document.
+        """
+        if not self._detect_uncached_formulas:
+            return None
+        try:
+            return openpyxl.load_workbook(
+                filename=str(path), read_only=True, data_only=False
+            )
+        except Exception:  # noqa: BLE001 - diagnosis is best-effort
+            return None
+
+    def _render_sheet(
+        self, sheet: Any, formula_sheet: Any = None
+    ) -> tuple[str, int, bool, bool, list[str]]:
+        """Render a worksheet as addressable text.
+
+        Returns ``(text, rows_seen, rows_truncated, columns_lost,
+        uncached)``. ``uncached`` holds the A1-style coordinates of
+        formula cells with no cached result, in reading order.
+
+        **Every rendered row carries its true worksheet row number**, so
+        a figure in the output can be cited as ``Sheet!D14`` and checked
+        in Excel. The number is the enumeration index, not a count of
+        rendered lines, because blank rows are skipped: a sheet whose
+        data starts at row 10 with three blank rows inside it would
+        otherwise have every citation off by a different amount, and a
+        wrong cell reference in a forensic document is worse than none.
+        Measured: ``iter_rows`` pads leading blank rows, so the index is
+        the worksheet row even when the used range starts at ``D10``,
+        and position 0 of each tuple is always column A.
         """
         lines: list[str] = []
         rows_seen = 0
         truncated = False
         columns_lost = False
+        uncached: list[str] = []
+        widest = 0
 
-        for row in sheet.iter_rows(values_only=True):
+        value_rows = sheet.iter_rows(values_only=True)
+        formula_rows = (
+            formula_sheet.iter_rows(values_only=True)
+            if formula_sheet is not None
+            else iter(())
+        )
+
+        for number, (row, formula_row) in enumerate(
+            zip_longest(value_rows, formula_rows, fillvalue=()), start=1
+        ):
+            if row is None:
+                # zip_longest padding past the value sheet's last row.
+                # Nothing to render; a formula sheet cannot be longer
+                # than the value sheet of the same file, but a defensive
+                # skip costs nothing and a crash here costs the upload.
+                continue
             rows_seen += 1
             if self._max_rows is not None and len(lines) >= self._max_rows:
                 truncated = True
@@ -188,11 +336,27 @@ class XlsxExtractor(DocumentExtractor):
                 ):
                     columns_lost = True
 
-            cells = [_cell_to_text(value) for value in row[: self._max_columns]]
+            visible = row[: self._max_columns]
+            cells: list[str] = []
+            for position, value in enumerate(visible):
+                text = _cell_to_text(value)
+                if not text:
+                    formula = (
+                        formula_row[position]
+                        if position < len(formula_row)
+                        else None
+                    )
+                    if _is_formula(formula):
+                        coordinate = f"{_column_letter(position)}{number}"
+                        uncached.append(coordinate)
+                        text = UNCACHED_FORMULA_MARKER
+                cells.append(text)
+
             while cells and not cells[-1]:
                 cells.pop()
             if cells:
-                lines.append(" | ".join(cells))
+                widest = max(widest, len(cells))
+                lines.append(f"{number}| " + " | ".join(cells))
 
         if truncated:
             lines.append(
@@ -200,7 +364,13 @@ class XlsxExtractor(DocumentExtractor):
                 f"not rendered]"
             )
 
-        return "\n".join(lines), rows_seen, truncated, columns_lost
+        if lines and widest:
+            # A column guide, laid out exactly like a data row so the
+            # positions line up by eye. Without it a reader can count
+            # pipes to find column D; with it they can read it off.
+            guide = "#| " + " | ".join(
+                _column_letter(index) for index in range(widest)
+            )
+            lines.insert(0, guide)
 
-
-__all__ = ["DEFAULT_MAX_COLUMNS", "DEFAULT_MAX_ROWS_PER_SHEET", "XlsxExtractor"]
+        return "\n".join(lines), rows_seen, truncated, columns_lost, uncached

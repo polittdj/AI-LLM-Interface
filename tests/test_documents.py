@@ -334,7 +334,15 @@ def test_xlsx_sheet_becomes_a_labelled_section(tmp_path: pathlib.Path):
 def test_xlsx_uncached_formulas_produce_an_actionable_warning(
     tmp_path: pathlib.Path,
 ):
-    """openpyxl cannot evaluate formulas; a never-opened workbook reads blank."""
+    """openpyxl cannot evaluate formulas; a never-opened workbook reads blank.
+
+    Strengthened 2026-09-22. This used to assert only that *some*
+    warning mentioning "cached results" appeared, which the all-blank
+    branch supplied. That branch fires only when a sheet renders
+    *entirely* empty, so it never saw the case that matters — a cost
+    sheet whose labour rows are typed and whose totals are formulas.
+    The warning now names the coordinates, so the assertion does too.
+    """
     import openpyxl
 
     workbook = openpyxl.Workbook()
@@ -346,7 +354,9 @@ def test_xlsx_uncached_formulas_produce_an_actionable_warning(
     workbook.save(path)
 
     doc = XlsxExtractor().extract(path)
-    assert any("cached results" in w for w in doc.warnings)
+    warning = next(w for w in doc.warnings if "no cached result" in w)
+    assert "A1" in warning and "A2" in warning
+    assert "2 formula cell(s)" in warning
 
 
 def test_xlsx_row_limit_is_announced(tmp_path: pathlib.Path):

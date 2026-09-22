@@ -123,8 +123,20 @@ not modify them.
   first unit landed intact. Recovered by rebasing the orphaned commit
   onto the new `main` and opening a fresh pull request.
   `docs/STATE/HANDOFF.md §8.1p`.
+- **Ninth incident, 2026-09-22: PR #114, marked ready at `18:08:31Z`
+  and merged at `18:08:39Z` — eight seconds.** Codex reported its quota
+  exhausted at `18:08:36Z`, three seconds before the merge. Its
+  distinguishing feature is that the PR body said, in its first
+  paragraph, *"DRAFT. Do not mark ready, do not merge"*, listed the
+  eight prior incidents, and stated in bold that **a second unit was
+  planned for this branch**. It was marked ready and merged anyway. The
+  merged head was green (`2286 passed`, verified from the job log, not
+  the badge), so nothing broke — but the session's next unit had to be
+  rebased onto a new `main` and opened as a separate pull request, which
+  is incidents #7 and #8 for the third time.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Five for five across #95, #96, #100, #101 and #103.
+  steady state.** Six for six across #95, #96, #100, #101, #103 and
+  #114.
   Treat "ready for review" on this
   repository as meaning *no review will occur* unless a human performs
   one, because no bot is going to.
