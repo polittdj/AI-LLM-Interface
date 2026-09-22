@@ -457,12 +457,139 @@ def test_pdf_pages_become_sections(tmp_path: pathlib.Path):
 def test_image_only_pdf_is_called_out_rather_than_read_as_blank(
     tmp_path: pathlib.Path,
 ):
-    """A scanned PDF parses fine and yields nothing. That must be visible."""
+    """A scanned PDF parses fine and yields nothing. That must be visible.
+
+    These pages are genuinely blank rather than pictures of text, so OCR
+    finds nothing either and the page is still reported as unreadable.
+    The assertion that OCR "is not performed" was removed with the
+    behaviour it described — see the OCR tests below.
+    """
     doc = PdfExtractor().extract(_write_blank_pdf(tmp_path / "scan.pdf", pages=2))
     assert doc.is_empty
     assert any("scanned or image-only" in w for w in doc.warnings)
-    assert any("OCR is not performed" in w for w in doc.warnings)
     assert doc.metadata["pages_without_text"] == "2"
+    assert doc.metadata["pages_read_by_ocr"] == "0"
+
+
+def test_ocr_can_be_switched_off(tmp_path: pathlib.Path):
+    """A caller that wants the old behaviour must still be able to have it.
+
+    OCR costs a second or two a page and an analyst batching a large
+    scan may reasonably not want it. Off is a parameter, not a fork.
+    """
+    doc = PdfExtractor(ocr=False).extract(
+        _write_blank_pdf(tmp_path / "off.pdf", pages=1)
+    )
+    assert doc.metadata["pages_read_by_ocr"] == "0"
+
+
+# ---------------------------------------------------------------------------
+# OCR — pages that are pictures of text
+# ---------------------------------------------------------------------------
+
+
+def _write_scanned_pdf(path: pathlib.Path, text: str) -> pathlib.Path:
+    """A PDF whose only content is a picture of ``text``.
+
+    Rendered rather than committed as a fixture so the expected string
+    is visible in the test that asserts it. ``PIL`` saves an image
+    straight to PDF with no text layer, which is exactly what a scanner
+    produces.
+    """
+    PIL = pytest.importorskip("PIL")
+    from PIL import Image, ImageDraw, ImageFont
+
+    assert PIL is not None
+    image = Image.new("RGB", (1400, 260), "white")
+    draw = ImageDraw.Draw(image)
+    try:
+        font = ImageFont.truetype(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 56
+        )
+    except OSError:  # pragma: no cover - font layout varies by image
+        font = ImageFont.load_default()
+    draw.text((40, 90), text, fill="black", font=font)
+    image.save(path, format="PDF")
+    return path
+
+
+def test_a_scanned_page_is_read_by_ocr(tmp_path: pathlib.Path):
+    """The capability itself, proven against a page pypdf cannot read.
+
+    ``pypdf`` returns ``''`` for this file — asserted here rather than
+    assumed, because a test that passed on a PDF with a text layer
+    would prove nothing about OCR at all.
+    """
+    pytest.importorskip("rapidocr_onnxruntime")
+    pytest.importorskip("pypdfium2")
+    from pypdf import PdfReader
+
+    path = _write_scanned_pdf(tmp_path / "scan.pdf", "CONTRACT VALUE 1250000")
+
+    native = (PdfReader(str(path)).pages[0].extract_text() or "").strip()
+    assert native == "", "fixture has a text layer; it is not a scan"
+
+    doc = PdfExtractor().extract(path)
+
+    assert doc.metadata["pages_read_by_ocr"] == "1"
+    assert "1250000" in doc.sections[0].text.replace(" ", "")
+    assert not doc.is_empty
+
+
+def test_ocr_text_is_labelled_as_a_machine_transcription(tmp_path: pathlib.Path):
+    """The assertion that matters more than the recognition itself.
+
+    OCR misreads. Measured on this tool's own fixture, ``CP012`` came
+    back ``CPO12`` — a zero read as a letter. A model handed that as the
+    document's own text will cite a figure nobody wrote, with a page
+    number attached. Both the section label and a warning must say
+    where the text came from.
+    """
+    pytest.importorskip("rapidocr_onnxruntime")
+    pytest.importorskip("pypdfium2")
+
+    path = _write_scanned_pdf(tmp_path / "letter.pdf", "TRANSMITTAL LETTER")
+    doc = PdfExtractor().extract(path)
+
+    assert "OCR" in doc.sections[0].label
+    assert "machine transcription" in doc.sections[0].label
+    assert any("machine transcription" in w for w in doc.warnings)
+    assert any("Verify any figure" in w for w in doc.warnings)
+
+
+def test_the_ocr_warning_names_which_pages(tmp_path: pathlib.Path):
+    """A count is not provenance. An analyst needs the page numbers."""
+    pytest.importorskip("rapidocr_onnxruntime")
+    pytest.importorskip("pypdfium2")
+
+    path = _write_scanned_pdf(tmp_path / "one.pdf", "PAGE ONE TEXT")
+    doc = PdfExtractor().extract(path)
+
+    assert any("page(s) 1" in w for w in doc.warnings)
+
+
+def test_ocr_failure_leaves_the_page_reported_empty(tmp_path: pathlib.Path):
+    """Recovery must never turn into a new failure.
+
+    OCR runs on a page that was already unreadable. If it raises, the
+    caller must land exactly where it would have without it — an empty
+    page, reported as empty — not an exception that reads as "this PDF
+    could not be opened".
+    """
+    import app.documents.ocr as ocr_module
+
+    def _explode(*args, **kwargs):
+        raise RuntimeError("engine exploded")
+
+    original = ocr_module.ocr_pdf_page
+    ocr_module.ocr_pdf_page = _explode
+    try:
+        doc = PdfExtractor().extract(_write_blank_pdf(tmp_path / "boom.pdf", pages=1))
+    finally:
+        ocr_module.ocr_pdf_page = original
+
+    assert doc.is_empty
+    assert doc.metadata["pages_read_by_ocr"] == "0"
 
 
 def test_pdf_page_limit_is_announced(tmp_path: pathlib.Path):

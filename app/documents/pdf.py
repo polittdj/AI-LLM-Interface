@@ -16,7 +16,8 @@ Two behaviours matter more than the extraction itself:
   transparently. A PDF that genuinely needs a password fails with a
   message saying so rather than an opaque parse error.
 
-OCR is deliberately not attempted. Tesseract needs a system install,
+OCR **is** attempted, as of 2026-09-22. This paragraph used to say it
+was deliberately not, because Tesseract needs a system install,
 which the target workstation cannot perform without local administrator
 rights (``CLAUDE.md §1``), so promising OCR here would produce a feature
 that fails only on the machine that matters.
@@ -67,8 +68,38 @@ class PdfExtractor(DocumentExtractor):
     extensions = (".pdf",)
     kind = "pdf"
 
-    def __init__(self, max_pages: int | None = DEFAULT_MAX_PAGES) -> None:
+    def __init__(
+        self,
+        max_pages: int | None = DEFAULT_MAX_PAGES,
+        *,
+        ocr: bool = True,
+    ) -> None:
         self._max_pages = max_pages
+        self._ocr = ocr
+
+    def _try_ocr(self, path: Path, index: int):  # noqa: ANN202 - OcrResult | None
+        """Read one page image, or return None and say nothing.
+
+        Returning None rather than raising is deliberate: OCR is a
+        best-effort recovery of a page that was already unreadable, so
+        a failure here must leave the caller exactly where it was — with
+        an empty page it reports as empty. An exception would turn "one
+        page is a photo" into "this PDF could not be opened".
+        """
+        if not self._ocr:
+            return None
+
+        from app.documents.ocr import ocr_available, ocr_pdf_page
+
+        if not ocr_available():
+            return None
+
+        try:
+            result = ocr_pdf_page(path, index)
+        except Exception:  # noqa: BLE001 - recovery must not become a failure
+            return None
+
+        return result if result.text.strip() else None
 
     def extract(self, path: Path) -> ExtractedDocument:
         pypdf = _require_pypdf()
@@ -112,6 +143,8 @@ class PdfExtractor(DocumentExtractor):
 
         sections: list[DocumentSection] = []
         empty_pages = 0
+        ocr_pages: list[int] = []
+        ocr_confidences: list[float] = []
 
         page_limit = (
             total_pages
@@ -130,10 +163,28 @@ class PdfExtractor(DocumentExtractor):
                 )
                 continue
 
-            if not text.strip():
-                empty_pages += 1
+            if text.strip():
+                sections.append(DocumentSection(label=f"Page {number}", text=text))
+                continue
 
-            sections.append(DocumentSection(label=f"Page {number}", text=text))
+            # No text layer. Before this page is written off as an image,
+            # try to read it — but never quietly, and never as though the
+            # result were the page's own text.
+            recovered = self._try_ocr(path, index)
+            if recovered is None:
+                empty_pages += 1
+                sections.append(DocumentSection(label=f"Page {number}", text=text))
+                continue
+
+            ocr_pages.append(number)
+            if recovered.confidence is not None:
+                ocr_confidences.append(recovered.confidence)
+            sections.append(
+                DocumentSection(
+                    label=f"Page {number} (OCR — machine transcription)",
+                    text=recovered.text,
+                )
+            )
 
         if self._max_pages is not None and total_pages > self._max_pages:
             warnings.append(
@@ -141,17 +192,38 @@ class PdfExtractor(DocumentExtractor):
                 f"were extracted."
             )
 
+        if ocr_pages:
+            # Stated every time, at the top of the warning list, because
+            # this is the one diagnostic an analyst must not skim. A
+            # figure recovered by OCR is a guess about pixels: measured
+            # on this tool's own fixture, "CP012" came back "CPO12".
+            # Quoting it as the document's own text is how a citation
+            # ends up attached to a number nobody wrote.
+            average = (
+                f", mean confidence {sum(ocr_confidences) / len(ocr_confidences):.2f}"
+                if ocr_confidences
+                else ""
+            )
+            warnings.append(
+                f"{len(ocr_pages)} page(s) of {path.name} carried no text "
+                f"layer and were read by OCR{average}: "
+                f"page(s) {', '.join(str(n) for n in ocr_pages)}. "
+                f"OCR output is a machine transcription, not the document's "
+                f"own text — it misreads digits and punctuation. Verify any "
+                f"figure taken from those pages against the original."
+            )
+
         if sections and empty_pages == len(sections):
             warnings.append(
                 f"{path.name} has no extractable text on any of its "
                 f"{len(sections)} page(s). This is the signature of a scanned "
-                f"or image-only PDF. OCR is not performed; supply a "
-                f"text-bearing copy."
+                f"or image-only PDF, and OCR did not recover anything either "
+                f"— check that the scan is legible and the right way up."
             )
         elif empty_pages:
             warnings.append(
                 f"{empty_pages} of {len(sections)} page(s) had no extractable "
-                f"text and may be images."
+                f"text and were not recovered by OCR."
             )
 
         return ExtractedDocument(
@@ -162,6 +234,7 @@ class PdfExtractor(DocumentExtractor):
                 "page_count": str(total_pages),
                 "pages_extracted": str(len(sections)),
                 "pages_without_text": str(empty_pages),
+                "pages_read_by_ocr": str(len(ocr_pages)),
             },
             warnings=tuple(warnings),
         )

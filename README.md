@@ -86,6 +86,26 @@ Readable as a chat attachment or a project document, today:
 **Excel and PDF are the focus.** The other three work and are tested;
 they are simply not where the effort is going right now.
 
+**Scanned pages are read too.** A PDF page with no text layer — a
+signed transmittal, a faxed letter — is rasterised and put through OCR
+rather than reported as blank. It needs no Tesseract, no poppler and no
+administrator rights: both dependencies are ordinary pip wheels whose
+models run on your CPU, so nothing is sent anywhere.
+
+**One version constraint, stated plainly:** the recognition engine
+publishes no wheel for **Python 3.13** — its newest release declares
+`Requires-Python <3.13`. On 3.13 there is nothing to install, OCR is
+unavailable, and a scanned page is reported unreadable as before. Run
+Python 3.11 or 3.12 if you need OCR.
+
+**OCR output is labelled, always.** The section reads
+`Page 4 (OCR — machine transcription)` and a warning names the pages
+and asks you to verify figures against the original. This is not
+boilerplate: on this project's own test fixture OCR read `CP012` as
+`CPO12`, a zero as a letter. A recognised figure is a guess about
+pixels, and a guess quoted with a page number is worse than an
+unreadable page.
+
 **Documents are read whole.** There is no row, column, page or slide
 cap — a workbook with fifty thousand rows and two hundred columns is
 extracted in full, and so is the prompt built from it. Earlier builds
