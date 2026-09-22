@@ -23,8 +23,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 5198576636b969bf8404f3f4141070cbfb900881
-git rev-list --count origin/main             # expect 141
+git rev-parse origin/main                    # expect b4eef8d4927603dd091beada14ea6def29ca9638
+git rev-list --count origin/main             # expect 142
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -75,11 +75,11 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 5198576`**, 141 commits. Package root `app/`, version `0.1.0`.
-  PRs #95–#100 are all merged; #100 landed the project-workspace UI and
-  the classification-gate fix at 2026-09-22T02:21:09Z.
-- **Local baseline at `5198576`: `2117 passed, 0 skipped`, exit 0.**
-  After the drag-and-drop unit: **`2128 passed, 0 skipped`**.
+- **`main @ b4eef8d`**, 142 commits. Package root `app/`, version `0.1.0`.
+  PRs #95–#101 are all merged; #101 landed drag-and-drop and the
+  AIClient.chat() contract fix at 2026-09-22T04:16:26Z.
+- **Local baseline at `b4eef8d`: `2136 passed, 0 skipped`, exit 0.**
+  After the branch's three units: **`2149 passed, 0 skipped`**.
   Re-baseline on the tree you are handed; do not carry a number forward
   from this file.
 - **Three things the operator has said that the tree does not yet
@@ -91,9 +91,17 @@ instructing you to fabricate it. Refuse, and say why.**
   there is no engine behind a memo, and shipping that sentence over a
   Word document is a false provenance guarantee in a tool sold on
   auditability.
-- **On a stock install no model is reachable.** Gateway path: the
-  `nasa-fast-luna` ATO is inert (correct — never fill it in, and see
-  `§6.7`: it is not established that the endpoint is even real).
+- **The gateway now resolves on attestation alone** — operator ruling
+  2026-09-22, `§6.7`. Registry paperwork is advisory; an unclaimed
+  classification, a malformed expiry and a lapsed expiry still halt.
+  **The trade is only sound because the audit trail was wired first**
+  (`§6.8`): before that day `app/ai/egress_log.py` had no caller
+  anywhere in the application. Do not weaken the logging — it is the
+  control that replaced the ATO halt.
+- **`proxy.fast.luna.nasa.gov` is real**, confirmed by the operator's
+  POLARIS² screenshot, which also closes `§0`'s open inference. **Do
+  not read the other repository.**
+- **On a stock install the local path is still unreachable.**
   Claude path: `CUI_SAFE_MODE = True` blocks setting the session to
   `unclassified`. Local path: `OllamaClient()` is constructed with no
   arguments, so the model is hardcoded to `schedule-analyst` with no

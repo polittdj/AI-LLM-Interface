@@ -93,7 +93,7 @@ not modify them.
   `cui-compliance-constraints §6`; it does not evade them.
 - Auto-merge is disabled at the repo level (confirmed by user
   settings check). Every Claude Code PR opens as **DRAFT**.
-- **Six impulse-merge incidents are recorded**: Sessions 2, 6, 17/18,
+- **Seven impulse-merge incidents are recorded**: Sessions 2, 6, 17/18,
   two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and merged at
   `19:40:07Z` (three seconds); and PR #96, marked ready at `20:15:41Z`
   and merged at `20:15:46Z` (five seconds) — and **PR #100 on
@@ -104,8 +104,18 @@ not modify them.
   prescribed the remedy below. PR #100 was the pull request whose own
   body reported incident #5 and the unapplied control — and it was
   merged in seven seconds anyway.**
+- **Seventh incident, 2026-09-22: PR #101, marked ready at `04:16:20Z`
+  and merged at `04:16:26Z` — six seconds.** Codex again reported its
+  quota exhausted, at `04:16:25Z`, one second before the merge. Its
+  distinguishing feature is what the speed cost rather than what it
+  risked: a further commit was in flight, so the merge took the PR at
+  the head it happened to hold, the branch was closed under the session
+  still working on it, and that work had to be replayed onto a new base
+  and reopened as a separate pull request. Nothing broke — the merged
+  head was green and `main` stayed green — but roughly fifteen minutes
+  of a session's output was orphaned by six seconds of haste.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Three for three. Treat "ready for review" on this
+  steady state.** Four for four across #95, #96, #100 and #101. Treat "ready for review" on this
   repository as meaning *no review will occur* unless a human performs
   one, because no bot is going to.
 - The former mitigation — *do not open the PR tab in a browser before
@@ -123,8 +133,8 @@ not modify them.
   the ruleset exists, the paragraph above describes an intention rather
   than a control, and a session reading it should not assume `main` is
   guarded.
-- **Still not enabled as of 2026-09-22T02:21Z, when incident #6
-  occurred.** Two incidents have now happened *after* the ruling that
+- **Still not enabled as of 2026-09-22T04:16Z, when incident #7
+  occurred.** Three incidents have now happened *after* the ruling that
   was supposed to prevent them. The ruling is eleven months of good
   intentions and zero enforcement; the gap between "recorded remedy"
   and "applied control" is the whole finding. A session must not cite

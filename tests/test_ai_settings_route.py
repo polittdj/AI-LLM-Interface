@@ -253,7 +253,15 @@ def test_forget_drops_credentials_and_revokes_attestation(client: FlaskClient):
 def test_connection_test_runs_the_full_gate_before_any_request(
     client: FlaskClient, monkeypatch
 ):
-    """A test path that skipped accreditation would be the one real hole."""
+    """A test path that skipped accreditation would be the one real hole.
+
+    The refusal is now provoked by a classification the registry entry
+    does not claim. It used to rely on the entry's UNVERIFIED paperwork
+    refusing, which after the 2026-09-22 ruling it does not — left
+    alone this test would have kept passing against a gate it no longer
+    exercised. The guarantee is unchanged: nothing reaches the network
+    until the gate has passed.
+    """
     called = False
 
     def _tripwire(self):
@@ -267,11 +275,47 @@ def test_connection_test_runs_the_full_gate_before_any_request(
 
     _select(client)
     client.post("/ai-settings", json={"api_key": SECRET, "operator_attested": True})
+    with client.session_transaction() as flask_session:
+        flask_session["classification"] = "secret"
 
     response = client.post("/ai-settings/test")
     assert response.status_code == 409
     assert response.get_json()["error"] == "gate_refused"
     assert not called, "the gateway was contacted before the gate passed"
+
+
+def test_connection_test_reaches_the_catalog_once_the_gate_passes(
+    client: FlaskClient, monkeypatch
+):
+    """The other half, and the point of the 2026-09-22 ruling.
+
+    Attestation plus a well-formed key is now sufficient for the
+    shipped entry, whose accreditation paperwork is still UNVERIFIED.
+    Without this test the change would be asserted only by the absence
+    of a refusal, which is not the same as the model catalog actually
+    being fetched.
+    """
+    called = False
+
+    def _catalog(self):
+        nonlocal called
+        called = True
+        return ("claude-opus-5-itar", "gpt-5.6-sol-itar")
+
+    monkeypatch.setattr(
+        "app.ai.gateway_client.GatewayClient.list_models", _catalog
+    )
+
+    _select(client)
+    client.post("/ai-settings", json={"api_key": SECRET, "operator_attested": True})
+
+    response = client.post("/ai-settings/test")
+    assert response.status_code == 200, response.get_json()
+    assert called, "the gate passed but the catalog was never fetched"
+    assert response.get_json()["models"] == [
+        "claude-opus-5-itar",
+        "gpt-5.6-sol-itar",
+    ]
 
 
 def test_connection_test_refuses_without_attestation(client: FlaskClient):

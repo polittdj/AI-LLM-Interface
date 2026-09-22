@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 5198576636b969bf8404f3f4141070cbfb900881
-git rev-list --count origin/main          # expect: 141
+git rev-parse origin/main                 # expect: b4eef8d4927603dd091beada14ea6def29ca9638
+git rev-list --count origin/main          # expect: 142
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -142,15 +142,15 @@ the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `5198576` | `git rev-parse origin/main` |
-| Commits on `main` | 141 | `git rev-list --count origin/main` |
+| Default branch head | `b4eef8d` | `git rev-parse origin/main` |
+| Commits on `main` | 142 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 100 (all merged) | `list_pull_requests state=all` |
+| Highest PR number | 101 (all merged) | `list_pull_requests state=all` |
 
 `main @ 5198576` is `feat(projects): project workspace UI, and gate the
 send path on it (#100)`, merged 2026-09-22T02:21:09Z. The commit before
@@ -395,12 +395,13 @@ hook's install fails it says so in the session context and points here,
 and you need to recognise Trap 2's signature rather than read four PDF
 failures as damage you caused.
 
-### Verified local baseline at `5198576`
+### Verified local baseline at `b4eef8d`
 
 | Measurement | Value |
 |---|---|
-| **Pristine tree at `5198576`** | **`2117 passed, 0 skipped` — exit 0, 28.65 s** |
-| After §8.1j + §8.1l (branch, unmerged) | `2136 passed, 0 skipped` |
+| **Pristine tree at `b4eef8d`** | **`2136 passed, 0 skipped` — exit 0** |
+| With §8.1m on the branch | `2149 passed, 0 skipped` |
+| Earlier: `5198576` | `2117 passed, 0 skipped` |
 | Earlier: `2029fc3` | `2063 passed, 0 skipped` |
 | Earlier: `72eafcc` | `2006 passed, 0 skipped` |
 | Earlier: `8bf8ae4` | `1994 passed, 6 skipped` |
@@ -778,14 +779,44 @@ all three at once by design. **These are the operator's to supply and
 must never be filled in by a session** — the file's own comment says
 shipping an entry does not accredit it.
 
-**UNVERIFIED — raised with the operator 2026-09-22, not yet answered:**
-whether `https://proxy.fast.luna.nasa.gov` is a real endpoint at all.
-Nothing in this repository establishes that it is, and an entry with
-`UNVERIFIED` in all three accreditation fields is indistinguishable
-from a worked example. If it is a placeholder from an earlier session,
-transcribing an ATO against it would write a fabricated accreditation
-into the version-controlled history of a forensic tool — the precise
-failure `§0` exists to catch. **Do not resolve this by inference.**
+**RESOLVED 2026-09-22 — the endpoint is real.** The operator supplied a
+screenshot of **POLARIS² BUILD 1.0.283** running on `127.0.0.1:8321`,
+whose AI Settings page states that `https://proxy.fast.luna.nasa.gov`
+*"is reachable and serving its approved model catalog"* and shows that
+catalog populated: `claude-opus-5-itar`, `claude-sonnet-4.5-thinking-itar`,
+`gpt-5.6-sol-itar`, `gemini-3.1-flash-image-itar` and some twenty more,
+every one ITAR-suffixed. That is measurement, not inference, and it
+retires the question this paragraph used to ask.
+
+**It also closes `§0`.** `POLARIS²` and `version 1.0.284` sit on this
+repository's do-not-re-chase list because a 2026-09-21 kickoff named
+them and they were measured absent here. `§0` inferred they belonged to
+`Schedule-Manipulation-Analysis-Tool-Experiment` and said plainly that
+this was *"inference from the `accd2df` match, not measurement."*
+**The operator has now shown POLARIS² running on their own machine at
+build 1.0.283 — one behind the 1.0.284 the kickoff named.** The
+cross-contamination theory is confirmed by direct observation. Nothing
+was hallucinated; context from one of the owner's repositories reached
+a session working in another. The standing instruction is unchanged:
+**do not go looking in that repository.** A screenshot the operator
+chose to share is not licence to read the tree.
+
+**What POLARIS² does differently, and the ruling it produced.**
+POLARIS² reaches the same endpoint with the same ITAR data on the same
+laptop, gated on operator attestation plus an append-only transaction
+log — no ATO recorded in a registry. This tool additionally required
+`ato_reference`, `approving_authority` and `accreditation_expires`, and
+the result was a tool that could not reach any model at all while the
+operator used a different one of their own for the same work.
+
+**Operator ruling 2026-09-22: match POLARIS² — attestation plus log.**
+See `§6.8` for the condition that made it safe to apply, and
+`app.ai.gateway_registry.ApprovedGateway.advisory_problems` for the
+reasoning in the code. What still halts is unchanged and is not
+paperwork: a classification the entry does not claim, a malformed
+expiry, and an expiry that has lapsed. No attestation can cure those —
+an analyst cannot assert an endpoint into covering a classification its
+own registry entry excludes.
 
 **Ollama was left in place.** The operator said they do not want to
 *use* it; removing it would change the `§2b` compliance default, which
@@ -793,6 +824,50 @@ is a separate decision. It remains the no-gateway fallback. Its model
 name is still hardcoded to `schedule-analyst` with no override
 (`§7` row 5d), which is why the local path 404s on a stock install —
 the operator's daemon holds eight models and none carries that name.
+
+### 6.8 The audit trail had no caller — FIXED 2026-09-22
+
+**The condition on §6.7's ruling, and it was not a formality.** The
+operator traded the registry's ATO halt for "attestation plus an
+append-only log". Measured at the moment of that decision:
+
+| Claimed control | Reality |
+|---|---|
+| `EgressLog.attach_sink` writes JSONL | exists; **zero callers in `app/`** |
+| `record_refusal` — *"the most interesting line in the file"* | exported; **never called** |
+| `GatewayClient` records transmissions | only when passed `egress=`; **`router.py` passed nothing** |
+
+So `app/ai/egress_log.py` — append-only, content-free by construction,
+extensively tested — **was never reached by any code path.** The tool
+logged nothing, and what it would have logged died with the process.
+
+Downgrading the ATO halt without wiring this would have removed a hard
+control and replaced it with a module that does not run. The log was
+therefore wired **first**, and the gate loosened second:
+
+* `egress_log_path()` resolves `EGRESS_LOG_PATH`, defaulting under the
+  system temp directory — the same opt-in-persistence posture as
+  `PROJECT_ROOT`, and never inside the repository so the trail cannot
+  be committed. Per `CLAUDE.md §1` the operator's chosen path must be
+  outside OneDrive: the records hold no content, but a synced trail
+  still replicates evidence of CUI activity to cloud storage.
+* `default_log()` attaches that sink on first use. An unwritable
+  location does not prevent startup, and `sink_paths()` reports empty
+  so a surface can say the trail is memory-only rather than imply it
+  survives.
+* `select_client` records every refusal — at the gate, not at the call
+  sites, because a trail depending on each caller has gaps exactly
+  where somebody was in a hurry — and threads the context into
+  `GatewayClient` so successes are recorded too.
+* `/ai-settings/test` records its own refusals and carries a context.
+
+`tests/test_ai_egress_wiring.py` covers it, and one test there exists
+because of `§6.6`: every other test in the file hands `select_client` a
+context it built itself, which proves the gate records *when given one*
+and says nothing about whether the application ever gives it one.
+`test_the_chat_route_supplies_a_context_not_just_the_gate` goes through
+the real route with nothing substituted. Mutation-tested — delete the
+route's `egress=` argument and that test alone fails.
 
 ---
 
@@ -1318,6 +1393,79 @@ wait that passed before the work started, §8.1j's assertion that passed
 before the code existed, and now a stub that passed because it was
 better than production. **Mutation-test anything load-bearing.** It
 cost about ninety seconds each time and caught two of the three.
+
+### 8.1m Session of 2026-09-22 — the gateway ruling, and the log it was traded for
+
+Same branch and session as §8.1j/§8.1l. Baseline `2117` at `5198576`;
+after all three units **`2149 passed, 0 skipped`**, exit 0, `ruff`
+clean, `node --check` clean.
+
+**§0 is closed by observation.** The operator screenshotted POLARIS²
+build 1.0.283 running on their own machine. POLARIS² and version
+1.0.284 were on the do-not-re-chase list as identifiers measured absent
+here; §0 could only infer they belonged to the other repository. They
+do. See §6.7. **Do not read that repository** — a screenshot the
+operator chose to share is not licence to clone the tree.
+
+**The ruling.** Registry paperwork (`ato_reference`,
+`approving_authority`, missing expiry) downgraded from halt to
+advisory; attestation plus the audit trail now gates. What still halts:
+an unclaimed classification, a malformed expiry, a lapsed one. §6.7.
+
+**The condition.** There was no audit trail. `egress_log.py` had no
+caller anywhere in the application — §6.8. It was wired first and the
+gate loosened second, in that order, because the alternative was
+trading a hard control for a module that does not run.
+
+**Six tests asserted the old contract and failed.** They were
+**rewritten, not removed**, each re-expressing its guarantee against
+the new contract. Two are worth naming:
+`test_router_does_not_fall_back_to_ollama_when_the_gateway_is_rejected`
+and `test_connection_test_runs_the_full_gate_before_any_request` both
+relied on the shipped entry's UNVERIFIED paperwork to produce their
+refusal. Left alone they would have **kept passing while exercising
+nothing** — the no-fallback and no-bypass guarantees would have
+silently stopped being tested. Both now trigger on a blocking reason (a
+classification the entry does not claim), and each gained a positive
+counterpart asserting the ruling itself.
+
+**That is a fourth instance of one family**, after §8.1i's wait that
+passed before the work started, §8.1j's assertion that passed before
+the code existed, and §8.1l's stub that was better than production.
+Here: **a test that keeps passing after the condition it depended on is
+gone.** When a contract changes, the tests that go red are the
+fortunate ones. The dangerous ones are those that stay green.
+
+### 8.1n Impulse-merge incident #7 — PR #101, and what six seconds cost
+
+**Marked ready `04:16:20Z`, merged `04:16:26Z`.** Codex reported its
+quota exhausted at `04:16:25Z` — one second before the merge, and the
+fourth consecutive time across #95, #96, #100 and #101.
+
+**What distinguishes this one is not the risk, it is the waste.** The
+merged head (`007b150`) was green and `main` stayed green, so nothing
+broke. But a third commit was in flight. The merge took the PR at
+whatever head it held, closed the branch under a session still working
+on it, and the gateway/egress work — about fifteen minutes of output —
+was left orphaned on a branch whose pull request no longer existed. It
+had to be replayed onto the new base and reopened as a separate PR.
+
+The mechanical lesson, which is the useful part: **a squash merge takes
+the head at that instant, not the head you last looked at.** The
+session recovered it correctly, per the harness rule for a
+already-merged branch — restart from `origin/main`, keep the unmerged
+commit, cherry-pick rather than rebase (a rebase would have tried to
+replay two commits already squashed into the base). Nothing was lost.
+It simply did not need to happen.
+
+Also recorded: the session initially misread this as a merge performed
+*before CI ran on the head commit*, because the PR's check runs pointed
+at `007b150` while a workflow run for `78bebc0` existed with a later
+timestamp. Reading the Actions timeline properly showed run 395
+(`78bebc0`, `04:28:06Z`) was created **after** the merge — the push
+came after, not the CI. **The check-run list was right and the first
+reading of it was wrong;** verifying against the workflow timeline
+rather than the PR's check summary is what corrected it.
 
 ### 8.1h Counts in this file are provisional
 
