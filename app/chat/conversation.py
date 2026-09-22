@@ -41,6 +41,28 @@ from enum import StrEnum
 
 from app.documents.base import ExtractedDocument
 
+NO_RETRIEVAL_MATCH_DECLARATION = (
+    "[This conversation has a project workspace selected, but retrieval "
+    "matched no passage in it to this message, so no workspace material "
+    "is shown. This does not mean the workspace is irrelevant — "
+    "retrieval is lexical and an exhibit phrased differently from the "
+    "question will not match. Answer only from what is shown, and say "
+    "that the workspace was not consulted if it would have mattered.]"
+)
+"""Said when retrieval found nothing, wherever that is discovered.
+
+**One definition, two call sites, on purpose.** The declaration fires
+here when the workspace provider returns nothing at all, and inside
+:func:`app.projects.retrieval.render_context` when retrieval matched
+nothing but the workspace still has something to say — cost-element
+coverage, or a document that yielded no text. Two copies of this
+sentence would drift, and ``HANDOFF.md §8.1o`` records what that costs.
+
+``§8.1v`` is why it exists at all: a workspace that matched nothing
+used to be omitted in silence, and the model answered as though the
+workspace had been consulted and found empty.
+"""
+
 DEFAULT_ATTACHMENT_BUDGET_CHARS: int | None = None
 """Characters of attached-document text sent to the model. ``None`` is
 unlimited.
@@ -331,18 +353,7 @@ class Conversation:
                     wire.append(
                         {
                             "role": str(Role.SYSTEM),
-                            "content": (
-                                "[This conversation has a project workspace "
-                                "selected, but retrieval matched no passage "
-                                "in it to this message, so no workspace "
-                                "material is shown. This does not mean the "
-                                "workspace is irrelevant — retrieval is "
-                                "lexical and an exhibit phrased differently "
-                                "from the question will not match. Answer "
-                                "only from what is shown, and say that the "
-                                "workspace was not consulted if it would "
-                                "have mattered.]"
-                            ),
+                            "content": NO_RETRIEVAL_MATCH_DECLARATION,
                         }
                     )
             else:
