@@ -2,7 +2,9 @@
 
 > **Written 2026-09-21 against `main @ a9c6edf`; refreshed the same day
 > against `1924cb5`, `5a27665` and `8bf8ae4`, then against
-> `main @ 72eafccc4272fec700c16d118cea9ca11535b191`.**
+> `main @ 72eafccc4272fec700c16d118cea9ca11535b191`; refreshed
+> 2026-09-22 against `main @ 2029fc3`, in the commit that added the
+> project workspace UI.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -20,13 +22,22 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect e7b3a24e3c85a6a9d73f2ddc7d34953c26a648bb
-git rev-list --count origin/main             # expect 139
+git rev-parse origin/main                    # expect 2029fc3bb3b574bd4a7814c1788b57c122912a68
+git rev-list --count origin/main             # expect 140
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
+ls app/projects/                             # expect __init__.py, retrieval.py, store.py
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
+
+**The head above is the one this file was refreshed against, not the
+one carrying the refresh.** The project-workspace-UI commit was still
+on a branch when these expectations were written, so `main` is one
+ahead the moment it merges — the ordinary drift below, and the reason
+the `ls app/projects/` line is here: `retrieval.py` is present in the
+working tree either way and is the cheaper signal that you are in the
+right repository at roughly the right point.
 
 ### If every check passes
 This file is current. Proceed to §1.
@@ -63,12 +74,13 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ e7b3a24`**, 139 commits. Package root `app/`, version `0.1.0`.
-- **PR #99 is OPEN and draft**, branch `claude/compassionate-carson-8hauc4`
-  @ `5e54844`, base `e7b3a24`. It carries project workspaces (storage +
-  HTTP surface + 44 tests), the README "Start here" section and the
-  `/projects/` gitignore anchor. **Suite 2063 passed locally. CI on that
-  head was NOT read to conclusion — read the job before claiming green.**
+- **`main @ 2029fc3`**, 140 commits. Package root `app/`, version `0.1.0`.
+  PRs #95–#99 are all merged; #99 landed the project-workspace storage
+  layer and HTTP surface at 2026-09-21T23:00:44Z.
+- **Local baseline at `2029fc3`: `2063 passed, 0 skipped`, exit 0.**
+  After the project-workspace-UI unit: **`2117 passed, 0 skipped`**, run
+  twice. Re-baseline on the tree you are handed; do not carry a number
+  forward from this file.
 - **Milestones 1–12 complete. M13, M14 open. M15 spec-only** but carries
   the #88–#93 stream by AM23 — which discharges none of its ACs.
 
@@ -80,13 +92,36 @@ and opens `/chat`. `/chat` has streaming conversations and attachments.
 is **inert** until the operator's own `ato_reference` and
 `approving_authority` carry real values. Do not fill those in for them.
 
-**Two rules this session learned the hard way — see `HANDOFF.md §8.1g`:**
+**The project workspace now has a UI** (`HANDOFF.md §8.1i`): a selector
+and document controls in `chat.html`, BM25 retrieval through a new
+`TrustTier.PROJECT`, and the workspace joined to the existing prompt
+budget rather than bypassing it. **The gate moved with it.** A
+conversation drawing on a workspace is gated on
+`app.ai.router.effective_classification` — the most restrictive of the
+session's marking and the workspace's — because gating on the session's
+alone transmitted a CUI workspace under an unclassified authorization.
+Do not "simplify" the send path back to `_classification()`. `§6.4`
+lists what is still open around it.
+
+**Rules this project learned the hard way — see `HANDOFF.md §8.1g` and
+`§8.1i`:**
 
 - **A green local suite proves the working tree, not the commit.** Before
   claiming anything: `git ls-tree -r --name-only HEAD | grep '^app/'`
   and boot an export of HEAD.
 - **A sub-30-second CI failure died in collection, not in a test.** Check
   what is committed before debugging a test.
+- **A wait that passes before the work starts is not a wait.**
+  `page.select_option` sets `select.value` synchronously; a test waiting
+  on that value proves nothing and will cancel the request it meant to
+  wait for. Wait on the response and the repaint it drives.
+- **`wait_for_selector` defaults to `state="visible"`.** An `<option>`
+  in a closed `<select>` never is, and neither is an element you are
+  asserting to be hidden. Both time out for thirty seconds against
+  perfectly correct markup.
+- **`LIVE_SCRIPTS` in `tests/test_js_terminal_error_handling.py` is a
+  hardcoded tuple, not a glob.** A new `.js` file is outside the
+  `node --check` gate until you add it there, in the same commit.
 
 **Settled rulings — do not re-open:** harness branch name wins; the
 #88–#93 stream folds under M15; merge control is branch protection —
@@ -99,22 +134,27 @@ events never arrive. Poll directly and keep a check-in armed.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-1. **Drive PR #99 to green and closed** (S) — read CI from the job. It
-   is the only open PR and it carries a session's worth of work.
-2. **The project workspace UI** (M) — the operator asked for this and it
-   is the last piece of what they described. The API exists and nothing
-   renders it. Needs a project selector in `chat.html`, add/remove
-   document controls, and — the part to get right — wiring a selected
-   project's extracted text into `app/chat/conversation.py`'s **existing
-   prompt budget**, which already truncates attachments and *declares*
-   the truncation. A project's documents must join that budget, not
-   bypass it. Over a large workspace, retrieve through
-   `app/knowledge/`'s BM25 rather than pushing every document.
-3. **Close or decompose M13 / M14** (L) — `§2`.
-4. **Rewrite `README.md`'s stale body** (M) — `§6.2`. The "Start here"
-   section is done; the archived-build body below it is not.
+1. **Close or decompose M13 / M14** (L) — `HANDOFF.md §2`. The only two
+   open milestones with no closure commit. Scope before coding.
+2. **Rewrite `README.md`'s stale body** (M) — `§6.2`. The "Start here"
+   section is done; the archived-build body below it is not. Cheaper
+   than it was: the browser suite runs locally, so the feature set can
+   be exercised rather than inferred.
+3. **Whether a session should be able to select ITAR directly** (S) —
+   `§6.4 item 1`. `chat.html` offers `cui` and `unclassified`; a
+   workspace may be `itar`, so ITAR reaches the gate only by
+   escalation. Safe, but it means an analyst cannot mark a session
+   ITAR. **Operator decision, not a Claude one.**
+4. **A visible notice when the conversation rail cannot refresh** (S) —
+   `§6.1`. `refreshRail()` no longer blanks the rail on failure, but
+   the analyst sees nothing. A browser test for it is straightforward
+   now.
 5. **Runtime coverage for the remaining handlers** (S) — `§6.1 A2`.
+   `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
+
+**Retired:** *Drive PR #99* — merged 2026-09-21 as `2029fc3`. *The
+project workspace UI* — done 2026-09-22, `HANDOFF.md §8.1i`.
 
 ## 3. Rules that bind every session here
 
@@ -200,3 +240,6 @@ Nothing here is pre-authorised. Confirm with the operator first.
   `HANDOFF.md §5 Trap 2` has the one-line fix.
 - **The six skipped Playwright browser tests.** Correct behaviour in this
   container; CI runs them for real. `HANDOFF.md §5 Trap 3`.
+  **Superseded 2026-09-21:** the fixture falls back to the container's
+  Chromium and the browser suite runs locally with zero skips. If you
+  see a skip there now, that is new and worth reading.

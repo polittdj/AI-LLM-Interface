@@ -130,6 +130,7 @@ class KnowledgeBase:
         *,
         include_transcripts: bool = False,
         transcript_weight: float = DEFAULT_TRANSCRIPT_WEIGHT,
+        tiers: Sequence[TrustTier] | None = None,
     ) -> list[Retrieved]:
         """Retrieve the best-matching chunks, curated tier by default.
 
@@ -137,15 +138,34 @@ class KnowledgeBase:
         history is excluded from every default retrieval path so that
         enabling it is a decision somebody made, recorded in the call,
         rather than a default nobody chose.
-        """
-        results = self._search_tier(TrustTier.CURATED, query, limit, 1.0)
 
-        if include_transcripts:
-            results.extend(
-                self._search_tier(
-                    TrustTier.TRANSCRIPT, query, limit, transcript_weight
+        ``tiers`` names the tiers to search outright and overrides the
+        default and ``include_transcripts`` alike. It exists because
+        the default is *curated only*, so a base built from one other
+        tier — a project workspace, say — returns nothing at all from a
+        default search while looking, from the call site, exactly like
+        a working retrieval that found no match. That failure is silent
+        and it is indistinguishable from an empty corpus, so the
+        alternative is an explicit argument rather than a convention.
+
+        ``transcript_weight`` still applies to the transcript tier when
+        it is named here, so the ``weight`` reported on a hit always
+        describes what was actually done to its score.
+        """
+        results: list[Retrieved] = []
+
+        if tiers is not None:
+            for tier in tiers:
+                weight = transcript_weight if tier is TrustTier.TRANSCRIPT else 1.0
+                results.extend(self._search_tier(tier, query, limit, weight))
+        else:
+            results = self._search_tier(TrustTier.CURATED, query, limit, 1.0)
+            if include_transcripts:
+                results.extend(
+                    self._search_tier(
+                        TrustTier.TRANSCRIPT, query, limit, transcript_weight
+                    )
                 )
-            )
 
         results.sort(key=lambda hit: (-hit.score, hit.chunk.chunk_id))
         return results[:limit]
@@ -171,6 +191,27 @@ class KnowledgeBase:
         return cls(chunks)
 
 
+_TIER_MARKERS: dict[TrustTier, str] = {
+    TrustTier.CURATED: "",
+    TrustTier.TRANSCRIPT: " [TRANSCRIPT — unreviewed, may be superseded]",
+    TrustTier.PROJECT: (
+        " [PROJECT DOCUMENT — analyst-supplied evidence, not reviewed "
+        "reference; quote it, do not treat it as authority]"
+    ),
+}
+"""Per-tier trust marker for a rendered passage.
+
+A map rather than a conditional because the conditional it replaced
+labelled *everything* outside the curated tier "unreviewed, may be
+superseded" — accurate for a transcript of this tool's own thinking,
+wrong for a claimant's own exhibit, which is not this tool's superseded
+draft and should not be described to a model as though it were. An
+unmapped future tier falls back to the conservative wording rather than
+to no marker at all: a passage nobody has classified is not thereby
+authoritative.
+"""
+
+
 def to_prompt_context(
     results: Sequence[Retrieved], max_chars: int | None = None
 ) -> str:
@@ -185,10 +226,8 @@ def to_prompt_context(
     used = 0
 
     for result in results:
-        marker = (
-            ""
-            if result.tier is TrustTier.CURATED
-            else f" [{result.tier.value.upper()} — unreviewed, may be superseded]"
+        marker = _TIER_MARKERS.get(
+            result.tier, f" [{result.tier.value.upper()} — unreviewed]"
         )
         block = f"[{result.citation}]{marker}\n{result.chunk.text.strip()}\n"
 

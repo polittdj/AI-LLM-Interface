@@ -74,10 +74,24 @@
     test: $("test-connection"),
     forget: $("forget-key"),
     status: $("settings-status"),
+    projectBar: $("project-bar"),
+    projectSelect: $("project-select"),
+    newProject: $("new-project"),
+    addDocument: $("add-document"),
+    projectFile: $("project-file-input"),
+    projectNote: $("project-note"),
+    projectDocs: $("project-documents"),
   };
 
   let currentId = null;
   let sending = false;
+
+  /* The classification the page was served with. The badge is
+   * repainted from the server's effective classification, so the
+   * session's own value has to be remembered separately — otherwise
+   * clearing a project would leave the escalated marking on screen
+   * with nothing left to justify it. */
+  const sessionClassification = document.body.dataset.classification || "cui";
 
   // ── transport ──────────────────────────────────────────────
 
@@ -187,6 +201,7 @@
     el.transcript.textContent = "";
     for (const message of body.messages) turn(message.role, message.content);
     renderAttachments(body.attachments);
+    await applyProjectState(body);
     await refreshRail();
   }
 
@@ -279,6 +294,237 @@
 
     el.hint.textContent = "";
     await open(currentId);
+  }
+
+  // ── project workspace ──────────────────────────────────────
+
+  /* A workspace is selected per conversation and its documents persist
+   * between them. Two rules govern everything below:
+   *
+   *   1. Document and project names are analyst-authored and may quote
+   *      controlled material, so they go in with textContent like every
+   *      other untrusted string on this page.
+   *   2. The effective classification shown here is advisory. The
+   *      server recomputes it on every send and refuses there. Nothing
+   *      this file does can widen what the gate permits, and nothing it
+   *      fails to do can narrow it — a stale badge is a display defect,
+   *      never a disclosure.
+   */
+
+  let projects = [];
+
+  function paintClassification(effective) {
+    const value = effective || sessionClassification;
+    el.badge.textContent = value.toUpperCase();
+    el.badge.className = `badge badge-${value}`;
+
+    const escalated = value !== sessionClassification;
+    el.projectNote.hidden = !escalated;
+    if (escalated) {
+      el.projectNote.textContent =
+        `This project is marked ${value.toUpperCase()}, which is more ` +
+        `restrictive than this session's ${sessionClassification.toUpperCase()}. ` +
+        `Requests are gated at ${value.toUpperCase()} while it is selected, ` +
+        `so a gateway not accredited for ${value.toUpperCase()} will be refused.`;
+    }
+  }
+
+  function renderProjectDocuments(documents) {
+    el.projectDocs.textContent = "";
+    for (const document_ of documents || []) {
+      const li = document.createElement("li");
+      if (document_.is_empty) li.className = "empty-extraction";
+
+      const name = document.createElement("span");
+      name.textContent = document_.source_name;
+
+      const kind = document.createElement("span");
+      kind.className = "kind";
+      kind.textContent = document_.is_empty
+        ? "no text extracted"
+        : document_.kind;
+
+      const drop = document.createElement("button");
+      drop.type = "button";
+      drop.className = "drop";
+      drop.textContent = "×";
+      drop.title = `Remove ${document_.source_name}`;
+      drop.addEventListener("click", () => removeDocument(document_.document_id));
+
+      li.append(name, kind, drop);
+      el.projectDocs.appendChild(li);
+    }
+  }
+
+  function renderProjectOptions(selectedId) {
+    el.projectSelect.textContent = "";
+
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "No project — this conversation only";
+    el.projectSelect.appendChild(none);
+
+    for (const project of projects) {
+      const option = document.createElement("option");
+      option.value = project.project_id;
+      option.textContent =
+        `${project.name} (${project.classification.toUpperCase()}` +
+        `, ${project.document_count} doc${project.document_count === 1 ? "" : "s"})`;
+      el.projectSelect.appendChild(option);
+    }
+
+    el.projectSelect.value = selectedId || "";
+    // A selected id the list does not contain means the workspace was
+    // deleted elsewhere. Fall back to "no project" on screen rather
+    // than showing a blank select that looks like a rendering fault.
+    if (selectedId && el.projectSelect.value !== selectedId) {
+      el.projectSelect.value = "";
+    }
+    el.addDocument.hidden = !el.projectSelect.value;
+  }
+
+  async function refreshProjects(selectedId) {
+    const { ok, body } = await api("GET", "/projects");
+    if (!ok) {
+      // Leave the selector as it stands. Emptying it here would tell
+      // the analyst their workspaces are gone when the server is
+      // merely unreachable.
+      return;
+    }
+    projects = (body && body.projects) || [];
+    renderProjectOptions(selectedId);
+  }
+
+  /* Paints everything downstream of "which project is this
+   * conversation on": the selector, the document strip, and the
+   * badge. `payload` is a conversation read or a project-set response;
+   * both carry `project` and `effective_classification`. */
+  async function applyProjectState(payload) {
+    const project = (payload && payload.project) || null;
+    renderProjectOptions(project ? project.project_id : "");
+    paintClassification(payload && payload.effective_classification);
+
+    if (!project) {
+      renderProjectDocuments([]);
+      return;
+    }
+
+    const { ok, body } = await api("GET", `/projects/${project.project_id}`);
+    renderProjectDocuments(ok && body ? body.documents : []);
+  }
+
+  async function selectProject(projectId) {
+    if (!currentId) await createConversation();
+    if (!currentId) return;
+
+    const { ok, body, reached } = await api(
+      "PUT",
+      `/chat/conversations/${currentId}/project`,
+      { project_id: projectId || null }
+    );
+    if (!ok || !body) {
+      turn(
+        "error",
+        reached
+          ? "Could not change the project for this conversation."
+          : "Could not change the project — the server was not reached."
+      );
+      // Repaint from the server's view rather than leaving the select
+      // showing a choice that was never applied.
+      await open(currentId);
+      return;
+    }
+    await applyProjectState(body);
+    await refreshProjects(body.project ? body.project.project_id : "");
+  }
+
+  async function createProject() {
+    const name = window.prompt("Name this project workspace");
+    if (name === null) return;
+    if (!name.trim()) return;
+
+    const { ok, body, reached } = await api("POST", "/projects", {
+      name: name.trim(),
+    });
+    if (!ok || !body) {
+      turn(
+        "error",
+        reached
+          ? "Could not create the project."
+          : "Could not create the project — the server was not reached."
+      );
+      return;
+    }
+    await refreshProjects(body.project_id);
+    await selectProject(body.project_id);
+  }
+
+  async function addDocument(file) {
+    const projectId = el.projectSelect.value;
+    if (!projectId) return;
+
+    el.hint.textContent = `Extracting ${file.name}…`;
+    const form = new FormData();
+    form.append("file", file);
+
+    let response;
+    try {
+      response = await fetch(`/projects/${projectId}/documents`, {
+        method: "POST",
+        body: form,
+      });
+    } catch (error) {
+      el.hint.textContent = "";
+      turn("error", `Could not add ${file.name} — the server was not reached.`);
+      reportFailure("projectAddDocument", false, error);
+      return;
+    }
+
+    if (!response.ok) {
+      let message = `Could not add ${file.name} (HTTP ${response.status}).`;
+      try {
+        const payload = await response.json();
+        if (payload && payload.message) message = payload.message;
+      } catch { /* keep the status-only message */ }
+      el.hint.textContent = "";
+      turn("error", message);
+      return;
+    }
+
+    el.hint.textContent = "";
+    await refreshProjects(projectId);
+    if (currentId) await reloadProjectPanel();
+  }
+
+  async function removeDocument(documentId) {
+    const projectId = el.projectSelect.value;
+    if (!projectId) return;
+    const { ok, reached } = await api(
+      "DELETE",
+      `/projects/${projectId}/documents/${documentId}`
+    );
+    if (!ok) {
+      turn(
+        "error",
+        reached
+          ? "Could not remove that document."
+          : "Could not remove that document — the server was not reached."
+      );
+      return;
+    }
+    await refreshProjects(projectId);
+    await reloadProjectPanel();
+  }
+
+  /* Re-reads the conversation so the panel and the badge come from the
+   * server rather than from what this file believes it just did. */
+  async function reloadProjectPanel() {
+    if (!currentId) {
+      renderProjectDocuments([]);
+      return;
+    }
+    const { ok, body } = await api("GET", `/chat/conversations/${currentId}`);
+    if (ok && body) await applyProjectState(body);
   }
 
   // ── streamed completion ────────────────────────────────────
@@ -586,6 +832,19 @@
     say("Credentials dropped for this session.", true);
   });
 
+  el.projectSelect.addEventListener("change", async () => {
+    await selectProject(el.projectSelect.value);
+  });
+  el.newProject.addEventListener("click", createProject);
+  el.projectFile.addEventListener("change", async () => {
+    const file = el.projectFile.files[0];
+    // Cleared before the await so re-adding the same file fires change
+    // again; a file input does not when the value is unchanged.
+    el.projectFile.value = "";
+    if (file) await addDocument(file);
+  });
+
   loadSettings();
+  refreshProjects("");
   refreshRail();
 })();

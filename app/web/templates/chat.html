@@ -58,6 +58,32 @@
       </span>
     </header>
 
+    <!-- Project workspace bar.
+         Sits with the transcript rather than in the conversation rail
+         because a workspace is selected per conversation, and a control
+         in the rail would read as though it applied to all of them. -->
+    <section id="project-bar" aria-labelledby="project-bar-label">
+      <div class="project-row">
+        <label for="project-select" id="project-bar-label">Project</label>
+        <select id="project-select">
+          <option value="">No project — this conversation only</option>
+        </select>
+        <button type="button" id="new-project" class="ghost">New</button>
+        <label for="project-file-input" class="attach-button" id="add-document"
+               title="Add a document to this project" hidden>
+          Add document
+          <input type="file" id="project-file-input"
+                 accept=".xlsx,.xlsm,.pdf,.pptx,.xer,.xml,.pmxml" hidden>
+        </label>
+      </div>
+
+      <!-- Rendered hidden rather than omitted so the element always
+           exists for a test and for the script to fill. -->
+      <p id="project-note" class="project-note" hidden></p>
+
+      <ul id="project-documents" aria-live="polite"></ul>
+    </section>
+
     <div id="transcript" role="log" aria-live="polite" aria-relevant="additions">
       <div class="empty-state">
         <h2>Ask about a schedule</h2>

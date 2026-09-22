@@ -30,7 +30,7 @@ from flask import Blueprint, Response, current_app, jsonify, request, session
 from werkzeug.datastructures import FileStorage
 
 from app.ai.base import CuiViolationError
-from app.ai.router import select_client
+from app.ai.router import effective_classification, select_client
 from app.chat.conversation import (
     Attachment,
     Conversation,
@@ -42,6 +42,8 @@ from app.chat.conversation import (
 )
 from app.documents.base import DocumentError, UnsupportedDocumentError
 from app.documents.registry import default_registry
+from app.projects.retrieval import render_context
+from app.projects.store import ProjectStore
 from app.routes.ai_settings import (
     GATEWAY_ATTESTED_KEY,
     GATEWAY_ID_KEY,
@@ -74,6 +76,48 @@ def _classification() -> str:
 
 def _conversation_or_404(conversation_id: str) -> Conversation | None:
     return _store().get(_session_id(), conversation_id)
+
+
+def _project_store() -> ProjectStore:
+    """Resolved per request so ``PROJECT_ROOT`` is honoured if it moves."""
+    return ProjectStore()
+
+
+def _project_summary(conversation: Conversation) -> dict[str, object] | None:
+    """The selected workspace's metadata, or None.
+
+    Returns None for a workspace that no longer exists rather than
+    raising: an analyst whose project was deleted underneath them
+    should find the selector empty, not the conversation unreadable.
+    """
+    if not conversation.project_id:
+        return None
+    try:
+        project = _project_store().get(conversation.project_id)
+    except ValueError:
+        return None
+    return project.summary() if project is not None else None
+
+
+def _effective_classification(conversation: Conversation) -> str:
+    """The classification governing what this conversation may send.
+
+    **This is the gate input, and it is not the session's answer.** A
+    conversation drawing on a workspace transmits that workspace's
+    text, so the workspace's own marking is as binding as the
+    session's and the more restrictive of the two wins. Resolving it
+    anywhere but here — in the browser, say, or at each call site —
+    would put the gate's input under the control of the thing being
+    gated.
+
+    A workspace that cannot be read contributes nothing, which is
+    correct: nothing of it will be transmitted either.
+    """
+    project = _project_summary(conversation)
+    return effective_classification(
+        _classification(),
+        project["classification"] if project else None,
+    )
 
 
 def _not_found() -> tuple[Response, int]:
@@ -133,6 +177,83 @@ def read_conversation(conversation_id: str) -> tuple[Response, int]:
                 "attachments": [
                     a.summary() for a in conversation.attachments.values()
                 ],
+                "project": _project_summary(conversation),
+                "effective_classification": _effective_classification(
+                    conversation
+                ),
+            }
+        ),
+        200,
+    )
+
+
+@chat_bp.put("/chat/conversations/<conversation_id>/project")
+def set_conversation_project(conversation_id: str) -> tuple[Response, int]:
+    """Attach a project workspace to this conversation, or clear it.
+
+    ``{"project_id": null}`` clears. A ``project_id`` that names no
+    workspace is a 404 rather than a silent clear: an analyst who
+    believes a workspace is selected and is answered without it has
+    been told something false about what the model saw.
+
+    The response carries ``effective_classification`` so the surface
+    can show what the gate will actually apply *before* a message is
+    sent. That value is advisory to the client and authoritative
+    nowhere — the gate recomputes it server-side on every send, and a
+    client that ignores this field changes nothing about what is
+    permitted.
+    """
+    conversation = _conversation_or_404(conversation_id)
+    if conversation is None:
+        return _not_found()
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or "project_id" not in body:
+        return (
+            jsonify(
+                {
+                    "error": "bad_request",
+                    "message": 'Expected {"project_id": ... or null}.',
+                }
+            ),
+            400,
+        )
+
+    project_id = body["project_id"]
+    if project_id is None:
+        conversation.project_id = None
+    else:
+        if not isinstance(project_id, str):
+            return (
+                jsonify(
+                    {
+                        "error": "bad_request",
+                        "message": "project_id must be a string or null.",
+                    }
+                ),
+                400,
+            )
+        try:
+            project = _project_store().get(project_id)
+        except ValueError:
+            project = None
+        if project is None:
+            return (
+                jsonify(
+                    {"error": "not_found", "message": "No such project."}
+                ),
+                404,
+            )
+        conversation.project_id = project_id
+
+    return (
+        jsonify(
+            {
+                **conversation.summary(),
+                "project": _project_summary(conversation),
+                "effective_classification": _effective_classification(
+                    conversation
+                ),
             }
         ),
         200,
@@ -263,7 +384,11 @@ def send_message(conversation_id: str):
             400,
         )
 
-    classification = _classification()
+    # The gate is given every classification bearing on this request,
+    # not just the session's. See _effective_classification: a
+    # workspace's text is about to be transmitted, so its marking
+    # binds the destination exactly as the session's does.
+    classification = _effective_classification(conversation)
     gateway_id = session.get(GATEWAY_ID_KEY)
     api_key = (
         _credential_store().get(_session_id(), gateway_id) if gateway_id else None
@@ -287,7 +412,21 @@ def send_message(conversation_id: str):
             attachment_ids=tuple(conversation.attachments),
         )
     )
-    wire = conversation.build_wire_messages(system_prompt=SYSTEM_PROMPT)
+    project_id = conversation.project_id
+    provider = None
+    if project_id:
+        # Bound here, not inside the stream: the store is resolved from
+        # the request context and the retrieval must happen before the
+        # response opens, alongside the gate.
+        store = _project_store()
+        message_text = content.strip()
+
+        def provider(budget: int) -> str:
+            return render_context(store, project_id, message_text, budget)
+
+    wire = conversation.build_wire_messages(
+        system_prompt=SYSTEM_PROMPT, project_context_provider=provider
+    )
 
     def stream() -> Iterator[str]:
         collected: list[str] = []
