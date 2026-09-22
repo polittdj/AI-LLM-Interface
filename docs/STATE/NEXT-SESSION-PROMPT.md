@@ -24,7 +24,7 @@
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
 git rev-parse origin/main                    # expect 9d8c0406a0ca5c919f2dfae1629ffb39215cbb5b
-git rev-list --count origin/main             # expect 143
+git rev-list --count origin/main             # expect 145
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -245,7 +245,8 @@ Nothing here is pre-authorised. Confirm with the operator first.
 project workspace UI* — done, merged 2026-09-22 as `5198576`,
 `HANDOFF.md §8.1i`. *Drag and drop* — done 2026-09-22, `§8.1j`.
 *The settings panel calling the shipped gateway unusable* — fixed
-2026-09-22, `§8.1o`. *Proving Excel and PDF reach the model through a
+2026-09-22, `§8.1o`. *A desktop icon to stop the app* — done
+2026-09-22, `§8.1p`/`§8.1q`; the product is now **Analyst AI**. *Proving Excel and PDF reach the model through a
 workspace* — done, `§8.1o`; the PDF half had never been tested.
 
 ## 3. Rules that bind every session here

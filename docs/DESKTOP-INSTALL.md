@@ -1,7 +1,17 @@
 # Desktop install — Windows
 
-Puts a **Schedule Forensics** icon on your Desktop. Double-clicking it
-starts the tool and opens the analyst chat interface in your browser.
+Puts **two** icons on your Desktop:
+
+| Icon | What it does |
+|---|---|
+| **Analyst AI** | Starts the tool and opens the chat interface in your browser. |
+| **Analyst AI - Stop** | Stops the server, after asking you to confirm. |
+
+Two icons rather than one that toggles, deliberately: a toggle cannot
+show its own state, so an analyst unsure whether the tool is running
+would click it and find out by either starting it or killing it.
+Stopping discards open conversations, which is the wrong thing to
+discover by coin flip.
 
 Everything runs on this machine. The server binds `127.0.0.1` only, so
 nothing is reachable from the network.
@@ -23,9 +33,12 @@ From the repository root, once:
 powershell -ExecutionPolicy Bypass -File scripts\Install-DesktopShortcut.ps1
 ```
 
-Then double-click **Schedule Forensics** on your Desktop. The first run
-creates a `.venv` and installs dependencies, so it takes a minute. Later
-runs start immediately.
+Then double-click **Analyst AI** on your Desktop. The first run creates
+a `.venv` and installs dependencies, so it takes a minute. Later runs
+start immediately.
+
+Installing again is safe — it overwrites both shortcuts rather than
+duplicating them.
 
 If port 5000 is already taken:
 
@@ -33,16 +46,36 @@ If port 5000 is already taken:
 powershell -ExecutionPolicy Bypass -File scripts\Install-DesktopShortcut.ps1 -Port 5001
 ```
 
+## Stopping it
+
+Double-click **Analyst AI - Stop**, or close the launcher window, or
+press Ctrl+C in it.
+
+The Stop shortcut asks before it acts, because **stopping discards every
+open conversation**. Conversations are held in memory and never written
+to disk, so they cannot be recovered. Project workspaces live on disk
+and are unaffected.
+
+It also refuses to stop anything this repository did not start. It finds
+whatever is listening on the port, compares that process's executable
+against this repository's own `.venv`, and exits without touching it if
+they differ — so it cannot take down an unrelated Python process that
+happens to hold port 5000.
+
 ## Remove
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\Install-DesktopShortcut.ps1 -Remove
 ```
 
+Removes both shortcuts, and also the older **Schedule Forensics** icon
+if you installed one before the tool was renamed.
+
 ## Run without a shortcut
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\Start-ScheduleForensics.ps1
+powershell -ExecutionPolicy Bypass -File scripts\Start-AnalystAI.ps1
+powershell -ExecutionPolicy Bypass -File scripts\Stop-AnalystAI.ps1
 ```
 
 ## What it does and does not change
@@ -58,7 +91,7 @@ handled correctly. It writes **no registry keys, installs no service,
 and registers no scheduled task**. Per `CLAUDE.md §7` the tool coexists
 with the workstation's management agents; it does not work around them.
 
-Removing the shortcut removes the install. The `.venv` inside the
+Removing the shortcuts removes the install. The `.venv` inside the
 repository folder can be deleted separately.
 
 ## Where things are
