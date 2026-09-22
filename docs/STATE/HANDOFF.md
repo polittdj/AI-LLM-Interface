@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 24742919edb604ea0a6f3b552daddaca0cbca763
-git rev-list --count origin/main          # expect: 144
+git rev-parse origin/main                 # expect: 289c155
+git rev-list --count origin/main          # expect: 145
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -142,15 +142,15 @@ the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `2474291` | `git rev-parse origin/main` |
-| Commits on `main` | 144 | `git rev-list --count origin/main` |
+| Default branch head | `289c155` | `git rev-parse origin/main` |
+| Commits on `main` | 145 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 103 (all merged) | `list_pull_requests state=all` |
+| Highest PR number | 104 (all merged) | `list_pull_requests state=all` |
 
 `main @ 5198576` is `feat(projects): project workspace UI, and gate the
 send path on it (#100)`, merged 2026-09-22T02:21:09Z. The commit before
@@ -1678,6 +1678,90 @@ sitting on a branch whose PR could be merged out from under it. Push
 each unit and get it merged, or hold the push until the unit is whole.
 Do not treat "it's still a draft" as protection — **both #7 and #8 were
 drafts when the work was pushed, and a draft is one click from merged.**
+
+### 8.1q Session of 2026-09-22 — a Stop icon, and a name the operator was talked out of
+
+Baseline `2158 passed` at `289c155`; after, **`2165 passed`**.
+
+**The ask:** "create me a desktop icon to open and close the
+application." An *open* icon already existed —
+`scripts/Install-DesktopShortcut.ps1`, shipped 2026-09-21. Nothing could
+stop the tool but closing the launcher window or Ctrl+C.
+
+**Two icons, not one that toggles.** A toggle cannot show its own state.
+An analyst unsure whether the tool is running clicks it and finds out by
+either starting it or killing it — and killing it **discards every open
+conversation**, which are memory-only by design
+(`cui-compliance-constraints §2c`). A coin flip is the wrong
+interaction for an irreversible action. The Stop shortcut also confirms
+before acting and names what is lost.
+
+**The dangerous one-liner this deliberately does not use:**
+`Stop-Process -Name python` would kill every Python the analyst owns —
+notebooks, corporate tooling, other checkouts of this repository. The
+stopper resolves the port's owning process via `Get-NetTCPConnection`,
+compares its executable against **this repository's own
+`.venv\Scripts\python.exe`**, and refuses with an explanation if they
+differ. Name matching is not identity; a second checkout of this same
+repo is a different application as far as a desktop icon is concerned.
+
+#### The naming, and the pushback
+
+The operator's instruction was **"Call the app NASA AI."** That was
+raised as a problem rather than executed.
+
+NASA's name and initials are protected — the session's understanding is
+**51 U.S.C. § 20141**, flagged to the operator as *unverified, confirm
+the citation* — restricting use that suggests agency endorsement or
+sponsorship. Naming a **ScheduleForensics LLC** product "NASA AI" is the
+case the rule targets: it reads as *NASA's* product. The distinction
+offered was between **naming** (implies endorsement, restricted) and
+**describing** (*"connects to NASA-approved AI gateways"* — factual,
+already in the README, unaffected).
+
+Mitigating, and measured rather than assumed: the repository is
+`"visibility": "private"`. Aggravating: the name would sit on a desktop
+icon, the README, every commit and any demo — and for someone
+contracting to NASA or a prime, implying endorsement is worse, not
+better.
+
+**The operator chose a neutral name.** The product is now **Analyst AI**
+everywhere an analyst can see it. "Secure AI Interface" was explicitly
+*not* chosen: baking an unfalsifiable security claim into a product name
+is its own bad practice, in a tool sold on auditability.
+
+Renamed: `Start-ScheduleForensics.ps1` → `Start-AnalystAI.ps1`, the new
+`Stop-AnalystAI.ps1`, the installer default, both shortcut labels, the
+README title and `docs/DESKTOP-INSTALL.md`. `-Remove` now also deletes
+the legacy **Schedule Forensics** icon, so an analyst who installed the
+old one is not left with an orphan.
+
+**Deliberately NOT renamed, and the next small unit:** internal Python
+docstrings in `app/config.py`, `app/__init__.py`, `app/models/*` and
+`app/metrics/README.md` still read "Schedule Forensics". Those are
+core-module edits for zero functional gain and were kept out of a
+desktop-shortcut diff. No analyst sees them; the next session should
+sweep them.
+
+#### What is NOT verified
+
+**This container has no PowerShell.** None of these three scripts was
+executed or even syntax-checked — the same position
+`tests/test_desktop_launcher.py` was already written for, and its
+docstring says so. Seven new contract tests assert the properties whose
+violation would not be obvious from reading the output: that the stopper
+refuses a foreign process, never name-matches Python, warns about lost
+conversations, verifies the port actually freed, and treats an
+already-stopped server as success rather than a fault. **Contract tests
+over script text are not an execution test.** The first real run is on
+the operator's workstation.
+
+One existing test was changed rather than worked around:
+`test_installer_is_reversible` pinned the literal
+`Remove-Item $linkPath`, which broke when removal became a loop over
+three shortcuts — a rename, not a regression. It now asserts the
+property. A contract test that fails on a refactor it should not care
+about teaches the next reader to edit tests until they pass.
 
 ### 8.1h Counts in this file are provisional
 

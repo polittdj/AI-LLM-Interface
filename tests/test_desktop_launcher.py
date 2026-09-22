@@ -21,10 +21,11 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
-LAUNCHER = SCRIPTS / "Start-ScheduleForensics.ps1"
+LAUNCHER = SCRIPTS / "Start-AnalystAI.ps1"
+STOPPER = SCRIPTS / "Stop-AnalystAI.ps1"
 INSTALLER = SCRIPTS / "Install-DesktopShortcut.ps1"
 
-BOTH = (LAUNCHER, INSTALLER)
+BOTH = (LAUNCHER, STOPPER, INSTALLER)
 
 
 def _text(path: pathlib.Path) -> str:
@@ -168,7 +169,80 @@ def test_installer_resolves_a_redirected_desktop() -> None:
 
 
 def test_installer_is_reversible() -> None:
-    """A shortcut the analyst cannot remove is a shortcut they resent."""
+    """A shortcut the analyst cannot remove is a shortcut they resent.
+
+    Asserted as a property rather than by matching the variable the
+    removal happens to use. This test previously pinned the literal
+    ``Remove-Item $linkPath``, which broke the moment removal became a
+    loop over several shortcuts — a rename, not a regression. A contract
+    test that fails on a refactor it should not care about teaches the
+    next reader to edit the test until it passes.
+    """
     text = _code(INSTALLER)
     assert "[switch]$Remove" in text
-    assert "Remove-Item $linkPath" in text
+    assert "Remove-Item" in text
+    assert "-Force" in text
+
+
+def test_installer_removes_every_shortcut_it_creates() -> None:
+    """Including the pre-repositioning name.
+
+    The installer was renamed from "Schedule Forensics" on 2026-09-22.
+    An analyst who ran the old one has an icon on their Desktop that
+    ``-Remove`` would otherwise leave behind, pointing at a script that
+    still runs — an orphan that outlives the uninstall.
+    """
+    text = _code(INSTALLER)
+    assert "$startLnk" in text
+    assert "$stopLnk" in text
+    assert "$legacyLnk" in text
+    assert "Schedule Forensics.lnk" in text
+    # All three reachable from the -Remove path, not merely defined.
+    removal = text.split("if ($Remove)", 1)[1].split("exit 0", 1)[0]
+    for name in ("$startLnk", "$stopLnk", "$legacyLnk"):
+        assert name in removal, f"{name} is never removed"
+
+
+def test_the_stopper_refuses_a_process_it_did_not_start() -> None:
+    """The property that makes a Stop icon safe to double-click.
+
+    ``Stop-Process -Name python`` would kill every Python the analyst
+    owns — unrelated notebooks, corporate tooling, other checkouts of
+    this repository. The stopper resolves the port's owning process and
+    compares its executable against this repository's own virtualenv
+    before touching anything.
+    """
+    text = _code(STOPPER)
+    assert "Get-NetTCPConnection" in text
+    assert "OwningProcess" in text
+    assert "$venvPython" in text
+    assert "Refusing to stop a process this tool did not start" in text
+    # Name-based killing is the trap; it must not appear at all.
+    assert "-Name python" not in text
+    assert "Stop-Process -Name" not in text
+
+
+def test_the_stopper_warns_that_conversations_are_lost() -> None:
+    """Conversations are memory-only, so stopping is irreversible.
+
+    ``cui-compliance-constraints §2c`` is why they are never written to
+    disk; the consequence is that a stop discards them. An analyst
+    mid-analysis is told before it happens, not after.
+    """
+    text = _code(STOPPER)
+    assert "DISCARDS every open conversation" in text
+    assert "Read-Host" in text
+    assert "[switch]$Force" in text
+
+
+def test_the_stopper_verifies_the_port_actually_freed() -> None:
+    """Reporting success while the port is still held is the failure."""
+    text = _code(STOPPER)
+    assert "$stopped" in text
+    assert "still held" in text
+
+
+def test_a_missing_server_is_not_an_error() -> None:
+    """Double-clicking Stop twice must not look like a fault."""
+    text = _code(STOPPER)
+    assert "already stopped" in text

@@ -1,11 +1,11 @@
-# Schedule Forensics — desktop launcher
+# Analyst AI — desktop launcher
 #
 # Starts the local analyst tool and opens the chat interface in the
 # default browser. Everything runs on this machine: the server binds
 # 127.0.0.1 only, so nothing is reachable from the network.
 #
 # Usage (what the desktop shortcut runs):
-#   powershell -ExecutionPolicy Bypass -File scripts\Start-ScheduleForensics.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts\Start-AnalystAI.ps1
 #
 # Requires no administrator rights. It writes only inside the repository
 # folder (a .venv) and starts one user-owned process. It installs no
@@ -29,8 +29,8 @@ $repoRoot  = Split-Path -Parent $scriptDir
 Set-Location $repoRoot
 
 Write-Host ""
-Write-Host "Schedule Forensics" -ForegroundColor Cyan
-Write-Host "==================" -ForegroundColor Cyan
+Write-Host "Analyst AI" -ForegroundColor Cyan
+Write-Host "==========" -ForegroundColor Cyan
 Write-Host ""
 
 # ---------------------------------------------------------------- #

@@ -1,4 +1,4 @@
-# AI LLM Interface
+# Analyst AI
 
 A local web application for asking an AI model questions — on their own,
 or about documents you give it. Spreadsheets and PDFs today, with a
@@ -18,8 +18,13 @@ choice: a local one, or a remote endpoint you have explicitly approved.
 powershell -ExecutionPolicy Bypass -File scripts\Install-DesktopShortcut.ps1
 ```
 
-Then double-click the shortcut. First run builds a `.venv` and takes a
-minute.
+That creates two Desktop icons: **Analyst AI** to start it, and
+**Analyst AI - Stop** to stop it. Double-click the first. First run
+builds a `.venv` and takes a minute.
+
+The Stop icon confirms before acting — stopping discards open
+conversations, which are held in memory and never written to disk — and
+refuses to touch a process this repository did not start.
 
 **Any platform — run it directly:**
 
