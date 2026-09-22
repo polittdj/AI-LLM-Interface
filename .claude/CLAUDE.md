@@ -114,10 +114,24 @@ not modify them.
   and reopened as a separate pull request. Nothing broke — the merged
   head was green and `main` stayed green — but roughly fifteen minutes
   of a session's output was orphaned by six seconds of haste.
+- **Eighth incident, 2026-09-22: PR #103, marked ready at `06:34:28Z`
+  and merged at `06:34:34Z` — six seconds.** Codex reported its quota
+  exhausted at `06:34:33Z`, one second before the merge. It is #7
+  repeated in the same session: a second commit was in flight, the
+  merge took the PR at the head it held, and the README rewrite the
+  operator had asked for minutes earlier was left behind while the
+  first unit landed intact. Recovered by rebasing the orphaned commit
+  onto the new `main` and opening a fresh pull request.
+  `docs/STATE/HANDOFF.md §8.1p`.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Four for four across #95, #96, #100 and #101. Treat "ready for review" on this
+  steady state.** Five for five across #95, #96, #100, #101 and #103.
+  Treat "ready for review" on this
   repository as meaning *no review will occur* unless a human performs
   one, because no bot is going to.
+- **A draft is not protection.** Both #7 and #8 orphaned a commit that
+  was pushed to a branch whose PR was still in draft. A session cannot
+  make a merge wait, so it must not leave a half-finished unit sitting
+  on the branch: push each unit whole, or hold the push until it is.
 - The former mitigation — *do not open the PR tab in a browser before
   pasting the audit verdict into build-chat* — was procedural and
   failed on all four occasions. **Operator ruling 2026-09-21: it is

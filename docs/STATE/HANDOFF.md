@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 9d8c0406a0ca5c919f2dfae1629ffb39215cbb5b
-git rev-list --count origin/main          # expect: 143
+git rev-parse origin/main                 # expect: 24742919edb604ea0a6f3b552daddaca0cbca763
+git rev-list --count origin/main          # expect: 144
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -142,15 +142,15 @@ the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `9d8c040` | `git rev-parse origin/main` |
-| Commits on `main` | 143 | `git rev-list --count origin/main` |
+| Default branch head | `2474291` | `git rev-parse origin/main` |
+| Commits on `main` | 144 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 102 (all merged) | `list_pull_requests state=all` |
+| Highest PR number | 103 (all merged) | `list_pull_requests state=all` |
 
 `main @ 5198576` is `feat(projects): project workspace UI, and gate the
 send path on it (#100)`, merged 2026-09-22T02:21:09Z. The commit before
@@ -879,7 +879,7 @@ the operator picks.**
 | # | Unit | Size | Why it is worth doing |
 |---|---|---|---|
 | 1 | **Close M13 or M14, or decompose them** | L | The only two open milestones with no closure commit (§2). Both may have drifted under §2.26 / AM19. Scope before coding. Now arguably joined by M15 as a decomposition candidate — see AM23 §2.31 and §3. |
-| 2 | **Rewrite `README.md` against the live tree** | M | §6.2. **Partly relieved 2026-09-21:** a `Start here` section now sits above the banner with the working launcher command, the live document formats and the `/chat` entry point, so a reader is no longer sent to `run.sh`/`run.bat`. The stale *body* is still the archived build's documentation and still needs the rewrite. Cheaper than it was: the browser suite runs locally, so the feature set can be exercised rather than inferred. |
+| 2 | ~~Rewrite `README.md` against the live tree~~ | — | **DONE 2026-09-22, §8.1o.** Rewritten around the general document-analysis interface per the operator's repositioning; the archived build's documentation moved to `archive/prior-build-2026-04-16/README.md` rather than deleted, since the archive had no README of its own and those 324 lines were the only record of it. Two claims inherited from the old body were measured false and removed: Word/Excel/PDF report export does not exist in this tree, and `.mpp` is not readable as a chat attachment. Original row: | §6.2. **Partly relieved 2026-09-21:** a `Start here` section now sits above the banner with the working launcher command, the live document formats and the `/chat` entry point, so a reader is no longer sent to `run.sh`/`run.bat`. The stale *body* is still the archived build's documentation and still needs the rewrite. Cheaper than it was: the browser suite runs locally, so the feature set can be exercised rather than inferred. |
 | 3 | **A visible notice when the conversation rail cannot refresh** | S | §6.1, last paragraph. `refreshRail()` no longer blanks the rail on failure, but the analyst sees nothing; the failure reaches only the console. Needs markup in `chat.html`; a browser test for it is now straightforward. |
 | 4 | **Runtime coverage for the remaining handlers** | S | §6.1 A2. `removeFile`, `endSession`, `ai_narrative.js` (including its `AbortError` branch) and `chat.js` upload still have source assertions only. Pattern established in `tests/test_error_message_browser.py`; these are additions, not design. |
 | 5 | **Decide whether M15 should be decomposed** | M | AM23 §2.31 raises it and deliberately leaves it open. #89 and #91 are the natural candidates to move to a retrieval/context milestone. **Operator decision at plan review, not a Claude decision.** |
@@ -1583,6 +1583,46 @@ watching it go red, per §8.1j:
 `ruff check .` clean whole-tree, `node --check` clean on all five live
 scripts, browser suite 11/11 with zero skips, full suite 2158 passed.
 
+#### Second unit, same session: the README
+
+The operator repositioned the tool mid-session — *"this is not Polaris
+nor does it have anything specifically to do with scheduling analysis…
+simply an interface that a user can put questions into or various file
+types and have it do analysis"*, with Excel and PDF as the near focus
+and `.mpp` / `.xer` wanted later.
+
+`README.md` was rewritten around that. Three things worth recording:
+
+* **The archived build's documentation was moved, not deleted.**
+  `archive/prior-build-2026-04-16/` had **no README of its own**, so the
+  324 stale lines under the root README's banner were the only record
+  of that build. They now live at
+  `archive/prior-build-2026-04-16/README.md`, beside the code they
+  describe, under a header stating what they are and naming four claims
+  that are false of the live tree.
+* **Two inherited claims were measured false and removed.** The old body
+  promised *"Word / Excel / PDF exports"*; `grep` for a document writer
+  across `app/` returns only docstring prose about JSON serialisation
+  and CUI egress — **there is no export layer in this tree**. And
+  `.mpp` is *not* readable as a chat attachment or project document:
+  the registry's supported set is `.pdf .pmxml .pptx .xer .xlsm .xlsx
+  .xml`, and `.mpp` reaches only the `/` dashboard, via COM or MPXJ.
+  The new README says both plainly.
+* **The DCMA checks are in `app/metrics/`, not `app/engine/`** — one
+  module per check, fourteen of them. The old README implied one engine
+  did everything.
+
+**What the README rewrite does NOT fix, and the operator was told so:**
+`SYSTEM_PROMPT` in `app/routes/chat.py:58` still opens *"You are
+assisting a forensic schedule analyst"* on every conversation, and the
+`/chat` empty state still reads *"Ask about a schedule"* above *"Figures
+are computed by the engine, not by the model."* That last sentence is
+the false provenance claim §6.5 rows 5b/5c already flag: **no engine
+computes anything behind a PDF or a spreadsheet.** Those are product
+copy, not documentation, and changing them was not authorised in this
+unit. Until they change, the README describes a general-purpose tool
+whose first screen announces a schedule one.
+
 #### For the operator, unchanged by any of this
 
 `ato_reference` and `approving_authority` still read `UNVERIFIED` and
@@ -1592,6 +1632,52 @@ endpoint, which is the honest version. Whether
 `proxy.fast.luna.nasa.gov` actually speaks the OpenAI wire format this
 client emits remains **UNVERIFIED**; no live endpoint is reachable from
 the container, and that is the likeliest remaining failure.
+
+### 8.1p Impulse-merge incident #8 — PR #103, and the second orphaned commit
+
+**Marked ready at `2026-09-22T06:34:28Z`. Merged at `06:34:34Z`. Six
+seconds.** The Codex reviewer posted *"You have reached your Codex usage
+limits for code reviews"* at `06:34:33Z` — **one second before the
+merge**. No human review, no bot review. Five for five on quota
+exhaustion across #95, #96, #100, #101 and #103.
+
+`main` was measured `"protected": false` again the same day. Four
+incidents have now occurred *after* the 2026-09-21 ruling that branch
+protection would prevent them.
+
+**Its distinguishing feature is that it is not distinguishing.** It is
+`#7` repeated, in the same session, against the same failure mode §8.1n
+had just finished writing up:
+
+| | #7 (PR #101) | #8 (PR #103) |
+|---|---|---|
+| Ready → merged | 6 s | 6 s |
+| Codex quota notice | 1 s before | 1 s before |
+| Commit in flight | yes | yes |
+| Work orphaned | ~15 min | one commit, `973b59d` |
+
+A second commit — the README rewrite the operator had asked for minutes
+earlier — was pushed while the PR sat in draft. The merge took the PR at
+the head it happened to hold, so the squash carried the settings-panel
+unit and **left the README behind**. Measured immediately after:
+`app/routes/ai_settings.py` and `app/chat/conversation.py` on `main`
+were byte-identical to the branch (a zero-line diff across every path
+of unit 1), while `main:README.md` still opened *"# Schedule Forensics
+Local Tool"* and `archive/prior-build-2026-04-16/README.md` did not
+exist there at all.
+
+Nothing broke. `main` stayed green, the merged head was the one CI had
+passed, and the branch was not deleted, so the orphaned commit was
+recoverable by rebasing it onto the new `main` and opening a fresh pull
+request — which is this one. **The cost is a replay and a second PR, for
+the second time in one session.**
+
+**The lesson §8.1n drew is unchanged and is now load-bearing:** a
+session cannot make a merge wait, so a session must not leave work
+sitting on a branch whose PR could be merged out from under it. Push
+each unit and get it merged, or hold the push until the unit is whole.
+Do not treat "it's still a draft" as protection — **both #7 and #8 were
+drafts when the work was pushed, and a draft is one click from merged.**
 
 ### 8.1h Counts in this file are provisional
 
