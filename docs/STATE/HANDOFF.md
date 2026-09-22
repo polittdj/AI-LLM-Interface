@@ -399,7 +399,8 @@ failures as damage you caused.
 
 | Measurement | Value |
 |---|---|
-| **Pristine tree** | **`2117 passed, 0 skipped` — exit 0, 28.65 s** |
+| **Pristine tree at `5198576`** | **`2117 passed, 0 skipped` — exit 0, 28.65 s** |
+| After §8.1j + §8.1l (branch, unmerged) | `2136 passed, 0 skipped` |
 | Earlier: `2029fc3` | `2063 passed, 0 skipped` |
 | Earlier: `72eafcc` | `2006 passed, 0 skipped` |
 | Earlier: `8bf8ae4` | `1994 passed, 6 skipped` |
@@ -708,6 +709,90 @@ the brand as ScheduleForensics LLC and `docs/BUILD-PLAN.md` is
 milestone-for-milestone a schedule tool. Generalising the product
 without amending both leaves the canonical spec contradicting the
 thing it specifies. Operator decision.
+
+### 6.6 Every local backend answered from the last message alone — FIXED 2026-09-22
+
+**The worst defect found in this codebase to date, and it was invisible
+because the answers looked plausible.**
+
+`app/routes/chat.py` dispatched on `hasattr(client, "chat")` and fell
+back to `generate(user_message.content)`. Measured:
+
+| Client | `.chat()` | What it actually received |
+|---|---|---|
+| `GatewayClient` | yes | the full wire |
+| `OllamaClient` | **no** | the latest user message, alone |
+| `ClaudeClient` | **no** | the latest user message, alone |
+
+So on **both local paths** — and `cui-compliance-constraints §2b` makes
+Ollama the default for all CUI work — the system prompt, the attached
+documents, the selected project workspace and the entire transcript were
+computed by `build_wire_messages` and then **thrown away**. The model
+answered from one sentence and returned something readable. Nothing
+raised. Nothing logged.
+
+**The project workspace shipped in #100 was therefore non-functional on
+the only backend a CUI session can legally reach**, from the moment it
+merged until this fix.
+
+**Why the suite certified it.**
+`tests/test_project_workspace.py::test_workspace_text_reaches_the_model_as_cited_context`
+monkeypatches `select_client` with a stub defining `chat`. The stub took
+the branch the real local clients could not, so the test proved the wire
+was *assembled* correctly — never that any real backend receives it.
+**A fake standing in for the thing under test cannot be less capable
+than the thing under test, and this one was more.** That is the general
+lesson; it is not specific to this route.
+
+**Fix.** `chat()` is now part of the `AIClient` contract
+(`app/ai/base.py`) with a default that flattens the role-tagged wire
+into a labelled prompt and calls `generate()`. A backend may override it
+for a native role-aware endpoint; a backend that does not still receives
+everything. The `hasattr` probe is deleted — the route calls
+`client.chat(wire)` unconditionally. A capability probe that silently
+degrades is the wrong shape for that decision.
+
+`tests/test_ai_chat_contract.py` asserts it against the **real client
+classes**, stubbing only `generate` — the one method that opens a
+socket. Mutation-tested: restoring the `hasattr` dispatch and removing
+`chat` from the contract fails five of its eight tests, including the
+end-to-end one.
+
+### 6.7 The NASA FAST/LUNA gateway — inert, and possibly not a real endpoint
+
+**Operator direction, 2026-09-22:** *"I don't want the tool to use
+Ollama at all honestly. I want to access the list of models that are
+available via the NASA API and gateway."*
+
+**The model-listing feature already exists and is not the problem.**
+`POST /ai-settings/test` runs the gate in full, then calls
+`GatewayClient.list_models()` → `GET /v1/models`, and returns the list
+that populates the Model dropdown. The repeated 409s the operator saw
+are that feature declining to run, not its absence.
+
+**What blocks it** is three fields on the `nasa-fast-luna` entry in
+`app/ai/approved_gateways.json`: `ato_reference` and
+`approving_authority` are both `UNVERIFIED`, and
+`accreditation_expires` is `null`. `accreditation_problems()` reports
+all three at once by design. **These are the operator's to supply and
+must never be filled in by a session** — the file's own comment says
+shipping an entry does not accredit it.
+
+**UNVERIFIED — raised with the operator 2026-09-22, not yet answered:**
+whether `https://proxy.fast.luna.nasa.gov` is a real endpoint at all.
+Nothing in this repository establishes that it is, and an entry with
+`UNVERIFIED` in all three accreditation fields is indistinguishable
+from a worked example. If it is a placeholder from an earlier session,
+transcribing an ATO against it would write a fabricated accreditation
+into the version-controlled history of a forensic tool — the precise
+failure `§0` exists to catch. **Do not resolve this by inference.**
+
+**Ollama was left in place.** The operator said they do not want to
+*use* it; removing it would change the `§2b` compliance default, which
+is a separate decision. It remains the no-gateway fallback. Its model
+name is still hardcoded to `schedule-analyst` with no override
+(`§7` row 5d), which is why the local path 404s on a stock install —
+the operator's daemon holds eight models and none carries that name.
 
 ---
 
@@ -1196,6 +1281,43 @@ Two things make this one worth more than a tally mark:
 
 The work itself was green before the merge, so nothing broken landed.
 That is luck, not process, and it should not be read as mitigation.
+
+### 8.1l Session of 2026-09-22 — the prompt every local backend never saw
+
+Same branch, same session as §8.1j. Baseline at the time of this unit:
+`2128 passed, 0 skipped`. After: **`2136 passed, 0 skipped`**, exit 0,
+`ruff` clean, `node --check` clean.
+
+Found while diagnosing "it still doesn't work" on the operator's
+workstation, which is the only reason it was found at all: **every
+local backend was answering from the latest user message alone.** Full
+account in §6.6. The short version is that `hasattr(client, "chat")`
+degraded silently, `GatewayClient` was the only client defining `chat`,
+and the project workspace shipped in #100 was dead on the default CUI
+backend from the moment it merged.
+
+**Three lessons, and the third is the one that generalises.**
+
+1. *A capability probe that silently degrades is the wrong shape.* If
+   the fallback is worse, make it the contract's default so it cannot
+   be reached by accident.
+2. *`ruff` found the smoking gun.* Deleting the branch made
+   `user_message` unused — the binding existed solely to feed the
+   degraded path. An unused-variable warning was the only automated
+   signal this defect ever produced.
+3. **A fake cannot be more capable than the thing it stands in for.**
+   The test asserting workspace text reaches the model passed because
+   its stub defined `chat` and the real clients did not. It proved the
+   wire was assembled, never that anything receives it. When a test
+   substitutes the component whose behaviour is the subject of the
+   assertion, it is testing the substitute. Stub the *transport* — the
+   method that opens a socket — and let the real class run.
+
+This is the third instance in two sessions of the same family: §8.1i's
+wait that passed before the work started, §8.1j's assertion that passed
+before the code existed, and now a stub that passed because it was
+better than production. **Mutation-test anything load-bearing.** It
+cost about ninety seconds each time and caught two of the three.
 
 ### 8.1h Counts in this file are provisional
 

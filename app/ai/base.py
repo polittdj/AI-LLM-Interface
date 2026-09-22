@@ -7,7 +7,7 @@ active raises CuiViolationError before any HTTP call is made.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 
 
 class CuiViolationError(RuntimeError):
@@ -15,6 +15,37 @@ class CuiViolationError(RuntimeError):
     AI client while CUI-safe mode is active. Per §2b/§2f, the only correct
     response is to halt — never to fall back silently to a different
     backend."""
+
+
+ROLE_LABELS: dict[str, str] = {
+    "system": "System",
+    "user": "Analyst",
+    "assistant": "Assistant",
+}
+"""Speaker labels used when flattening a conversation for a
+prompt-only backend. ``user`` renders as *Analyst* rather than *User*
+because that is what the rest of this tool calls the person operating
+it, and a model told who is speaking answers them rather than about
+them."""
+
+
+def flatten_messages(messages: Sequence[Mapping[str, str]]) -> str:
+    """Render role-tagged messages as one labelled prompt.
+
+    Used by :meth:`AIClient.chat`'s default implementation so a backend
+    exposing only ``generate`` still receives the whole conversation.
+    An unrecognised role is labelled with its own name rather than
+    dropped: losing a turn is worse than labelling it oddly.
+    """
+    blocks: list[str] = []
+    for message in messages:
+        role = str(message.get("role", "")).strip().lower()
+        content = str(message.get("content", ""))
+        if not content:
+            continue
+        label = ROLE_LABELS.get(role) or (role.capitalize() if role else "Message")
+        blocks.append(f"{label}: {content}")
+    return "\n\n".join(blocks)
 
 
 class AIClient(ABC):
@@ -40,3 +71,31 @@ class AIClient(ABC):
         before reaching this method. Raw task names, WBS labels, and resource
         names must not appear in the prompt string.
         """
+
+    def chat(self, messages: Sequence[Mapping[str, str]]) -> Iterator[str]:
+        """Stream a reply to a role-tagged conversation.
+
+        **Part of the contract, with a working default, because the
+        alternative was a silent data loss.** The chat route used to
+        dispatch on ``hasattr(client, "chat")`` and fall back to
+        ``generate(user_message.content)`` — the single latest message,
+        with the system prompt, the attached documents, the project
+        workspace and the entire transcript computed and then thrown
+        away. Only :class:`~app.ai.gateway_client.GatewayClient` defined
+        ``chat``, so **every local backend answered from the last
+        message alone** and looked like it was working. An analyst asked
+        a question about an attached exhibit and got an answer from a
+        model that had never seen it.
+
+        A capability probe that silently degrades is the wrong shape for
+        that decision. Overriding this is an optimisation — a backend
+        with a native role-aware endpoint should use it — but a backend
+        that does not override it still receives everything, flattened,
+        rather than quietly receiving a fraction.
+
+        The flattening is deliberately legible: each turn is labelled
+        with its role, because a model handed concatenated text with no
+        speaker boundaries will attribute the analyst's question to
+        itself.
+        """
+        return self.generate(flatten_messages(messages))

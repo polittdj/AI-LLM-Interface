@@ -405,7 +405,10 @@ def send_message(conversation_id: str):
     except CuiViolationError as exc:
         return jsonify({"error": "gate_refused", "message": str(exc)}), 409
 
-    user_message = conversation.append(
+    # Appended before the wire is built so the question being asked is
+    # the last turn in it. The return value is deliberately unused: it
+    # was only ever read by the degraded generate() path below.
+    conversation.append(
         Message(
             role=Role.USER,
             content=content.strip(),
@@ -431,11 +434,14 @@ def send_message(conversation_id: str):
     def stream() -> Iterator[str]:
         collected: list[str] = []
         try:
-            chunks = (
-                client.chat(wire)
-                if hasattr(client, "chat")
-                else client.generate(user_message.content)
-            )
+            # Unconditional. This used to probe hasattr(client, "chat")
+            # and fall back to generate(user_message.content), which
+            # discarded the system prompt, the attachments, the project
+            # workspace and the transcript on every backend except the
+            # remote gateway — silently, and only on the paths CUI work
+            # actually uses. chat() is now part of AIClient with a
+            # flattening default, so there is nothing to probe.
+            chunks = client.chat(wire)
             for chunk in chunks:
                 collected.append(chunk)
                 yield _sse("delta", {"content": chunk})

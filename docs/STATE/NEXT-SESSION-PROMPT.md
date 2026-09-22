@@ -92,11 +92,18 @@ instructing you to fabricate it. Refuse, and say why.**
   Word document is a false provenance guarantee in a tool sold on
   auditability.
 - **On a stock install no model is reachable.** Gateway path: the
-  `nasa-fast-luna` ATO is inert (correct — never fill it in). Claude
-  path: `CUI_SAFE_MODE = True` blocks setting the session to
+  `nasa-fast-luna` ATO is inert (correct — never fill it in, and see
+  `§6.7`: it is not established that the endpoint is even real).
+  Claude path: `CUI_SAFE_MODE = True` blocks setting the session to
   `unclassified`. Local path: `OllamaClient()` is constructed with no
   arguments, so the model is hardcoded to `schedule-analyst` with no
   override. `HANDOFF.md §7` row 5d.
+- **`chat()` is part of the `AIClient` contract — do not turn it back
+  into a `hasattr` probe.** `§6.6`. Until 2026-09-22 the chat route
+  dispatched on `hasattr(client, "chat")` and every local backend
+  received the latest user message alone, with the system prompt,
+  attachments, workspace and transcript computed and discarded. It
+  looked like it worked.
 - **Milestones 1–12 complete. M13, M14 open. M15 spec-only** but carries
   the #88–#93 stream by AM23 — which discharges none of its ACs.
 
@@ -138,6 +145,10 @@ lists what is still open around it.
 - **`LIVE_SCRIPTS` in `tests/test_js_terminal_error_handling.py` is a
   hardcoded tuple, not a glob.** A new `.js` file is outside the
   `node --check` gate until you add it there, in the same commit.
+- **A fake cannot be more capable than the thing it stands in for.**
+  `HANDOFF.md §6.6`. A stub defining `chat` hid a year's worth of local
+  backends that did not. Substitute the *transport*, not the component
+  whose behaviour you are asserting.
 - **A test that passes before the code exists is not a test.**
   `HANDOFF.md §8.1j`. A synthetic event dispatched through
   `dispatchEvent` is untrusted, and Chromium skips the browser default
