@@ -147,9 +147,15 @@ not modify them.
   unit. **That is twice in a row that luck, not a control, prevented
   the loss** — and the two occasions it did not hold (#7, #8, #9) cost
   a rebase each.
+- **Twelfth incident, 2026-09-22: PR #117, marked ready at `21:03:45Z`
+  and merged at `21:03:49Z` — four seconds**, tying #11. Codex posted
+  its quota notice at `21:03:49Z`, the same second as the merge.
+  Nothing orphaned. **Three consecutive incidents have now cost
+  nothing because the session happened to be idle**, which is a
+  property of the timing, not of any control.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Eight for eight across #95, #96, #100, #101, #103,
-  #114, #115 and #116.
+  steady state.** Nine for nine across #95, #96, #100, #101, #103,
+  #114, #115, #116 and #117.
   Treat "ready for review" on this
   repository as meaning *no review will occur* unless a human performs
   one, because no bot is going to.

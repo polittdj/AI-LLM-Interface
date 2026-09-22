@@ -38,6 +38,9 @@ from __future__ import annotations
 
 import threading
 
+from app.chat.conversation import NO_RETRIEVAL_MATCH_DECLARATION
+from app.costelements import CatalogError, assess, load_catalog
+from app.costelements import render as render_coverage
 from app.knowledge.corpus import TrustTier, chunk_plain_text
 from app.knowledge.index import KnowledgeBase, to_prompt_context
 from app.projects.store import ProjectStore, StoredDocument
@@ -119,6 +122,45 @@ def clear_cache() -> None:
     _CACHE.clear()
 
 
+def _coverage_note(documents: tuple[StoredDocument, ...]) -> str:
+    """Which expected cost elements appear by name in this workspace.
+
+    **The one question no amount of reading answers.** Retrieval and a
+    map-reduce pass share a blind spot — a missing element of cost is in
+    none of the documents, so nothing that reads them can find it. Only
+    comparison against a list of what should be there can, and that list
+    is :mod:`app.costelements`.
+
+    Included on every message rather than only on questions that sound
+    like completeness questions, because guessing intent from wording is
+    how an analyst asking "is anything wrong here" silently gets a
+    narrower answer than they asked for. It costs on the order of a
+    kilobyte against a multi-million-character budget.
+
+    A broken operator catalog is **reported, never silently replaced**
+    with the generic one: a tool that quietly reverted would check
+    against the wrong list while the operator believed theirs was in
+    force, and would say so in good faith.
+    """
+    readable = {
+        document.source_name: document.text
+        for document in documents
+        if not document.is_empty
+    }
+    if not readable:
+        return ""
+
+    try:
+        catalog = load_catalog()
+    except CatalogError as exc:
+        return (
+            f"[Cost-element coverage was not checked: {exc} No conclusion "
+            f"about missing elements can be drawn from this conversation.]"
+        )
+
+    return render_coverage(assess(catalog, readable))
+
+
 def render_context(
     store: ProjectStore,
     project_id: str,
@@ -185,6 +227,10 @@ def render_context(
             f"contents cannot be answered from them.]"
         )
 
+    coverage = _coverage_note(documents)
+    if coverage:
+        notes.append(coverage)
+
     hits = base.search(query, limit=limit, tiers=[TrustTier.PROJECT])
     fixed = len(header) + sum(len(note) + 2 for note in notes)
     body = to_prompt_context(
@@ -194,6 +240,17 @@ def render_context(
 
     if not body and not notes:
         return ""
+
+    if not body:
+        # The workspace has something to say — coverage, or a document
+        # that yielded no text — but retrieval matched nothing. Before
+        # cost-element coverage existed, returning a non-empty block in
+        # this case was impossible, so the caller's own declaration
+        # covered it. Now it is reachable, and omitting the declaration
+        # here reintroduces exactly the silence §8.1v closed: the model
+        # would see workspace material and infer the workspace had been
+        # searched against the question.
+        notes.append(NO_RETRIEVAL_MATCH_DECLARATION)
 
     return "\n\n".join([header, *notes, body]).strip()
 

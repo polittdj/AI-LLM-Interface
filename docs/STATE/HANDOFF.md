@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 1800a0d
-git rev-list --count origin/main          # expect: 157
+git rev-parse origin/main                 # expect: 1afdd1b
+git rev-list --count origin/main          # expect: 158
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -3191,3 +3191,114 @@ The compliance layer (`§8.1aa`: citation-bound indicators **plus** a
 separately-marked model opinion, the opinion layer holding **no
 citation privileges**) is still not built and needs the operator to
 supply the authority text.
+
+---
+
+### 8.1ad Session of 2026-09-22 — the question no reading answers
+
+Baseline on `main @ 1afdd1b`: **`2396 passed`**. After: **`2427 passed,
+0 skipped`**, `ruff` clean. New package `app/costelements/`, wired into
+the workspace prompt via `app/projects/retrieval.py`.
+
+#### What it is
+
+*Is any element of cost missing?* — the operator's fifth question, and
+the only one that **no amount of reading can answer**. `§8.1x` recorded
+that about BM25; `§8.1ab` recorded that map-reduce inherits it. A
+missing element is in none of the documents, so nothing that reads them
+can find it. Only comparison against a list of what should be there
+works, and this package is that list plus a matcher.
+
+#### The dangerous part is the wording, not the matching
+
+**"Not found by name" is not "missing."** An element may be present
+under a name the catalog does not know, priced inside another element,
+or in a document the workspace does not hold. All three are stated in
+the output. Nothing here returns a verdict; it returns *questions to
+ask*.
+
+**The converse is weaker still.** A term appearing means the subject is
+*mentioned*, not that it is priced, complete or correct — **a volume
+stating "no travel is proposed" contains the word "travel"**, and the
+rendered header says exactly that, with that example. Every mention
+carries the document it came from and an excerpt, so the analyst judges
+rather than trusts.
+
+Most of the tests assert on **what the output says**, not on what it
+found. A correct list under a sentence that reads as a compliance
+finding is the failure mode that ends up in front of a contracting
+officer.
+
+#### No regulatory catalog ships, and none will be written from memory
+
+A `Catalog` carries an `authority` string; empty means it claims none.
+`GENERIC_CATALOG` is of that kind — ordinary cost-accounting vocabulary
+(direct labor, fringe, overhead, G&A, materials, subcontracts, ODC,
+travel, escalation, fee, cost of money, basis of estimate), **not a
+transcription of any regulation**, and every output built from it says
+so in bold: *this list carries no authority… nothing below is a
+compliance finding.*
+
+The natural authority is the FAR cost-element structure for proposal
+submission, commonly cited as **FAR 15.408 Table 15-2 — unverified
+here, and FAR is amended.** The operator supplies the text and the
+citation via `COST_ELEMENT_CATALOG`, or the tool goes without. When
+they do, the output says the operator *attributes* it to that source;
+the tool never vouches for a citation itself.
+
+**A broken operator catalog raises rather than falling back.** Silently
+reverting to the generic list would check against the wrong catalog
+while the operator believed theirs was in force — and would say so in
+good faith. The workspace reports the failure and states that no
+conclusion about missing elements can be drawn.
+
+#### Matching is whole-word, and `\b` is not enough
+
+`fee` must not match inside `coffee`. But `\bG&A\b` **does not mean what
+it looks like it means** — `&` is not a word character, so the boundary
+lands in the wrong place on the single commonest indirect-rate
+abbreviation in US Government contracting. Lookarounds on
+`[0-9A-Za-z]` instead.
+
+#### The regression writing this caused, and the test that caught it
+
+`§8.1v` closed a silence: a workspace that matched nothing was omitted
+without comment, and the model answered as though the workspace had
+been searched and found empty. The declaration fired when
+`render_context` returned `""`.
+
+**Coverage made that impossible** — there is now always something to
+say — so the declaration became unreachable and the silence came
+straight back. An existing test
+(`test_a_workspace_that_matched_nothing_says_so`) went red immediately.
+
+Fixed by naming the sentence once as
+`conversation.NO_RETRIEVAL_MATCH_DECLARATION` and firing it from
+**both** places that can discover it: the caller, when the provider
+returns nothing at all, and `render_context`, when retrieval matched
+nothing but the workspace still has coverage to report. Two copies
+would drift (`§8.1o`); a test asserts the two call sites hold the same
+object.
+
+**The general lesson: a change that makes a function's empty return
+unreachable silently disables everything downstream that keyed on it.**
+
+#### Mutations
+
+Eleven, all red on the final code: substring matching (1), every
+catalog claiming authority (3), a regulatory citation invented for the
+shipped list (1), absence reworded as a finding (2), presence reworded
+as confirmation (1), an unreadable operator catalog falling back
+silently (2), the silence fix re-broken (2), coverage never reaching the
+prompt (3), aliases not short-circuiting (1). Control: **68 passed**.
+
+Two mutations misfired first — one targeted the wrong file, one changed
+only a message no test pinned. **A mutation that does not change
+behaviour proves nothing** (`§8.1y`), and a green mutation run must be
+read as suspiciously as a green test.
+
+#### Still open
+
+Unchanged and both on the operator: **rate data** (stated "not in one
+place / not sure yet", so the intake must accept several shapes) and
+**authority text** for the compliance layer.

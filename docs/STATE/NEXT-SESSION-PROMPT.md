@@ -23,8 +23,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 1800a0d (157) or later
-git rev-list --count origin/main             # expect 157+
+git rev-parse origin/main                    # expect 1afdd1b (158) or later
+git rev-list --count origin/main             # expect 158+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -317,7 +317,12 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *PDF cost figures with no column and no arithmetic* —
+**Retired:** *"Is any element of cost missing" being unanswerable* —
+`app/costelements/` landed 2026-09-22, `§8.1ad`; read it before
+changing any wording in `coverage.render`, and read it for the
+regression it caused: making `render_context`'s empty return
+unreachable silently disabled `§8.1v`'s silence fix.
+*PDF cost figures with no column and no arithmetic* —
 fixed 2026-09-22, `§8.1ac`; read it for the dependency trap that would
 have bricked the launcher, and for a finding that named the same cell
 as both footing and not footing.
