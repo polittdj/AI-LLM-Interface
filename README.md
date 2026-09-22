@@ -1,33 +1,12 @@
-# Schedule Forensics Local Tool
+# AI LLM Interface
 
-A local web application for forensic CPM (Critical Path Method) schedule analysis of Microsoft Project (`.mpp`) files. Parses MPP files locally via Java + MPXJ, runs deterministic forensic analysis, and generates AI-powered narrative reports — all while keeping sensitive data on the local machine.
+A local web application for asking an AI model questions — on their own,
+or about documents you give it. Spreadsheets and PDFs today, with a
+project library that keeps reference documents across sessions.
 
-> ## ⚠ THIS README IS OUT OF DATE — DO NOT TRUST IT AS A MAP OF THIS REPOSITORY
->
-> Everything below describes the **pre-greenfield build**, which now lives in
-> `archive/prior-build-2026-04-16/`. That status line — *"Complete — all six
-> build phases shipped, 136 tests passing"* — was written in commit `c727d1b`
-> on 2026-04-09. This file was last edited on 2026-04-13, **three days before
-> commit `f61f88b` archived the very tree it documents** and five days before
-> `Milestone 1 — Greenfield wipe` began the current build.
->
-> Measured on 2026-09-21: of 16 paths this README asserts, **12 are absent
-> from the live tree and 14 are present under `archive/`**. `run.sh` and
-> `run.bat`, named under "Quick start" below, exist in neither — **use the
-> launcher in "Start here" instead.** The live suite is **2,019 tests**,
-> not 136.
->
-> **Live sources of truth, in order:**
->
-> | For | Read |
-> |---|---|
-> | Current state, milestones, environment, open findings | `docs/STATE/HANDOFF.md` |
-> | The authoritative Phase 1 specification | `docs/BUILD-PLAN.md` |
-> | Project rules, phase, conventions | `.claude/CLAUDE.md` |
->
-> The body below is retained deliberately: it is accurate documentation of
-> the archived build, and deleting it would destroy that record. Rewriting it
-> against the live tree is a tracked unit of work — `docs/STATE/HANDOFF.md §6.2`.
+Everything runs on your machine. The server binds `127.0.0.1` and
+nothing is reachable from the network. Which model answers is your
+choice: a local one, or a remote endpoint you have explicitly approved.
 
 ---
 
@@ -39,8 +18,8 @@ A local web application for forensic CPM (Critical Path Method) schedule analysi
 powershell -ExecutionPolicy Bypass -File scripts\Install-DesktopShortcut.ps1
 ```
 
-Then double-click **Schedule Forensics**. It starts the tool and opens the
-analyst chat interface. First run builds a `.venv` and takes a minute.
+Then double-click the shortcut. First run builds a `.venv` and takes a
+minute.
 
 **Any platform — run it directly:**
 
@@ -48,251 +27,194 @@ analyst chat interface. First run builds a `.venv` and takes a minute.
 python -m app.main        # http://127.0.0.1:5000
 ```
 
-The server binds `127.0.0.1` only; nothing is reachable from the network.
+`create_app()` refuses to start without `FLASK_SECRET_KEY` set. The
+launcher sets one for you; set your own if you start the app by hand.
 
 | Where | What |
 |---|---|
-| `/chat` | Analyst chat — conversations, document attachments, streaming |
-| `/` | Schedule upload and forensic dashboard |
-| Settings drawer in `/chat` | Gateway selection and API key |
+| `/chat` | The main interface — conversations, file attachments, project workspaces |
+| Settings drawer in `/chat` | Pick a model endpoint, enter its key, set the session's data marking |
+| `/` | A separate schedule-analysis dashboard — see [below](#the-schedule-analysis-surface) |
 
-**Documents readable today:** `.xlsx`, `.pdf`, `.pptx`, `.xer`, schedule
-`.xml`. `.mpp` needs MS Project (COM) or Java on `PATH` for the MPXJ
-fallback; nothing else does.
-
-**Connecting an approved model:** endpoints live in
-`app/ai/approved_gateways.json`, the only place an endpoint can become
-eligible to receive CUI or ITAR-controlled content. An entry is **inert**
-until `ato_reference` and `approving_authority` carry real values from your
-own authorization — shipping an entry does not accredit it.
-
-Full install notes, including removal and what the installer does and does
-not change on the workstation: **`docs/DESKTOP-INSTALL.md`**.
-
+Install notes, including removal and what the installer does and does not
+change on the workstation: **`docs/DESKTOP-INSTALL.md`**.
 
 ---
 
-## What it does
+## What you can do with it
 
-Drop in one `.mpp` (single-schedule health check) or two (prior + later comparative analysis) and get:
+**Ask a question.** Open `/chat`, type, get a streamed answer. No file
+required.
 
-- **DCMA 14-Point Schedule Health Assessment** — every check in the Defense Contract Management Agency's industry-standard scorecard
-- **Critical Path calculation** — forward + backward pass across all four relationship types with lag, summary/milestone handling, and cycle detection
-- **Schedule comparator** — per-task date/duration/float deltas, added/deleted/completed tracking, logic-change detection
-- **Delay root-cause analysis** — first-mover identification, cascade tracing, concurrent-delay windows
-- **Manipulation detection** — 14 deterministic patterns across duration, logic, baseline, float, and progress categories, with HIGH/MEDIUM/LOW confidence scoring
-- **Float consumption analysis** — tasks that became critical, WBS rollups, trend detection
-- **Earned Value metrics** — PV/EV/AC/BAC/SV/CV/SPI/CPI/TCPI/EAC, auto-switching between cost mode and working-day mode
-- **AI-generated narrative** streamed into the dashboard and embeddable in exports
-- **Word / Excel / PDF exports** with professional formatting
+**Attach a document and ask about it.** Drag a file onto the
+conversation or use the attach control. The file is read, its text is
+extracted, and the text is added to the prompt. The bytes are discarded
+in the same request — only extracted text is kept, and only in memory.
 
-The forensic engine does ~90% of the work deterministically. The AI layer only writes prose from pre-computed metrics, so CUI data can be fully analyzed without ever touching an AI model.
+**Build a project workspace.** A project is a named library of
+documents that persists across conversations, in the way Claude
+desktop's projects do. Select a project and its documents become
+available to every conversation you point at it, without re-attaching
+them. Large workspaces are searched rather than pasted wholesale: the
+passages bearing on your question are retrieved and the rest is left
+out.
 
----
-
-## Architecture
-
-```
-  ┌────────────────────────────────────────────────────────────────┐
-  │                    Flask web UI (app/main.py)                  │
-  └─────────┬──────────────┬──────────────┬──────────────┬─────────┘
-            │              │              │              │
-            ▼              ▼              ▼              ▼
-      app/parser/    app/engine/      app/ai/       app/export/
-      MPXJ via     Deterministic    Abstract AI    Word / Excel /
-      JPype1       forensic         backend +      PDF generators
-                   analysis         Ollama/Claude
-            │              │              │              │
-            └──────────────┴──────────────┴──────────────┘
-                                  │
-                      All results are Pydantic v2 models
-                      pickled to UPLOAD_FOLDER per analysis
-```
-
-### Dual-mode AI backend
-
-- **Local mode (Ollama)** — `schedule-analyst` model on `localhost:11434`. Required for any project rated CUI or higher. Raw data never leaves the workstation.
-- **Cloud mode (Anthropic Claude API)** — `claude-sonnet-4-20250514` by default. Available only for projects explicitly marked unclassified. Higher narrative quality but sends the pre-computed prompt over the public internet.
-
-Every AI interaction goes through the abstract `AIBackend` interface in `app/ai/base.py`. The engine never sends raw MPP content to any cloud service — only the pre-computed metric prompt built by `app/ai/prompt_builder.py`, and only after an explicit operator action.
+**Choose where the question goes.** Three backends: a local model via
+Ollama, Anthropic's API, or a remote gateway from your own approved
+list. Nothing is sent anywhere until you have selected an endpoint and
+supplied its key.
 
 ---
 
-## Requirements
+## File formats
 
-| Dependency | Version | Why |
-|------------|---------|-----|
-| Python     | 3.11+   | Backend runtime |
-| Java       | OpenJDK 17+ | Required by MPXJ for MPP parsing |
-| Ollama     | Latest  | Local AI (only needed for CUI-rated projects) |
-| Anthropic API key | optional | Cloud AI (only for unclassified projects) |
+Readable as a chat attachment or a project document, today:
 
-All Python dependencies are listed in `requirements.txt` and pin to major versions that work together.
+| Format | Extension | Reader |
+|---|---|---|
+| Excel workbook | `.xlsx`, `.xlsm` | openpyxl |
+| PDF | `.pdf` | pypdf |
+| PowerPoint | `.pptx` | python-pptx |
+| Primavera P6 export | `.xer` | built-in parser |
+| Schedule XML | `.xml`, `.pmxml` | built-in parser |
+
+**Excel and PDF are the focus.** The other three work and are tested;
+they are simply not where the effort is going right now.
+
+### Not yet, and honestly labelled
+
+**`.mpp` (Microsoft Project) is not accepted as a chat attachment or a
+project document.** It is readable only by the separate schedule
+dashboard described below, and only where Microsoft Project is
+installed (COM automation) or Java is on `PATH` for the MPXJ fallback.
+Bringing `.mpp` into the chat and project surfaces — so you can drop one
+in and ask about it like any other file — is roadmapped, not built.
+
+`.docx`, `.txt`, `.md` and `.csv` are not readable at all yet. They are
+next.
+
+---
+
+## Connecting a model
+
+Open the settings drawer in `/chat`.
+
+**Local model (Ollama).** No key, no network egress. Requires a running
+Ollama daemon.
+
+**Approved remote gateway.** Endpoints are declared in
+`app/ai/approved_gateways.json` — the only place an endpoint can become
+eligible to receive controlled content. The settings UI selects from
+that list and can never mint a new entry at runtime, so adding an
+endpoint is a deliberate, reviewable, version-controlled edit.
+
+Select the endpoint, tick the attestation box, paste the key, and use
+**Test connection** before relying on it.
+
+**About the key.** It is sent only as the endpoint's `Authorization`
+header. It is never written to the repository, never placed in a
+cookie, and never logged. By default it lives in process memory and is
+re-entered after a restart; optional persistence goes through Windows
+Credential Manager, which needs no administrator rights. Reads return a
+fingerprint — prefix and length — never the key.
+
+**About the paperwork.** A registry entry records an `ato_reference`,
+an `approving_authority` and an expiry. Recording them strengthens your
+audit position; they do not gate the endpoint. What does halt: an entry
+that does not claim the classification you are sending, an expiry that
+has lapsed, and an expiry that cannot be parsed. No attestation
+overrides those.
+
+---
+
+## Keeping data local
+
+The defaults assume your documents are sensitive.
+
+- The server binds `127.0.0.1`. Nothing is reachable from the network.
+- Uploaded bytes are extracted and deleted within the same request. Only
+  extracted text is retained, and conversations live in memory.
+- A session carries a data marking. A project workspace carries its own.
+  When a conversation draws on a workspace, the **more restrictive of the
+  two** governs where it may be sent — because selecting a workspace
+  means transmitting that workspace's text.
+- Every transmission to a remote endpoint, **and every refusal**, is
+  recorded in an append-only egress log.
+- Retrieval over a workspace is lexical (BM25) and runs in the standard
+  library. Building an embedding index by calling a hosted embedding API
+  would itself be an export, so nothing here does that.
+
+On a stock install, `CUI_SAFE_MODE` is on and blocks the Anthropic path
+until you mark a session unclassified.
+
+---
+
+## The schedule-analysis surface
+
+Separate from `/chat`, at `/`, there is a schedule forensics dashboard:
+upload one or two Microsoft Project files and get a DCMA 14-point health
+assessment (`app/metrics/`, one module per check), critical-path
+calculation, version comparison, driving-path and float analysis, and
+manipulation-pattern scoring (`app/engine/`).
+
+**Report export to Word, Excel or PDF is not built.** The prior build
+had it; this one does not yet. Results are rendered in the browser.
+
+**It is a specialised tool that happens to live in the same
+application, not what this application is for.** If you are here for
+general document analysis, you want `/chat` and can ignore `/`
+entirely. It is documented here because it exists and is reachable, and
+a README that hid a whole surface would be lying by omission.
 
 ---
 
 ## Installation
 
-### 1. Clone and create a virtualenv
-
 ```bash
-git clone https://github.com/polittdj/AI-Schedule-Analysis-Solutions.git
-cd AI-Schedule-Analysis-Solutions
-python3 -m venv .venv
-source .venv/bin/activate          # macOS / Linux
-.venv\Scripts\activate              # Windows PowerShell
-```
-
-### 2. Install Java
-
-MPP parsing uses Java under the hood. Any OpenJDK 17+ is fine:
-
-- **macOS:** `brew install openjdk@21`
-- **Ubuntu/Debian:** `sudo apt install openjdk-21-jre-headless`
-- **Windows:** download from https://adoptium.net/ and add `bin/` to `PATH`
-
-Verify with:
-
-```bash
-java -version
-```
-
-### 3. Install Python dependencies
-
-```bash
+git clone <this repository>
+cd AI-LLM-Interface
+python -m venv .venv
+source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-This installs Flask, Pydantic v2, JPype1, the `mpxj` package (which bundles the MPXJ JARs), `anthropic`, `requests`, `python-docx`, `openpyxl`, and `reportlab`.
+**Optional, for a local model:** install [Ollama](https://ollama.com)
+and start the daemon.
 
-### 4. Install Ollama (optional, for CUI-rated projects)
-
-```bash
-# macOS / Linux
-curl -fsSL https://ollama.com/install.sh | sh
-
-# Start the daemon
-ollama serve
-```
-
-Create a `schedule-analyst` model from the provided Modelfile (once the Modelfile is added to `ollama/`):
-
-```bash
-ollama create schedule-analyst -f ollama/Modelfile
-```
-
-Or point the tool at any other model by setting the `OLLAMA_MODEL` environment variable.
-
-### 5. (Optional) set the Claude API key for unclassified work
-
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-```
-
-Never set this on a workstation that handles CUI data.
-
----
-
-## Running the app
-
-### Quick start
-
-```bash
-# macOS / Linux
-./run.sh
-
-# Windows
-run.bat
-```
-
-Both scripts check for Python + Java, install dependencies, and start the Flask dev server on <http://localhost:5000>.
-
-### Or manually
-
-```bash
-python -m app
-# equivalent:
-python -m app.main
-```
-
-The Flask app binds to `127.0.0.1:5000` by default (localhost only). Press `Ctrl+C` to stop.
-
----
-
-## Usage walkthrough
-
-### 1. Upload
-
-Open <http://localhost:5000>. Choose a mode:
-
-- **Single schedule** — runs CPM, DCMA 14-point, earned value on one `.mpp` file
-- **Comparative (2 updates)** — all of the above plus comparator, manipulation detection, float consumption, and delay root-cause analysis
-
-Drag the file(s) into the dropzone(s) or click to browse. Click **Run Analysis**.
-
-> *(Screenshot placeholder: dark-themed upload page with two dropzones labeled "Prior Update" and "Later Update", a mode toggle at the top, and a blue "Run Analysis" button at the bottom.)*
-
-### 2. Analysis dashboard
-
-After the parser and engine finish, you land on a tabbed dashboard:
-
-| Tab | Content |
-|-----|---------|
-| **Executive Summary** | AI narrative panel with "Generate AI Analysis" button + project overview cards |
-| **DCMA Scorecard** | 14 metrics with PASS/FAIL badges and the underlying values |
-| **Critical Path** | Sortable/filterable table of CP tasks with ES/EF/LS/LF/float |
-| **Slippage** *(comparative only)* | Top-10 finish-slip bar chart + full slip table + root-cause list |
-| **Manipulation** *(comparative only)* | Score gauge + findings grid colored by HIGH/MEDIUM/LOW confidence |
-| **Float Analysis** *(comparative only)* | Float delta histogram + became/dropped-off critical tables |
-| **All Tasks** | Full task list with search, filters, pagination, CSV export |
-
-> *(Screenshot placeholder: dashboard showing the DCMA Scorecard tab — 14-row table with some green PASS badges and a few red FAIL rows, a metric ribbon at the top, and tab navigation along the middle.)*
-
-### 3. Generate the AI narrative
-
-On the **Executive Summary** tab, edit the "Request" textbox if you want to steer the narrative, then click **Generate AI Analysis**. The response streams into the panel in real time via SSE. Narratives take a few seconds (Claude) or up to a minute (Ollama, depending on hardware).
-
-> *(Screenshot placeholder: the Executive Summary tab with a streaming AI narrative visible in a monospace panel on the left and a project overview card stack on the right.)*
-
-### 4. Export
-
-Click **DOCX**, **XLSX**, or **PDF** in the top-right of the analysis page:
-
-- **DOCX** — full narrative report with cover page, DCMA table, critical path, slippage analysis, manipulation findings, float summary, earned value, recommendations, conclusion
-- **XLSX** — six-sheet workbook: Summary, All Tasks, Critical Path, Slippage, DCMA Scorecard, Manipulation
-- **PDF** — same structure as DOCX, formatted for email / claim-package attachment
+**Optional, for the `.mpp` path on the schedule dashboard:** Microsoft
+Project (COM automation) or a JRE on `PATH` for the MPXJ fallback.
+Nothing else in the application needs Java.
 
 ---
 
 ## Configuration
 
-Everything is driven by environment variables. The `Config` class in `app/config.py` reads them at startup; there are no config files to edit.
+| Variable | Effect |
+|---|---|
+| `FLASK_SECRET_KEY` | **Required.** `create_app()` refuses to start without it. |
+| `PROJECT_ROOT` | Where project workspaces are stored. |
+| `SCHEDULE_PARSER_ENABLED` | Opt in to the real `.mpp` parser on the dashboard. Off by default. |
 
-| Variable | Default | Meaning |
-|----------|---------|---------|
-| `AI_MODE` | `local` | `local` (Ollama, CUI-safe) or `cloud` (Claude API) |
-| `OLLAMA_URL` | `http://localhost:11434` | Ollama server URL |
-| `OLLAMA_MODEL` | `schedule-analyst` | Model name served by Ollama |
-| `OLLAMA_TIMEOUT` | `120` | Seconds to wait for an Ollama response |
-| `ANTHROPIC_API_KEY` | *(unset)* | Required for cloud mode |
-| `ANTHROPIC_MODEL` | `claude-opus-4-6` | Claude model ID (Opus 4.6 is the default) |
-| `ANTHROPIC_MAX_TOKENS` | `16384` | Hard ceiling on a single Claude response (must exceed `ANTHROPIC_THINKING_BUDGET`) |
-| `ANTHROPIC_THINKING` | `true` | Enable Claude extended thinking — private chain-of-thought reasoning before the final narrative |
-| `ANTHROPIC_THINKING_BUDGET` | `10000` | Token budget for extended thinking (counted separately from output tokens) |
-| `SANITIZE_DATA` | `false` | Replace task/resource/project names with `Task A`-style labels before any AI call |
-| `UPLOAD_FOLDER` | `./uploads` | Where uploads and analysis artifacts are stored |
-| `MAX_FILE_SIZE` | `524288000` (500 MB) | Upload size cap |
-| `SECRET_KEY` | insecure dev key | Flask session signing key — **set to a real secret in production** |
-| `MAX_PROMPT_TOKENS` | `6000` | Hard ceiling on the AI prompt size (fits in 8K Ollama context) |
+Model endpoints are configured in the settings drawer, not in
+environment variables. Keys are never read from the repository tree.
 
-### AI mode toggle
+---
 
-- **For CUI-rated work:** leave `AI_MODE=local` and make sure Ollama is running locally. `Config.is_cui_safe_mode()` returns `True` in this configuration.
-- **For unclassified work:** set `AI_MODE=cloud` and `ANTHROPIC_API_KEY=sk-ant-...`. The sidebar badge in the web UI flips to "Cloud Mode" and the settings page shows the Claude status indicator.
+## Testing
 
-### Data sanitization
+```bash
+python -m pytest -q          # full suite
+python -m pytest -m browser  # Playwright tests only
+```
 
-Set `SANITIZE_DATA=true` to strip all task/resource/project names before any AI call. `DataSanitizer` replaces names with deterministic labels (`Task A`, `Task B`, ...), calls the AI backend, and then substitutes the original names back into the response. Numeric data (dates, durations, slack, percentages) is preserved.
+The browser tests drive real Chromium and run locally. Do not run
+`python -m playwright install` — the fixture falls back to the
+container's Chromium.
+
+Lint with `ruff check .`, which is what CI runs. `ruff` does not lint
+JavaScript; `tests/test_js_terminal_error_handling.py` runs
+`node --check` over the live scripts, and a new `.js` file must be added
+to its list in the same commit.
 
 ---
 
@@ -300,99 +222,59 @@ Set `SANITIZE_DATA=true` to strip all task/resource/project names before any AI 
 
 ```
 app/
-├── __main__.py            # python -m app entry point
-├── main.py                # Flask app factory + routes
-├── config.py              # env-var driven Config class
-├── parser/
-│   ├── schema.py          # Pydantic v2 models (ScheduleData, TaskData, ...)
-│   ├── mpp_reader.py      # JPype1 + MPXJ bridge, lazy JVM
-│   └── calendar_parser.py # Work calendar extraction + calendar-day helper
-├── engine/
-│   ├── cpm.py             # Forward/backward pass + critical path
-│   ├── comparator.py      # Two-schedule diff with logic-change detection
-│   ├── dcma.py            # DCMA 14-point assessment
-│   ├── delay_analysis.py  # First-mover / cascade / concurrent windows
-│   ├── earned_value.py    # PV/EV/AC/SPI/CPI/TCPI/EAC
-│   ├── float_analysis.py  # Float delta tracking and WBS rollups
-│   └── manipulation.py    # 14 manipulation detection patterns
-├── ai/
-│   ├── base.py            # AIBackend abstract class
-│   ├── prompt_builder.py  # Structured prompt from engine results
-│   ├── sanitizer.py       # Task-name anonymization + reverse mapping
-│   ├── ollama_client.py   # Local Ollama HTTP client (CUI-safe)
-│   └── claude_client.py   # Anthropic SDK wrapper (unclassified only)
-├── export/
-│   ├── docx_report.py     # python-docx report
-│   ├── xlsx_export.py     # openpyxl workbook
-│   └── pdf_report.py      # reportlab PDF
-├── web/
-│   ├── templates/         # base, index, analysis, settings
-│   └── static/
-│       ├── css/style.css  # dark theme
-│       ├── js/app.js      # vanilla JS (no build step)
-│       └── lib/           # Chart.js / Tabulator.js placeholders
-└── knowledge_base/        # future RAG knowledge store
+  ai/           model backends, approved-gateway registry,
+                credential store, egress log
+  chat/         conversations and the prompt budget
+  documents/    format extractors (xlsx, pdf, pptx, xer, schedule xml)
+  knowledge/    BM25 index and corpus chunking
+  projects/     project workspaces: storage and retrieval
+  routes/       HTTP surface
+  sessions/     session state
+  storage/      persistence helpers
+  web/          templates, CSS, JavaScript
 
-tests/
-├── test_parser.py         # 25 tests
-├── test_engine_core.py    # 23 tests — CPM, comparator, delay
-├── test_engine_forensics.py  # 22 tests — DCMA, manipulation, EV, float
-├── test_ai.py             # 32 tests — prompt builder, sanitizer, clients, config
-├── test_export.py         # 17 tests — DOCX, XLSX, PDF
-└── test_integration.py    # 17 tests — Flask end-to-end (parser mocked)
-
-ollama/                    # Modelfile + prompts for the schedule-analyst model
-run.sh / run.bat           # Launchers
-requirements.txt
+  -- the `/` schedule dashboard --
+  parsers/      .mpp / .xer readers
+  models/       schedule data model
+  metrics/      DCMA 14-point checks, one module per check
+  engine/       CPM, comparator, driving path, manipulation scoring
+  overlay/      NASA overlay on the DCMA results
+  contracts/    interface contracts between the above
+docs/
+  BUILD-PLAN.md          the specification
+  DESKTOP-INSTALL.md     Windows install and removal
+  STATE/HANDOFF.md       measured state, open findings, session log
+archive/
+  prior-build-2026-04-16/  the pre-greenfield build, with its own README
 ```
 
----
-
-## Adding documents for the future RAG upgrade
-
-The `app/knowledge_base/` directory and the `[CONTEXT_START]` / `[CONTEXT_END]` tags in `app/ai/prompt_builder.py` are reserved for a future retrieval-augmented generation layer. To prepare:
-
-1. **Drop markdown or text files into `app/knowledge_base/`** — forensic delay-analysis methodologies, contract clauses, historical case studies, etc.
-2. **The future RAG module** will:
-   - Embed every document chunk via `sentence-transformers`
-   - Store embeddings in ChromaDB (planned dependency, not yet installed)
-   - On each `build_prompt` call, retrieve the top-K relevant chunks and inject them between `[CONTEXT_START]` and `[CONTEXT_END]`
-3. **No refactor is required** — the hooks are already in place. The prompt builder honors the placeholders today, and the AI backends don't care what's inside them.
-
-Until the RAG module ships, anything between the tags is ignored by the AI.
+`docs/STATE/HANDOFF.md` is the live source of truth for what is built,
+what is open and what is merely intended. Where this README and that
+document disagree, that document was measured more recently.
 
 ---
 
-## Testing
+## Roadmap
 
-```bash
-python -m pytest tests/ -v
-```
+Nearest first. None of this is committed to a date.
 
-136 tests across 6 files, all passing. The integration tests monkey-patch `parse_mpp` so the full Flask → engine → export pipeline runs in under 2 seconds without starting the JVM.
-
----
-
-## Security
-
-- Raw MPP content never leaves the machine in either mode.
-- Cloud mode only transmits the structured metric prompt built from pre-computed engine output.
-- `DataSanitizer` provides an additional opt-in layer that anonymizes names before the prompt is built.
-- Uploads are written to `UPLOAD_FOLDER` (defaults to `./uploads`). A production deployment should configure a restricted filesystem location and a TTL reaper.
-- `SECRET_KEY` defaults to an insecure dev key — override it in any real deployment.
+1. `.docx`, `.txt`, `.md` and `.csv` extraction.
+2. Morphological matching in workspace retrieval. Search is currently
+   exact-token, so an exhibit reading "delayed" does not match a
+   question asking about "delay". The prompt says so when it happens
+   rather than answering silently without the workspace, but a
+   declaration is not the evidence you wanted.
+3. `.mpp` and richer `.xer` analysis from the chat and project surfaces,
+   rather than only the dashboard.
+4. Multi-version comparison and a retrieval-augmented reference layer.
 
 ---
 
 ## License
 
-Internal tool — license TBD by the owner organization.
+Internal tool — license to be set by the owner.
 
 ## Contributing
 
-Bug reports and patches welcome. Run the full test suite before opening a PR:
-
-```bash
-python -m pytest tests/ -v
-```
-
-And keep the architectural rule in mind: **the forensic engine must do the analysis; the AI layer only writes prose.**
+Run `ruff check .` and the full suite before opening a pull request.
+Pull requests open as drafts.

@@ -217,10 +217,17 @@ Nothing here is pre-authorised. Confirm with the operator first.
    application cannot talk to any model at all on a stock install.
 3. **Close or decompose M13 / M14** (L) — `HANDOFF.md §2`. The only two
    open milestones with no closure commit. Scope before coding.
-2. **Rewrite `README.md`'s stale body** (M) — `§6.2`. The "Start here"
-   section is done; the archived-build body below it is not. Cheaper
-   than it was: the browser suite runs locally, so the feature set can
-   be exercised rather than inferred.
+2. **Realign the product copy with the README** (S) — `§8.1o`. The
+   README now describes a general document-analysis interface, per the
+   operator's 2026-09-22 repositioning. The application does not.
+   `SYSTEM_PROMPT` (`app/routes/chat.py:58`) still opens "You are
+   assisting a forensic schedule analyst" on every conversation, and
+   the `/chat` empty state still reads "Ask about a schedule" above
+   "Figures are computed by the engine, not by the model" — which is
+   false for a PDF or a spreadsheet and is the same false-provenance
+   defect as `§6.5` rows 5b/5c. **Land this with, or before, the
+   `.docx` extractors.** Doc and product now disagree, and the doc is
+   the one that is right.
 3. **Whether a session should be able to select ITAR directly** (S) —
    `§6.4 item 1`. `chat.html` offers `cui` and `unclassified`; a
    workspace may be `itar`, so ITAR reaches the gate only by
