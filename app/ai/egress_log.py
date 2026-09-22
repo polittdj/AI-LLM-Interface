@@ -318,11 +318,21 @@ def record_refusal(
     session_id: str,
     reason: str,
     operation: Operation = Operation.CHAT,
+    operator_attested: bool = False,
 ) -> EgressRecord:
     """Record a transmission the gate blocked.
 
     ``base_url`` is empty and byte counts are zero: nothing was sent,
     and a refusal record must not imply otherwise.
+
+    ``operator_attested`` is the attestation state that was actually in
+    force. It used to be hardcoded ``False`` here, so every refusal in
+    the trail reported an un-attested operator whether or not one had
+    attested — and an auditor reading "attested: false" beside a
+    refusal would conclude the attestation gate had fired when the
+    refusal was in fact a missing credential. In a tool whose CUI
+    defence is the audit trail, a field that is always false is worse
+    than one that is absent.
     """
     return log.record(
         EgressRecord.now(
@@ -333,7 +343,7 @@ def record_refusal(
             classification=classification,
             model="",
             session_id=session_id,
-            operator_attested=False,
+            operator_attested=operator_attested,
             ato_reference="",
             refusal_reason=reason,
         )

@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import fields
 from typing import Any
 
+from app.ai.base import AIClient
 from app.engine.result import CPMResult, TaskCPMResult
 
 
@@ -41,3 +42,30 @@ def cpm_result_snapshot(cpm: CPMResult) -> tuple[Any, ...]:
         getattr(cpm, f.name) for f in fields(cpm) if f.name != "tasks"
     )
     return (tasks_snapshot, other)
+
+
+class StubAIClient(AIClient):
+    """Base for a test double standing in for a real AI backend.
+
+    **Inherit this rather than declaring a bare class with a ``chat``
+    method.** ``AIClient`` grew ``chat_events`` on 2026-09-22; six
+    free-standing fakes defined ``chat`` alone, so the route's real
+    dispatch went untested against every one of them and they failed
+    the moment it changed. That is ``HANDOFF.md §6.6``'s rule read the
+    other way round: a fake must be neither more nor less capable than
+    the thing it stands in for, and inheriting the contract is the only
+    way to keep it so as the contract moves.
+
+    ``generate`` raises: a subclass overriding ``chat`` is asserting
+    that the route takes the conversation path, and a silent fall
+    through to prompt-flattening is the exact regression §6.6 records.
+    """
+
+    def is_available(self) -> bool:
+        return True
+
+    def generate(self, prompt: str):  # noqa: ANN201 - test double
+        raise AssertionError(
+            "generate() was called on a stub that answers through chat(); "
+            "the route took the flattened single-prompt path."
+        )

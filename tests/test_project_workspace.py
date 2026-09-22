@@ -41,6 +41,7 @@ from app.chat.conversation import (
 from app.config import Config
 from app.documents.base import DocumentSection, ExtractedDocument
 from app.projects.retrieval import clear_cache
+from tests._utils import StubAIClient
 
 
 @pytest.fixture(autouse=True)
@@ -182,7 +183,7 @@ def _capture_classification(monkeypatch) -> dict[str, object]:
     def _select(classification, **kwargs):
         captured.update(classification=classification, **kwargs)
 
-        class _Local:
+        class _Local(StubAIClient):
             def chat(self, messages):
                 captured["wire"] = messages
                 yield "answer"

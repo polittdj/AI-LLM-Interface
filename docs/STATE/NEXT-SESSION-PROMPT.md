@@ -23,12 +23,13 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect f1fc8900d2b1ac9116611099400c0be8c463486c
-git rev-list --count origin/main             # expect 147
+git rev-parse origin/main                    # expect 20062f0 (149) or later
+git rev-list --count origin/main             # expect 149+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
 ls app/projects/                             # expect __init__.py, retrieval.py, store.py
+grep -c chat_events app/ai/base.py           # expect 2+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
 
@@ -199,7 +200,20 @@ events never arrive. Poll directly and keep a check-in armed.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-0. **Stemming, or some morphological matching, in workspace retrieval**
+0. **The operator's queue, stated 2026-09-22 and still untouched** (L) —
+   in their order: (a) remove "schedule" from the general interface —
+   `SYSTEM_PROMPT` in `app/routes/chat.py`, the `/chat` empty state, the
+   sidebar, the input placeholder, docstrings in `app/config.py`,
+   `app/__init__.py`, `app/models/*`, `app/metrics/README.md`; the
+   schedule dashboard at `/` **stays**. (b) a model-effort selector —
+   whether the gateway accepts a reasoning-effort field is
+   **unverifiable from the container**, and some OpenAI-compatible
+   endpoints 400 on unknown fields, so it must omit the field unless
+   explicitly chosen and fail legibly like `_looks_oversized`. (c)
+   export to Excel / Word / PDF with download — **no export layer
+   exists in `app/` at all**, measured; the archived build had one and
+   this one never did.
+1. **Stemming, or some morphological matching, in workspace retrieval**
    (M) — `§8.1o`, and **now load-bearing rather than a quality nit**.
    Every extraction cap and both prompt budgets were uncapped on
    2026-09-22 (`§8.1r`), so the whole document is stored — and for a
@@ -248,7 +262,9 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *Drive PR #99* — merged 2026-09-21 as `2029fc3`. *The
+**Retired:** *The chat surface answering with silence* — five measured
+paths closed 2026-09-22, `§8.1v`; read it for the theory that passed
+its own test while testing nothing. *Drive PR #99* — merged 2026-09-21 as `2029fc3`. *The
 project workspace UI* — done, merged 2026-09-22 as `5198576`,
 `HANDOFF.md §8.1i`. *Drag and drop* — done 2026-09-22, `§8.1j`.
 *The settings panel calling the shipped gateway unusable* — fixed

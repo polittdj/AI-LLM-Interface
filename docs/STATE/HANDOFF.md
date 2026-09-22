@@ -2178,3 +2178,125 @@ commit after every merge — that is permanent.** The hook now prints the
 measured head directly above §0's expectations, so the staleness
 announces itself rather than being believed. Refresh this file inside
 your own work commit; never open a docs-only PR for it.*
+
+---
+
+### 8.1v Session of 2026-09-22 — five ways to say nothing, and a theory that failed its own test
+
+Baseline on `main @ 20062f0`: **`2196 passed, 0 skipped`**; +16 from
+this unit. PR #109 merged as `f77a352` mid-session, so the branch was
+rebased onto it and re-verified: **`2219 passed, 0 skipped`**,
+`ruff check .` clean whole-tree, `node --check` clean.
+
+`snowballstemmer` and `rapidocr-onnxruntime` are new in `f77a352` and
+are **not** installed by the session-start hook; two
+`test_projects_retrieval.py` failures on a fresh container are that,
+not a repository defect. `pip install -q 'snowballstemmer>=2.2,<4.0'
+'rapidocr-onnxruntime>=1.2,<2.0'` clears them. Worth folding into
+`.claude/hooks/session-start.sh` — not done here, to keep this unit
+one thing.
+
+**Appended at the end of the file rather than in section order.**
+`§8.1t` and `§8.1u` arrived with #109 immediately before `§8.1h`;
+inserting there would have conflicted for no benefit.
+
+#### The report
+
+*"It doesn't matter if I load the files to be analyzed into a project or
+into a separate chat and then ask a question. I do not get any type of
+response."*
+
+#### What the egress log said, and what it did not
+
+```
+07:38:26  chat         413   request_bytes 348,119,944
+07:39:36  chat         200   response_bytes 72,456    duration 22.7 s
+07:58:51  list_models  refused — no API key
+07:59:15  list_models  200
+08:14:39  list_models  refused — no API key
+```
+
+No `chat` record for fifty minutes. `record_refusal` defaults to
+`Operation.CHAT` and `select_client` does not override it, so a blocked
+chat *would* appear — it did not, and the first reading was that no
+chat request was being made at all.
+
+**That reading was wrong, and the error is worth more than the
+finding.** Only `GatewayClient` writes to the egress log. The local
+path is localhost traffic and correctly logs nothing. So an empty trail
+means *no remote request*, not *no request* — and for an hour it was
+read the other way round. `_backend_label` in `app/routes/chat.py` is
+the remedy: a failing turn now names its own destination rather than
+leaving it to a log that was never going to mention it.
+
+#### A theory that did not survive its own mutation test
+
+The suspected mechanism was `send()` in `chat.js` clearing `sending` in
+a `finally` whose first statement was
+`body.parentElement.classList.remove(...)`. Detach the node, the line
+throws, `sending` stays true, and `if (sending) return` swallows every
+later attempt in silence. It explained the symptom and the log exactly.
+
+A browser test was written for it and **passed with the original
+ordering restored.** It tested nothing. `body.parentElement` is the
+*wrapper* div; emptying `#transcript` detaches the wrapper and leaves
+the body its child, so it is never null and the line never threw.
+
+The test was deleted. The ordering was kept as hardening and is claimed
+as nothing more. **`§8.1j`'s rule earns its keep here: a test asserting
+that something is prevented passes identically against deleted code
+unless you break the mechanism and watch it go red.** Six mutations
+were run against this unit; the first one killed the headline theory.
+
+#### The five silent paths, all measured
+
+| # | Path | Before | After |
+|---|---|---|---|
+| 1 | Client raises anything but `RuntimeError` | escapes the generator, socket closes mid-stream, blank bubble | `error` frame naming the class |
+| 2 | Stream completes with zero content deltas | `done` alone, blank bubble | `error` frame naming the backend |
+| 3 | Reasoning model's deltas | parser read `delta.content` only, **entire stream parsed to `[]`** | `reasoning_content` / `reasoning` / `thinking` read; `thinking` frames |
+| 4 | Ollama 200 with a non-JSON line | bare `JSONDecodeError` past the handler | `RuntimeError`, halt per §2f |
+| 5 | Submit arriving mid-stream | bare `return` | visible notice |
+
+Path 3 is the one to remember. The operator runs
+`claude-opus-5-thinking-itar`. `_iter_sse_content` read one field, and
+a thinking model's deliberation arrives under a field name **nobody
+standardised** — three are in use across OpenAI-compatible shims and
+none is in the specification. Fed a realistic thinking stream, the
+parser returned the empty list. That is not a latent nit on a reasoning
+model; it is every frame it emits before its first answer token.
+
+Reasoning is shown, never stored: `chat()` still yields answer text
+only, `chat_events()` yields both, and a `thinking` frame carries a
+**character count and no text**. Scratch work is not a finding, and a
+transcript that recorded it as one would be a false provenance claim in
+a tool sold on auditability.
+
+`chat_events` is a default on the ABC, not a `hasattr` probe —
+deliberately, per `§6.6`. Six test doubles defined `chat` alone and
+broke the moment the contract moved; they now inherit `StubAIClient`
+(`tests/_utils.py`), whose `generate` raises. **`§6.6` read the other
+way round: a fake must be neither more nor less capable than the thing
+it stands in for.**
+
+#### The audit trail was lying about one field
+
+`record_refusal` hardcoded `operator_attested=False` on every refusal,
+whatever was in force. An auditor reading "attested: false" beside a
+refusal would conclude the attestation gate fired when the refusal was
+in fact a missing credential — which is precisely the misreading the
+log above invites. Now recorded as measured.
+
+#### Still open, and not fixed here
+
+- **The API key keeps evaporating.** `default_store()` is an in-memory
+  dict with no persistence; a restart wipes it while the signed session
+  cookie survives, so the panel goes on believing the gateway is
+  configured. Those two `list_models` refusals sixteen minutes apart are
+  that, and it is the `§8.1o` drift pattern with a different pair of
+  surfaces. **Not diagnosed to a root cause and not fixed.**
+- **Which of the five paths the operator actually hit is UNVERIFIED.**
+  All five are measured defects and all five are closed. Which one
+  produced their silence was never established, and this section does
+  not claim it was. What is now true is that none of them can produce
+  silence again — whichever it was, the next occurrence names itself.

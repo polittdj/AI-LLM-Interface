@@ -99,3 +99,29 @@ class AIClient(ABC):
         itself.
         """
         return self.generate(flatten_messages(messages))
+
+    def chat_events(
+        self, messages: Sequence[Mapping[str, str]]
+    ) -> Iterator[tuple[str, str]]:
+        """Stream ``(kind, text)`` pairs for a role-tagged conversation.
+
+        ``kind`` is ``"content"`` for answer text and ``"reasoning"``
+        for a thinking model's visible deliberation. A backend that
+        does not distinguish the two emits only ``"content"``, which is
+        what this default does.
+
+        **Why this exists, and why it is a default rather than a
+        probe.** A reasoning model can deliberate for minutes before
+        the first answer token. :meth:`chat` yields answer text only —
+        correct, because reasoning is not the answer and must never be
+        recorded as one — but a surface driven by ``chat`` alone has no
+        way to tell "thinking hard" from "dead", and renders both as an
+        empty box. That is the failure this pair of methods separates.
+
+        Overriding this is the optimisation; the default keeps every
+        existing backend working unchanged. It is deliberately *not* a
+        ``hasattr`` probe: see :meth:`chat` for what the last capability
+        probe on this class cost.
+        """
+        for chunk in self.chat(messages):
+            yield ("content", chunk)

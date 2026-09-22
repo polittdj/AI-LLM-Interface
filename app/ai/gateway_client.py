@@ -44,6 +44,15 @@ DEFAULT_MAX_TOKENS = 131072
 _SSE_DATA_PREFIX = "data:"
 _SSE_TERMINATOR = "[DONE]"
 
+_REASONING_KEYS = ("reasoning_content", "reasoning", "thinking")
+"""Delta fields carrying a thinking model's deliberation.
+
+Three names because three shims use three names and none of them is in
+the OpenAI specification. Ordered most to least common; the first
+present wins, so a payload carrying two does not emit the same text
+twice.
+"""
+
 
 class _ByteCounter:
     """Pass-through line iterator that tallies raw bytes read.
@@ -90,6 +99,16 @@ class GatewayClient(AIClient):
         self._timeout_seconds = timeout_seconds
         self._max_tokens = max_tokens
         self._egress = egress
+        self.content_deltas = 0
+        """Answer-text deltas seen on the most recent stream."""
+        self.reasoning_deltas = 0
+        """Thinking deltas seen on the most recent stream.
+
+        Non-zero with :attr:`content_deltas` at zero is the signature of
+        a model that deliberated and never answered — which the analyst
+        must be told, because on screen it is indistinguishable from a
+        gateway that said nothing at all.
+        """
 
     def _record(
         self,
@@ -328,12 +347,31 @@ class GatewayClient(AIClient):
         yield from self.chat([{"role": "user", "content": prompt}])
 
     def chat(self, messages: Sequence[dict[str, str]]) -> Iterator[str]:
-        """Stream assistant tokens for a multi-turn message list.
+        """Stream assistant answer text for a multi-turn message list.
 
-        Yields content deltas as they arrive. Raises RuntimeError on any
-        transport or protocol failure so the caller can map it to an
-        explicit halt per §2f — the client never degrades to a
-        non-streaming call or to a different backend.
+        Answer text only. A reasoning model's deliberation is dropped
+        here on purpose: it is not the answer, and a caller that
+        appended it to one would be recording the model's scratch work
+        as a finding. Callers that want to *show* that the model is
+        thinking use :meth:`chat_events`.
+        """
+        for kind, text in self.chat_events(messages):
+            if kind == "content":
+                yield text
+
+    def chat_events(
+        self, messages: Sequence[dict[str, str]]
+    ) -> Iterator[tuple[str, str]]:
+        """Stream ``(kind, text)`` pairs; see :meth:`app.ai.base.AIClient.chat_events`.
+
+        Raises RuntimeError on any transport or protocol failure so the
+        caller can map it to an explicit halt per §2f — the client never
+        degrades to a non-streaming call or to a different backend.
+
+        :attr:`content_deltas` and :attr:`reasoning_deltas` are updated
+        as the stream runs, so a caller that received no answer can say
+        *why* it received none — a gateway that deliberated and never
+        concluded reads identically to a dead socket without them.
         """
         payload = json.dumps(
             {
@@ -353,6 +391,11 @@ class GatewayClient(AIClient):
 
         started = time.monotonic()
         counter = _ByteCounter(iter(()))
+        # Per stream, not cumulative: a caller asking "did this turn
+        # produce an answer" must not be told yes because the previous
+        # one did.
+        self.content_deltas = 0
+        self.reasoning_deltas = 0
         outcome = Outcome.TRANSPORT_ERROR
         status: int | None = None
         error_class: str | None = None
@@ -360,7 +403,12 @@ class GatewayClient(AIClient):
         try:
             with urllib.request.urlopen(request, timeout=self._timeout_seconds) as response:
                 counter = _ByteCounter(response)
-                yield from self._iter_sse_content(counter)
+                for kind, text in self._iter_sse_events(counter):
+                    if kind == "content":
+                        self.content_deltas += 1
+                    else:
+                        self.reasoning_deltas += 1
+                    yield (kind, text)
             outcome, status = Outcome.OK, 200
         except urllib.error.HTTPError as exc:
             outcome, status, error_class = (
@@ -396,8 +444,8 @@ class GatewayClient(AIClient):
             )
 
     @staticmethod
-    def _iter_sse_content(response: Iterator[bytes]) -> Iterator[str]:
-        """Yield ``choices[0].delta.content`` from an SSE token stream.
+    def _iter_sse_events(response: Iterator[bytes]) -> Iterator[tuple[str, str]]:
+        """Yield ``(kind, text)`` from an SSE token stream.
 
         Tolerates the shape variations real gateways emit: blank
         keep-alive lines, a ``data:`` prefix with or without a following
@@ -425,6 +473,20 @@ class GatewayClient(AIClient):
             if not choices:
                 continue
 
-            content = (choices[0].get("delta") or {}).get("content")
+            delta = choices[0].get("delta") or {}
+
+            content = delta.get("content")
             if content:
-                yield content
+                yield ("content", str(content))
+
+            # A reasoning model's deliberation arrives under a field
+            # name nobody standardised. Every one of these is in use by
+            # an OpenAI-compatible shim in the wild, so all of them are
+            # read: the cost of an extra key lookup is nothing, and the
+            # cost of missing the only frames a thinking model emits
+            # for the first several minutes is a blank screen.
+            for key in _REASONING_KEYS:
+                reasoning = delta.get(key)
+                if reasoning:
+                    yield ("reasoning", str(reasoning))
+                    break

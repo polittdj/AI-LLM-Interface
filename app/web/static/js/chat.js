@@ -711,6 +711,7 @@
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    let thinking = false;
 
     try {
       for (;;) {
@@ -719,9 +720,22 @@
         buffer += decoder.decode(value, { stream: true });
         buffer = drainFrames(buffer, (name, payload) => {
           if (name === "delta") {
+            if (thinking) { body.textContent = ""; thinking = false; }
             body.textContent += payload.content;
             el.transcript.scrollTop = el.transcript.scrollHeight;
+          } else if (name === "thinking") {
+            /* A reasoning model emits nothing readable for minutes.
+             * Showing the deliberation's size — not its text, which is
+             * scratch work and not a finding — is what separates
+             * "working" from "hung" on screen. Replaced by the first
+             * answer token. */
+            if (!body.textContent || thinking) {
+              thinking = true;
+              body.textContent = `Thinking… (${payload.characters.toLocaleString()} characters)`;
+              el.transcript.scrollTop = el.transcript.scrollHeight;
+            }
           } else if (name === "error") {
+            if (thinking) { body.textContent = ""; thinking = false; }
             turn("error", payload.message);
           } else if (name === "done") {
             el.title.textContent = payload.title;
@@ -729,9 +743,20 @@
         });
       }
     } finally {
-      body.parentElement.classList.remove("streaming");
+      /* Release the composer before anything that can throw.
+       * Hardening, and claimed as nothing more: the theory that this
+       * ordering stranded the 2026-09-22 composer was mutation-tested
+       * and disproved — `body.parentElement` is the wrapper div, which
+       * emptying #transcript detaches without orphaning the body, so
+       * the old first line never threw. It is still the wrong order to
+       * write, because the flag that decides whether the analyst can
+       * type again must not depend on a cosmetic class surviving. */
       sending = false;
       el.send.disabled = false;
+      try {
+        if (body.parentElement) body.parentElement.classList.remove("streaming");
+      } catch { /* a detached node must not strand the composer */ }
+      if (!body.textContent) body.textContent = "(no answer returned)";
       await refreshRail();
     }
   }
@@ -911,7 +936,14 @@
   el.composer.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = el.input.value.trim();
-    if (!text || sending) return;
+    if (!text) return;
+    if (sending) {
+      /* Never silent. A bare `return` here is indistinguishable from a
+       * broken key, a dead server and a tool that has decided to ignore
+       * you — and when `sending` was stuck, it was all the analyst got. */
+      turn("error", "Still waiting on the previous reply. Reload the page if it never arrives.");
+      return;
+    }
     el.input.value = "";
     el.input.style.height = "auto";
     await send(text);

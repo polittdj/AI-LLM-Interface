@@ -31,6 +31,7 @@ from app.chat.conversation import (
     digest_bytes,
 )
 from app.documents.base import DocumentSection, ExtractedDocument
+from tests._utils import StubAIClient
 
 XER = (
     "%T\tTASK\n%F\ttask_code\ttask_name\ttotal_float_hr_cnt\n"
@@ -441,7 +442,7 @@ def test_no_gateway_selected_routes_local_rather_than_refusing(
     def _capture(classification, **kwargs):
         captured.update(classification=classification, **kwargs)
 
-        class _Local:
+        class _Local(StubAIClient):
             def chat(self, messages):
                 yield "local answer"
 
@@ -474,7 +475,7 @@ def test_a_successful_completion_streams_and_is_recorded(
 ):
     cid = _create(client)
 
-    class _Fake:
+    class _Fake(StubAIClient):
         def chat(self, messages):
             self.seen = messages
             yield "Total float "
@@ -504,7 +505,7 @@ def test_a_transport_failure_mid_stream_is_reported_and_the_turn_is_kept(
 ):
     cid = _create(client)
 
-    class _Fake:
+    class _Fake(StubAIClient):
         def chat(self, messages):
             yield "partial "
             raise RuntimeError("Gateway returned HTTP 401")
@@ -535,7 +536,7 @@ def test_abandoning_the_stream_records_the_partial_reply_without_erroring(
     """
     cid = _create(client)
 
-    class _Fake:
+    class _Fake(StubAIClient):
         def chat(self, messages):
             yield "first "
             yield "second "
@@ -564,7 +565,7 @@ def test_attachments_reach_the_model_as_cited_context(client: FlaskClient, monke
 
     captured: dict[str, object] = {}
 
-    class _Fake:
+    class _Fake(StubAIClient):
         def chat(self, messages):
             captured["messages"] = messages
             yield "ok"
