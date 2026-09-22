@@ -4,7 +4,8 @@
 > against `1924cb5`, `5a27665` and `8bf8ae4`, then against
 > `main @ 72eafccc4272fec700c16d118cea9ca11535b191`; refreshed
 > 2026-09-22 against `main @ 2029fc3`, in the commit that added the
-> project workspace UI.**
+> project workspace UI; refreshed again the same day against
+> `main @ 5198576`, in the drag-and-drop commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -22,8 +23,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 2029fc3bb3b574bd4a7814c1788b57c122912a68
-git rev-list --count origin/main             # expect 140
+git rev-parse origin/main                    # expect 5198576636b969bf8404f3f4141070cbfb900881
+git rev-list --count origin/main             # expect 141
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -74,13 +75,28 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 2029fc3`**, 140 commits. Package root `app/`, version `0.1.0`.
-  PRs #95–#99 are all merged; #99 landed the project-workspace storage
-  layer and HTTP surface at 2026-09-21T23:00:44Z.
-- **Local baseline at `2029fc3`: `2063 passed, 0 skipped`, exit 0.**
-  After the project-workspace-UI unit: **`2117 passed, 0 skipped`**, run
-  twice. Re-baseline on the tree you are handed; do not carry a number
-  forward from this file.
+- **`main @ 5198576`**, 141 commits. Package root `app/`, version `0.1.0`.
+  PRs #95–#100 are all merged; #100 landed the project-workspace UI and
+  the classification-gate fix at 2026-09-22T02:21:09Z.
+- **Local baseline at `5198576`: `2117 passed, 0 skipped`, exit 0.**
+  After the drag-and-drop unit: **`2128 passed, 0 skipped`**.
+  Re-baseline on the tree you are handed; do not carry a number forward
+  from this file.
+- **Three things the operator has said that the tree does not yet
+  reflect** — `HANDOFF.md §6.5`. The tool is **not** to be
+  schedule-only: any dropped document should be analysable, with the
+  project workspace as a reference repository. Today that is seven
+  extensions and **no `.docx`**. Do not widen the formats without
+  making the "figures are computed by the engine" claim conditional —
+  there is no engine behind a memo, and shipping that sentence over a
+  Word document is a false provenance guarantee in a tool sold on
+  auditability.
+- **On a stock install no model is reachable.** Gateway path: the
+  `nasa-fast-luna` ATO is inert (correct — never fill it in). Claude
+  path: `CUI_SAFE_MODE = True` blocks setting the session to
+  `unclassified`. Local path: `OllamaClient()` is constructed with no
+  arguments, so the model is hardcoded to `schedule-analyst` with no
+  override. `HANDOFF.md §7` row 5d.
 - **Milestones 1–12 complete. M13, M14 open. M15 spec-only** but carries
   the #88–#93 stream by AM23 — which discharges none of its ACs.
 
@@ -122,6 +138,14 @@ lists what is still open around it.
 - **`LIVE_SCRIPTS` in `tests/test_js_terminal_error_handling.py` is a
   hardcoded tuple, not a glob.** A new `.js` file is outside the
   `node --check` gate until you add it there, in the same commit.
+- **A test that passes before the code exists is not a test.**
+  `HANDOFF.md §8.1j`. A synthetic event dispatched through
+  `dispatchEvent` is untrusted, and Chromium skips the browser default
+  for untrusted events — so a test asserting "the page did not
+  navigate" passes identically with the guard deleted. On anything
+  asserting that something is *prevented* or *does not happen*, break
+  the mechanism on purpose and watch the test go red before you believe
+  it.
 
 **Settled rulings — do not re-open:** harness branch name wins; the
 #88–#93 stream folds under M15; merge control is branch protection —
@@ -134,7 +158,13 @@ events never arrive. Poll directly and keep a check-in armed.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-1. **Close or decompose M13 / M14** (L) — `HANDOFF.md §2`. The only two
+1. **`.docx` / `.txt` / `.md` / `.csv` extractors, with the provenance
+   fix** (S+S) — `§6.5`, rows 5b and 5c. The operator asked for this in
+   so many words and it is the highest value per unit of effort open.
+   The two must land together.
+2. **Make the local model reachable** (S) — `§7` row 5d. Without it the
+   application cannot talk to any model at all on a stock install.
+3. **Close or decompose M13 / M14** (L) — `HANDOFF.md §2`. The only two
    open milestones with no closure commit. Scope before coding.
 2. **Rewrite `README.md`'s stale body** (M) — `§6.2`. The "Start here"
    section is done; the archived-build body below it is not. Cheaper
@@ -154,7 +184,8 @@ Nothing here is pre-authorised. Confirm with the operator first.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
 **Retired:** *Drive PR #99* — merged 2026-09-21 as `2029fc3`. *The
-project workspace UI* — done 2026-09-22, `HANDOFF.md §8.1i`.
+project workspace UI* — done, merged 2026-09-22 as `5198576`,
+`HANDOFF.md §8.1i`. *Drag and drop* — done 2026-09-22, `§8.1j`.
 
 ## 3. Rules that bind every session here
 

@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 2029fc3bb3b574bd4a7814c1788b57c122912a68
-git rev-list --count origin/main          # expect: 140
+git rev-parse origin/main                 # expect: 5198576636b969bf8404f3f4141070cbfb900881
+git rev-list --count origin/main          # expect: 141
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -136,25 +136,27 @@ elsewhere. "Wrong repository" is a likelier explanation than
 
 ## 1. Measured repository state
 
-Measured 2026-09-22. Commands shown are the ones that produced each value.
+Measured 2026-09-22 (second session of that day). Commands shown are
+the ones that produced each value.
 
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `2029fc3` | `git rev-parse origin/main` |
-| Commits on `main` | 140 | `git rev-list --count origin/main` |
+| Default branch head | `5198576` | `git rev-parse origin/main` |
+| Commits on `main` | 141 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 99 (all merged) | `list_pull_requests state=all` |
+| Highest PR number | 100 (all merged) | `list_pull_requests state=all` |
 
-`main @ 2029fc3` is `feat(projects): persistent project workspaces
-(#99)`. PR #99 merged 2026-09-21T23:00:44Z, which is what moved the
-count from 139 to 140 and made the previous revision of this file stale
-by exactly one — the ordinary case §0 now names.
+`main @ 5198576` is `feat(projects): project workspace UI, and gate the
+send path on it (#100)`, merged 2026-09-22T02:21:09Z. The commit before
+it, `2029fc3`, is #99 (storage + HTTP surface), merged
+2026-09-21T23:00:44Z. Each merge staled the then-current revision of
+this file by exactly one — the ordinary case §0 names, twice in a row.
 
 ### The clone arrives shallow
 
@@ -393,11 +395,12 @@ hook's install fails it says so in the session context and points here,
 and you need to recognise Trap 2's signature rather than read four PDF
 failures as damage you caused.
 
-### Verified local baseline at `2029fc3`
+### Verified local baseline at `5198576`
 
 | Measurement | Value |
 |---|---|
-| **Pristine tree** | **`2063 passed, 0 skipped` — exit 0, 25.85 s** |
+| **Pristine tree** | **`2117 passed, 0 skipped` — exit 0, 28.65 s** |
+| Earlier: `2029fc3` | `2063 passed, 0 skipped` |
 | Earlier: `72eafcc` | `2006 passed, 0 skipped` |
 | Earlier: `8bf8ae4` | `1994 passed, 6 skipped` |
 | Earlier: `5a27665` | `1983 passed, 6 skipped` |
@@ -665,6 +668,47 @@ each was made visible by it.
    same way. Recorded now because the absence of a gate there currently
    looks like an oversight and is not one.
 
+### 6.5 "Any document" is seven extensions — OPEN, operator direction given
+
+**Operator statement, 2026-09-22:** *"This tool is not focused on
+schedules. I want to be able to analyze any documents that I drag and
+drop into the tool or into a project document repository in the tool
+for reference."*
+
+Recorded rather than acted on, per the rule in
+`NEXT-SESSION-PROMPT.md §3`: only the drag-and-drop unit was
+authorised. The measured gap:
+
+| Claim | Measured |
+|---|---|
+| "any documents" | **seven extensions**: `.pdf` `.pptx` `.xlsx` `.xlsm` `.xer` `.xml` `.pmxml`, from the `extensions` tuple on each extractor in `app/documents/` |
+| Word documents | **not supported.** No `.docx` extractor, and `python-docx` is not in `requirements.txt` |
+| Plain text / Markdown / CSV | **not supported.** No extractor, though none needs a dependency |
+| "drag and drop" | **built 2026-09-22, §8.1j** — both surfaces |
+
+**The blocker is not the file types, it is a provenance claim.**
+`chat.html`'s empty state reads *"Figures are computed by the engine,
+not by the model. Anything the model states that the engine did not
+compute is marked as model-derived."* That is true of a schedule —
+there is a CPM engine behind it. There is no engine behind a contract
+or a memo, so the sentence becomes false the moment the input widens,
+and it is a claim about auditability in a tool whose entire value is
+auditability. **Widening the accepted formats without making that
+claim conditional ships a false provenance guarantee.** The same
+applies to `SYSTEM_PROMPT` in `app/routes/chat.py`, which instructs the
+model in schedule terms.
+
+**The CUI posture needs no change.** "CUI by default" defaults
+restrictive, so an arbitrary dropped document is already treated as
+controlled. Noted so a future session does not invent a compliance
+objection here; there isn't one.
+
+**Spec conflict to resolve before, not after.** `CLAUDE.md §1` records
+the brand as ScheduleForensics LLC and `docs/BUILD-PLAN.md` is
+milestone-for-milestone a schedule tool. Generalising the product
+without amending both leaves the canonical spec contradicting the
+thing it specifies. Operator decision.
+
 ---
 
 ## 7. Candidate next units
@@ -679,6 +723,9 @@ the operator picks.**
 | 3 | **A visible notice when the conversation rail cannot refresh** | S | §6.1, last paragraph. `refreshRail()` no longer blanks the rail on failure, but the analyst sees nothing; the failure reaches only the console. Needs markup in `chat.html`; a browser test for it is now straightforward. |
 | 4 | **Runtime coverage for the remaining handlers** | S | §6.1 A2. `removeFile`, `endSession`, `ai_narrative.js` (including its `AbortError` branch) and `chat.js` upload still have source assertions only. Pattern established in `tests/test_error_message_browser.py`; these are additions, not design. |
 | 5 | **Decide whether M15 should be decomposed** | M | AM23 §2.31 raises it and deliberately leaves it open. #89 and #91 are the natural candidates to move to a retrieval/context milestone. **Operator decision at plan review, not a Claude decision.** |
+| 5b | **`.docx` / `.txt` / `.md` / `.csv` extractors** | S | §6.5. The operator's "any documents" ask, and the highest value per unit of effort in this table. `.docx` needs `python-docx`; the other three need nothing. **Pair it with the copy fix below or it ships a false provenance claim.** |
+| 5c | **Make the provenance claim conditional** | S | §6.5. The empty state and `SYSTEM_PROMPT` promise engine-computed figures. True for a schedule, false for a memo. Must land with or before 5b. |
+| 5d | **Make the local model reachable** | S | `router.py:188` calls `OllamaClient()` with no arguments, so the model is hardcoded to `schedule-analyst` (`ollama_client.py:19`) — a Phase 2 custom Modelfile — with no environment or config override anywhere. Combined with `CUI_SAFE_MODE = True` closing the Claude path and the inert `nasa-fast-luna` ATO closing the gateway path, **all three routes to a model are shut on a stock install.** Measured 2026-09-22 on the operator's workstation. |
 
 | 6 | ~~Project workspace — the UI~~ | — | **DONE 2026-09-22, §8.1i.** Selector, add/remove document controls, BM25 retrieval through a new `TrustTier.PROJECT`, and the workspace joined to the existing prompt budget. The part that was not on the original card: the classification gate had to be fixed first — see §8.1i, and §6.4 for what is still open around it. |
 | 6b | ~~Persistent project workspace — storage~~ | — | **DONE 2026-09-21.** Kept here for the reasoning, which still binds: | The ask: Claude-desktop-style projects that hold reference documents across sessions. The obstacle is not effort, it is posture. `cui-compliance-constraints §2a/§2c` is why chat attachments are extracted and their bytes deleted *in the same request*, and why conversations are memory-only: a persisted transcript is a CUI file that outlives the session, lands in a backup, and may sync to OneDrive. Building persistence is a **compliance decision, not a feature**, and it needs designing against `CLAUDE.md §1`'s CUI working directory held outside OneDrive, with the classification gate and `app/ai/egress_log.py` intact. Scope it as a milestone; do not bolt it onto the chat store. |
@@ -1073,6 +1120,82 @@ Claim order is deliberately not emit order — the workspace is emitted
 *before* the attachments, because a model weights what sits nearest the
 question and the attachment is the subject while the workspace is
 background.
+
+### 8.1j Session of 2026-09-22 (second) — drag and drop, and a test that was theatre
+
+Branch `claude/project-workspace-ui-ut12x9`, restarted from
+`origin/main` after #100 was squash-merged. Baseline before the first
+edit: **`2117 passed, 0 skipped`, exit 0** at `5198576`. After:
+**`2128 passed, 0 skipped`**, exit 0. `ruff` clean, `node --check`
+clean on all five live scripts.
+
+**Shipped:** file drop onto the transcript column (attaches to the
+conversation) and onto the project bar (adds to the workspace), plus a
+window-level guard, in `app/web/static/js/chat.js` and `chat.css`.
+
+**The guard is the substance, not the drop zones.** A file dropped on
+a page that does not handle it makes the browser navigate to that file.
+Conversations here are memory-only and never written to disk, so
+navigating away destroys the transcript: a drop twenty pixels off
+target would silently delete the analyst's work and present as a crash.
+The default is refused on `window` for file drags, and the two zones
+opt back in.
+
+**A test that passes before the code exists is not a test.** The first
+version of `test_a_missed_drop_does_not_navigate_away` dropped a file
+off-zone and asserted `page.url` was unchanged. It passed. It also
+passed with the guard **deleted** — measured, by deleting it. A
+synthetic event dispatched through `dispatchEvent` is untrusted, and
+Chromium does not run the navigation default for untrusted events, so
+the hazard could not occur in the harness at all. The test asserted a
+browser behaviour that the harness cannot produce, and would have
+shipped as a green guarantee of nothing.
+
+Replaced with an assertion on `event.defaultPrevented`, which does
+depend on the guard, plus a negative control proving a *text* drag is
+left alone — without which the test would pass equally against a guard
+that cancelled every drag on the page. **Both were mutation-tested:**
+deleting the guard fails the two file-drag cases; widening it to cancel
+everything fails the two text cases; restoring passes all eleven.
+
+**Carry this forward.** This is the same defect class as §8.1i's
+`select_option` race, one level up: there the wait passed before the
+work started, here the assertion passed before the code existed. On
+anything asserting that something is *prevented*, *blocked* or *does
+not happen*, break the mechanism on purpose and watch the test go red
+before believing it. A green test is evidence only once you have seen
+it able to fail.
+
+**Also recorded here, not acted on:** the operator stated during this
+session that **the tool is not focused on schedules** and should
+analyse any dropped document, with a project repository for reference
+material. Only the drag-and-drop unit was authorised and built. See
+§6.5 for the measured gap between that statement and the tree.
+
+### 8.1k Impulse-merge incident #6 — PR #100, 2026-09-22
+
+Recorded here because `CLAUDE.md §7` keeps the count and this file
+keeps the evidence. **PR #100 was opened as a draft at `02:14:47Z`,
+went green at `02:16:32Z`, was marked ready for review at `02:21:02Z`
+and was merged at `02:21:09Z`. Seven seconds.** No human review. The
+Codex reviewer posted *"You have reached your Codex usage limits for
+code reviews"* at `02:21:06Z` — three seconds before the merge, and
+for the third consecutive time after #95 and #96.
+
+Two things make this one worth more than a tally mark:
+
+* **The Codex quota exhaustion is now the steady state, not bad luck.**
+  Three for three. On this repository "ready for review" means *no
+  review will occur* unless a person performs one.
+* **PR #100's own body reported incident #5 and the unapplied branch
+  protection, and it was merged in seven seconds anyway.** The remedy
+  has been written down since 2026-09-21 and measured absent twice.
+  A written control that nobody applies is not a weaker control than a
+  technical one, it is not a control at all, and the count going to six
+  is the evidence.
+
+The work itself was green before the merge, so nothing broken landed.
+That is luck, not process, and it should not be read as mitigation.
 
 ### 8.1h Counts in this file are provisional
 

@@ -93,13 +93,21 @@ not modify them.
   `cui-compliance-constraints §6`; it does not evade them.
 - Auto-merge is disabled at the repo level (confirmed by user
   settings check). Every Claude Code PR opens as **DRAFT**.
-- **Five impulse-merge incidents are recorded**: Sessions 2, 6, 17/18,
-  and two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and
-  merged at `19:40:07Z` (three seconds); and PR #96, marked ready at
-  `20:15:41Z` and merged at `20:15:46Z` (five seconds). Neither had a
-  human review or a bot review; the Codex reviewer reported its quota
-  exhausted on both. **PR #96 was the pull request that recorded
-  incident #4 and prescribed the remedy below.**
+- **Six impulse-merge incidents are recorded**: Sessions 2, 6, 17/18,
+  two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and merged at
+  `19:40:07Z` (three seconds); and PR #96, marked ready at `20:15:41Z`
+  and merged at `20:15:46Z` (five seconds) — and **PR #100 on
+  2026-09-22, marked ready at `02:21:02Z` and merged at `02:21:09Z`
+  (seven seconds).** None had a human review or a bot review; the Codex
+  reviewer reported its quota exhausted on all three of #95, #96 and
+  #100. **PR #96 was the pull request that recorded incident #4 and
+  prescribed the remedy below. PR #100 was the pull request whose own
+  body reported incident #5 and the unapplied control — and it was
+  merged in seven seconds anyway.**
+- **The Codex reviewer being out of quota is not bad luck, it is the
+  steady state.** Three for three. Treat "ready for review" on this
+  repository as meaning *no review will occur* unless a human performs
+  one, because no bot is going to.
 - The former mitigation — *do not open the PR tab in a browser before
   pasting the audit verdict into build-chat* — was procedural and
   failed on all four occasions. **Operator ruling 2026-09-21: it is
@@ -115,6 +123,12 @@ not modify them.
   the ruleset exists, the paragraph above describes an intention rather
   than a control, and a session reading it should not assume `main` is
   guarded.
+- **Still not enabled as of 2026-09-22T02:21Z, when incident #6
+  occurred.** Two incidents have now happened *after* the ruling that
+  was supposed to prevent them. The ruling is eleven months of good
+  intentions and zero enforcement; the gap between "recorded remedy"
+  and "applied control" is the whole finding. A session must not cite
+  this section as evidence that merges are gated.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author

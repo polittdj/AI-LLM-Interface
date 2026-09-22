@@ -74,6 +74,7 @@
     test: $("test-connection"),
     forget: $("forget-key"),
     status: $("settings-status"),
+    pane: $("pane"),
     projectBar: $("project-bar"),
     projectSelect: $("project-select"),
     newProject: $("new-project"),
@@ -526,6 +527,113 @@
     const { ok, body } = await api("GET", `/chat/conversations/${currentId}`);
     if (ok && body) await applyProjectState(body);
   }
+
+  // ── drag and drop ──────────────────────────────────────────
+
+  /* Files can be dropped onto the transcript (attach to this
+   * conversation) or onto the project bar (add to the workspace).
+   *
+   * The first thing this does is refuse the browser's default
+   * everywhere, and that is not boilerplate. A file dropped on a page
+   * that does not handle it makes the browser **navigate to the file**.
+   * This conversation is held in memory and nothing about it is written
+   * to disk, so navigating away destroys the transcript — a near-miss
+   * drop, off by twenty pixels, would silently delete the analyst's
+   * work and look like a crash. The default is therefore denied on the
+   * window, and the two real zones opt back in.
+   *
+   * A dropped file bypasses the file input's `accept` filter, so an
+   * unsupported format reaches the server. That is handled rather than
+   * prevented: the extractor's own error names every format that does
+   * read, which is a better answer than a silent refusal on the client.
+   */
+
+  function isFileDrag(event) {
+    const types = event.dataTransfer && event.dataTransfer.types;
+    return !!types && Array.prototype.indexOf.call(types, "Files") !== -1;
+  }
+
+  for (const name of ["dragover", "drop"]) {
+    window.addEventListener(name, (event) => {
+      if (isFileDrag(event)) event.preventDefault();
+    });
+  }
+
+  /* `dragleave` fires when the pointer crosses into a *child* element,
+   * so clearing the highlight on every dragleave makes it strobe. A
+   * depth counter is the standard fix and is used rather than checking
+   * relatedTarget, which is null in several browsers during a drag. */
+  function wireDropZone(element, onFiles, options) {
+    const stopInner = !!(options && options.stopPropagation);
+    let depth = 0;
+
+    const clear = () => {
+      depth = 0;
+      element.classList.remove("drop-active");
+      if (options && options.onLeave) options.onLeave();
+    };
+
+    element.addEventListener("dragenter", (event) => {
+      if (!isFileDrag(event)) return;
+      if (stopInner) event.stopPropagation();
+      depth += 1;
+      element.classList.add("drop-active");
+      if (options && options.onEnter) options.onEnter();
+    });
+
+    element.addEventListener("dragover", (event) => {
+      if (!isFileDrag(event)) return;
+      if (stopInner) event.stopPropagation();
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    });
+
+    element.addEventListener("dragleave", (event) => {
+      if (!isFileDrag(event)) return;
+      if (stopInner) event.stopPropagation();
+      depth -= 1;
+      if (depth <= 0) clear();
+    });
+
+    element.addEventListener("drop", async (event) => {
+      if (!isFileDrag(event)) return;
+      if (stopInner) event.stopPropagation();
+      event.preventDefault();
+      clear();
+
+      const files = Array.from(event.dataTransfer.files || []);
+      // Sequentially: each upload mutates server-side state, and firing
+      // them together races the conversation the first one creates.
+      for (const file of files) await onFiles(file);
+    });
+  }
+
+  wireDropZone(el.pane, upload, {
+    onEnter: () => {
+      el.hint.textContent = "Drop to attach to this conversation";
+    },
+    onLeave: () => {
+      if (el.hint.textContent === "Drop to attach to this conversation") {
+        el.hint.textContent = "";
+      }
+    },
+  });
+
+  wireDropZone(
+    el.projectBar,
+    async (file) => {
+      if (!el.projectSelect.value) {
+        // Silently doing nothing here would read as a broken drop zone.
+        turn(
+          "error",
+          "Select or create a project before adding documents to it."
+        );
+        return;
+      }
+      await addDocument(file);
+    },
+    { stopPropagation: true }
+  );
 
   // ── streamed completion ────────────────────────────────────
 
