@@ -40,6 +40,24 @@ specifically. It does not gate the accredited-gateway path, which is
 governed by the stronger registry-plus-attestation checks above. This is
 an intentional widening of §2b and should be re-reviewed if the registry
 checks are ever weakened.
+
+More than one thing can be classified
+-------------------------------------
+``select_client`` takes *one* classification, and for most of this
+tool's life there was only one to take: the browser session's. Project
+workspaces broke that. A workspace carries its own classification, and
+a conversation that draws on one is sending that workspace's text — so
+a gate told only the session's answer authorizes the wrong material.
+The concrete failure: session ``unclassified`` plus a gateway
+accredited for ``unclassified`` plus a workspace marked ``cui`` equals
+CUI transmitted under an unclassified authorization, which is the
+§2a export this codebase exists to prevent.
+
+:func:`effective_classification` is the fix, and it belongs here rather
+than at a call site because a rule applied in one route and forgotten
+in the next is not a gate. It resolves every classification bearing on
+a request to the most restrictive of them. Callers pass everything they
+are about to send and gate on the result.
 """
 
 from __future__ import annotations
@@ -54,6 +72,53 @@ from app.ai.gateway_client import (
 from app.ai.gateway_registry import resolve_gateway
 from app.ai.ollama_client import OllamaClient
 from app.config import Config
+
+CLASSIFICATION_ORDER: tuple[str, ...] = ("unclassified", "cui", "itar")
+"""Classifications from least to most restrictive.
+
+Mirrors ``app.projects.store.VALID_CLASSIFICATIONS`` deliberately: a
+workspace may carry any of these, and a ranking that omitted one would
+resolve it by the unknown-value rule below rather than by its actual
+place in the order.
+"""
+
+
+def effective_classification(*classifications: str | None) -> str:
+    """Resolve several classifications to the most restrictive of them.
+
+    ``None`` and empty values are ignored — an absent workspace does
+    not vote. With nothing to resolve the answer is ``"cui"``, matching
+    the default everywhere else in this tool: the safe direction to be
+    wrong is the restrictive one.
+
+    **An unrecognized value ranks above everything known.** A typo, a
+    new marking this build has not been taught, or a string from a
+    client that has drifted ahead of the server must not be treated as
+    permissive. Ranking an unknown low would mean a single
+    mis-spelled classification silently downgrades the gate, and the
+    failure would be invisible: the request succeeds, and it succeeds
+    by transmitting controlled material. Ranking it high costs an
+    analyst a refusal they must resolve, which is a cost that announces
+    itself.
+    """
+    unknown_rank = len(CLASSIFICATION_ORDER)
+    best_rank = -1
+    best = ""
+
+    for value in classifications:
+        if not value:
+            continue
+        normalized = value.strip().lower()
+        if not normalized:
+            continue
+        try:
+            rank = CLASSIFICATION_ORDER.index(normalized)
+        except ValueError:
+            rank = unknown_rank
+        if rank > best_rank:
+            best_rank, best = rank, normalized
+
+    return best or "cui"
 
 
 def select_client(

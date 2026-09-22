@@ -19,16 +19,35 @@ moved, parts of it are stale. **Run these five checks before acting on
 anything below.** They take under ten seconds.
 
 ```bash
-git fetch origin
-git rev-parse origin/main                 # expect: e7b3a24e3c85a6a9d73f2ddc7d34953c26a648bb
-git rev-list --count origin/main          # expect: 139
+git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
+git rev-parse origin/main                 # expect: 2029fc3bb3b574bd4a7814c1788b57c122912a68
+git rev-list --count origin/main          # expect: 140
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
+ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
 ```
 
-**If any check disagrees with its expectation, STOP.** Do not "work
-around it" and do not assume the newer value is simply a later version of
-the same project. Report the mismatch to the operator and wait.
+### Two outcomes, and they are not the same — corrected 2026-09-22
+
+**This block used to say "if any check disagrees, STOP", full stop.**
+That was wrong, and it contradicted `NEXT-SESSION-PROMPT.md §0`, which
+carries the carve-out this one omitted: *"Expected drift is the normal
+case. This file is written inside the commit it describes, so it is
+stale by one the moment that commit merges."* Two §0 sections, one
+telling a session to halt on the ordinary case and the other telling it
+to carry on. A session that obeyed this file literally would stop on
+every single run, which is how a control stops being followed.
+
+Read it as two outcomes instead:
+
+* **The head moved by a commit or two, and those commits are the ones
+  `§8` names.** Ordinary. Re-derive, carry on, and refresh this file
+  and `NEXT-SESSION-PROMPT.md` **inside your work commit** — never as a
+  separate docs-only PR.
+* **Nothing matches** — SHAs do not resolve, PR numbers are off by
+  hundreds, named files are absent. **STOP.** Do not adapt, do not
+  invent the missing structures. Report to the operator and wait. This
+  is the case the audit below describes, and it has happened.
 
 ### Why this section exists
 
@@ -117,20 +136,25 @@ elsewhere. "Wrong repository" is a likelier explanation than
 
 ## 1. Measured repository state
 
-Measured 2026-09-21. Commands shown are the ones that produced each value.
+Measured 2026-09-22. Commands shown are the ones that produced each value.
 
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `e7b3a24` | `git rev-parse origin/main` |
-| Commits on `main` | 139 | `git rev-list --count origin/main` |
+| Default branch head | `2029fc3` | `git rev-parse origin/main` |
+| Commits on `main` | 140 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 99 | `list_pull_requests state=all` |
+| Highest PR number | 99 (all merged) | `list_pull_requests state=all` |
+
+`main @ 2029fc3` is `feat(projects): persistent project workspaces
+(#99)`. PR #99 merged 2026-09-21T23:00:44Z, which is what moved the
+count from 139 to 140 and made the previous revision of this file stale
+by exactly one — the ordinary case §0 now names.
 
 ### The clone arrives shallow
 
@@ -369,11 +393,12 @@ hook's install fails it says so in the session context and points here,
 and you need to recognise Trap 2's signature rather than read four PDF
 failures as damage you caused.
 
-### Verified local baseline at `72eafcc`
+### Verified local baseline at `2029fc3`
 
 | Measurement | Value |
 |---|---|
-| **Pristine tree** | **`2006 passed, 0 skipped` — exit 0** |
+| **Pristine tree** | **`2063 passed, 0 skipped` — exit 0, 25.85 s** |
+| Earlier: `72eafcc` | `2006 passed, 0 skipped` |
 | Earlier: `8bf8ae4` | `1994 passed, 6 skipped` |
 | Earlier: `5a27665` | `1983 passed, 6 skipped` |
 | Earlier: `1924cb5` | `1950 passed, 6 skipped` |
@@ -606,6 +631,40 @@ explicitly *"does NOT retire the aspirational 20-task criterion."*
 Closing it requires MS Project on the workstation and cannot be done in
 CI (`CLAUDE.md §7`). **Carried forward, not closed.**
 
+### 6.4 The session classification is no longer the only one — OPEN items
+
+Fixed 2026-09-22 (§8.1i): the chat send path now gates on
+:func:`app.ai.router.effective_classification`, the most restrictive of
+the session's marking and the selected workspace's. Three things around
+it are **not** closed, and none is a defect introduced by that change —
+each was made visible by it.
+
+1. **`chat.html`'s classification select offers `cui` and
+   `unclassified` only.** `app/projects/store.py` allows `itar`. So a
+   workspace can be marked ITAR and a session cannot, and the only way
+   ITAR reaches the gate is by escalation from a workspace. That is
+   safe — `resolve_gateway` refuses every endpoint not accredited for
+   it, and `approved_gateways.json`'s only ITAR entry is inert — but it
+   means **an analyst cannot mark a session ITAR directly.** Whether
+   they should be able to is an operator decision, not a Claude one.
+
+2. **Escalation is reported to the browser and enforced on the
+   server.** `PUT /chat/conversations/<id>/project` returns
+   `effective_classification` and the badge repaints from it, but that
+   value is advisory. The gate recomputes server-side on every send. A
+   client that ignores the field changes nothing about what is
+   permitted; a client that *believes* it and is stale shows the wrong
+   badge, which is a display defect and not a disclosure. Stated here
+   so nobody later reads the JSON field as the control.
+
+3. **Nothing gates the *upload* path on the workspace's
+   classification.** Adding a document to a workspace is local
+   extraction with no egress, so there is nothing to gate today. If a
+   remote extraction service is ever added, `POST
+   /projects/<id>/documents` becomes an egress point and must gate the
+   same way. Recorded now because the absence of a gate there currently
+   looks like an oversight and is not one.
+
 ---
 
 ## 7. Candidate next units
@@ -621,7 +680,7 @@ the operator picks.**
 | 4 | **Runtime coverage for the remaining handlers** | S | §6.1 A2. `removeFile`, `endSession`, `ai_narrative.js` (including its `AbortError` branch) and `chat.js` upload still have source assertions only. Pattern established in `tests/test_error_message_browser.py`; these are additions, not design. |
 | 5 | **Decide whether M15 should be decomposed** | M | AM23 §2.31 raises it and deliberately leaves it open. #89 and #91 are the natural candidates to move to a retrieval/context milestone. **Operator decision at plan review, not a Claude decision.** |
 
-| 6 | **Project workspace — the UI** | M | **The storage layer and HTTP surface are built** (`app/projects/store.py`, `app/routes/projects.py`, 44 tests). What is missing is the surface an analyst touches: a project selector in `chat.html`, add/remove document controls, and wiring a selected project's extracted text into `app/chat/conversation.py`'s prompt budget — which already truncates attachments and declares the truncation, so a project's documents must join that budget rather than bypass it. Retrieval over a large workspace should go through `app/knowledge/`'s BM25 rather than pushing every document. **Nothing renders a project today; the API is reachable but invisible.** |
+| 6 | ~~Project workspace — the UI~~ | — | **DONE 2026-09-22, §8.1i.** Selector, add/remove document controls, BM25 retrieval through a new `TrustTier.PROJECT`, and the workspace joined to the existing prompt budget. The part that was not on the original card: the classification gate had to be fixed first — see §8.1i, and §6.4 for what is still open around it. |
 | 6b | ~~Persistent project workspace — storage~~ | — | **DONE 2026-09-21.** Kept here for the reasoning, which still binds: | The ask: Claude-desktop-style projects that hold reference documents across sessions. The obstacle is not effort, it is posture. `cui-compliance-constraints §2a/§2c` is why chat attachments are extracted and their bytes deleted *in the same request*, and why conversations are memory-only: a persisted transcript is a CUI file that outlives the session, lands in a backup, and may sync to OneDrive. Building persistence is a **compliance decision, not a feature**, and it needs designing against `CLAUDE.md §1`'s CUI working directory held outside OneDrive, with the classification gate and `app/ai/egress_log.py` intact. Scope it as a milestone; do not bolt it onto the chat store. |
 | 7 | **A branded `.ico` for the desktop shortcut** | XS | `scripts/Install-DesktopShortcut.ps1` sets `IconLocation` to a stock `shell32.dll` index. One line, one asset. |
 
@@ -934,6 +993,86 @@ commits. That is why #99 exists and why its base is `e7b3a24`. A squash
 merge takes a snapshot, not a branch — if a PR merges while you are
 still pushing to it, verify what landed rather than assuming the branch
 did.
+
+### 8.1i Session of 2026-09-22 — the project workspace UI
+
+Branch `claude/project-workspace-ui-ut12x9` (harness-designated;
+`CLAUDE.md §3` deviation recorded in the PR body). Unit confirmed with
+the operator before the first edit, together with three design rulings
+taken at the same time — most-restrictive classification wins, add
+`TrustTier.PROJECT`, hold the selection per conversation.
+
+**Baseline before editing:** `2063 passed, 0 skipped` — exit 0, 25.85 s,
+at `main @ 2029fc3`. **After:** `2117 passed, 0 skipped` — exit 0, run
+twice. `ruff check .` clean, `node --check` clean on all five live
+scripts.
+
+**What shipped.** A project bar in `chat.html` (selector, New, add
+document, document strip with per-document removal, escalation notice);
+`app/projects/retrieval.py`; `TrustTier.PROJECT` plus `chunk_plain_text`
+in `app/knowledge/corpus.py`; a `tiers=` override and a per-tier marker
+map in `app/knowledge/index.py`; `project_id` and a
+`project_context_provider` on `Conversation`;
+`effective_classification` in `app/ai/router.py`; and
+`PUT /chat/conversations/<id>/project`.
+
+**The finding that changed the unit.** Building the card as written
+would have opened a CUI export. `app/routes/chat.py` gated on the
+browser session's classification alone. A workspace carries its own.
+Session `unclassified` + a gateway accredited only for `unclassified` +
+a workspace marked `cui` or `itar` = controlled text transmitted under
+an unclassified authorization, with nothing raised and nothing logged.
+`app/projects/store.py`'s own docstring already *claimed* the gate saw
+one answer for the whole workspace; it did not, and the claim only
+became false when something finally sent a workspace. Guarded by
+`tests/test_project_workspace.py::test_a_cui_workspace_escalates_an_unclassified_session`.
+
+**Four traps, each found by measurement rather than reasoning.** They
+are recorded because each looked like working code:
+
+* **A `KnowledgeBase` holding only project chunks returns `[]` from a
+  default `search()`.** The default tier is curated. No error, no
+  warning — an empty list indistinguishable from a workspace with no
+  matches. The whole retrieval path would have shipped returning
+  nothing. Hence the explicit `tiers=` argument and
+  `test_default_search_cannot_see_the_project_tier`, which asserts the
+  default really is blind so the argument cannot be "simplified" away.
+* **`to_prompt_context` labelled everything outside the curated tier
+  "unreviewed, may be superseded".** True of a transcript, false of a
+  claimant's exhibit. A marker map replaced the conditional.
+* **`LIVE_SCRIPTS` in `tests/test_js_terminal_error_handling.py` is a
+  hardcoded tuple, not a glob.** A new `projects.js` would have skipped
+  the `node --check` gate entirely — a JS syntax error passing `ruff`
+  and the whole Python suite and failing only at CI's Playwright step.
+  Avoided by extending `chat.js` rather than adding a file, which also
+  reuses `api()` and `reportFailure()`. **If a future session adds a JS
+  file, add it to that tuple in the same commit.**
+* **`.badge-itar` did not exist in `chat.css`.** The session select
+  could never produce ITAR, so the value could never reach the badge.
+  A workspace can, so the most restrictive marking in the tool would
+  have rendered unstyled.
+
+**A fifth trap, in the tests rather than the tree, and the one worth
+carrying forward.** `tests/test_project_workspace_browser.py` passed in
+isolation and failed one test in the full suite. `page.select_option`
+sets `select.value` **synchronously**, so waiting on that value proves
+nothing — it is already correct before the change handler has sent
+anything. The test then navigated, cancelling the in-flight PUT. It had
+been winning that race and lost it under load. **A wait that passes
+before the work starts is not a wait.** The fix waits on the response
+and the repaint it drives. Related: `wait_for_selector` defaults to
+`state="visible"`, and an `<option>` in a closed `<select>` is never
+visible — the obvious call times out for thirty seconds against a
+correctly populated selector and reads exactly like a broken feature.
+
+**Budget.** A workspace joins the existing attachment budget rather
+than extending it: attachments are costed first, the workspace is
+offered the remainder, and below `MIN_PROJECT_CONTEXT_CHARS` (2,000) it
+is declared omitted rather than rendered as a misleading fragment.
+Claim order is deliberately not emit order — the workspace is emitted
+*before* the attachments, because a model weights what sits nearest the
+question and the attachment is the subject while the workspace is
+background.
 
 ### 8.1h Counts in this file are provisional
 

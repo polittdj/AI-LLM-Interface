@@ -34,7 +34,7 @@ import hashlib
 import itertools
 import threading
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -43,6 +43,14 @@ from app.documents.base import ExtractedDocument
 
 DEFAULT_ATTACHMENT_BUDGET_CHARS = 60_000
 DEFAULT_TRANSCRIPT_BUDGET_CHARS = 40_000
+MIN_PROJECT_CONTEXT_CHARS = 2_000
+"""Smallest remainder worth offering a project workspace.
+
+Below this a retrieval returns a sentence and a half of a single
+passage, which reads to a model as though the workspace were nearly
+empty rather than nearly starved. Under the floor the workspace is
+declared omitted instead, which is a true statement; a two-hundred
+character fragment is a misleading one."""
 DEFAULT_MAX_CONVERSATIONS_PER_SESSION = 100
 DEFAULT_TITLE = "New conversation"
 _TITLE_MAX_CHARS = 60
@@ -150,6 +158,16 @@ class Conversation:
     session_id: str
     title: str = DEFAULT_TITLE
     classification: str = "cui"
+    project_id: str | None = None
+    """Workspace this conversation draws on, or None.
+
+    An opaque identifier, never content — the workspace itself lives on
+    disk under ``app/projects`` and nothing about it is copied here.
+    Held per conversation rather than per browser session because one
+    conversation is one line of enquiry about one claim, and an analyst
+    working two claims in two tabs of the same session must not have
+    the second silently answered from the first one's evidence.
+    """
     messages: list[Message] = field(default_factory=list)
     attachments: dict[str, Attachment] = field(default_factory=dict)
     created_at: str = field(default_factory=_now)
@@ -202,6 +220,7 @@ class Conversation:
             "conversation_id": self.conversation_id,
             "title": self.title,
             "classification": self.classification,
+            "project_id": self.project_id,
             "message_count": len(self.messages),
             "attachment_count": len(self.attachments),
             "created_at": self.created_at,
@@ -213,17 +232,37 @@ class Conversation:
         system_prompt: str = "",
         attachment_budget: int = DEFAULT_ATTACHMENT_BUDGET_CHARS,
         transcript_budget: int = DEFAULT_TRANSCRIPT_BUDGET_CHARS,
+        project_context_provider: Callable[[int], str] | None = None,
     ) -> list[dict[str, str]]:
         """Render the payload sent to the gateway, within budget.
 
-        Order matters. The system prompt is first, attachment context
-        second, then as much of the recent transcript as fits. Older
-        turns drop before newer ones, because the question just asked is
-        worth more than the one asked twenty turns ago.
+        Order matters. The system prompt is first, then project
+        workspace context, then this conversation's own attachments,
+        then as much of the recent transcript as fits. Older turns drop
+        before newer ones, because the question just asked is worth more
+        than the one asked twenty turns ago.
 
-        Both truncations are stated in the text. A model handed a
-        silently trimmed transcript will answer as though it saw
-        everything.
+        **Claim order is not emit order, and the difference is
+        deliberate.** Attachments are costed *first* — the file the
+        analyst attached to this conversation is the thing they are
+        asking about, and a standing workspace must not displace it —
+        but they are emitted *second*, nearer the question, because a
+        model weights what sits closest to the turn it is answering.
+        The workspace is background; the attachment is the subject.
+
+        ``project_context_provider`` is called with whatever character
+        budget survives the attachments and returns rendered context, or
+        ``""``. It is passed in rather than resolved here so this module
+        keeps no dependency on :mod:`app.projects`: a conversation is a
+        transcript, and it should not need to know that workspaces, a
+        retrieval index or a filesystem exist in order to be tested.
+
+        **A workspace joins this budget; it does not bypass it.** The
+        total is unchanged by the presence of a project. When the
+        attachments leave less than :data:`MIN_PROJECT_CONTEXT_CHARS`,
+        the workspace is omitted and *said* to be omitted. Every
+        truncation here is stated in the text, because a model handed a
+        silently trimmed prompt answers as though it saw everything.
         """
         wire: list[dict[str, str]] = []
 
@@ -231,6 +270,30 @@ class Conversation:
             wire.append({"role": str(Role.SYSTEM), "content": system_prompt})
 
         context = self.render_attachment_context(attachment_budget)
+        remaining = max(attachment_budget - len(context), 0)
+
+        if project_context_provider is not None:
+            if remaining >= MIN_PROJECT_CONTEXT_CHARS:
+                project_context = project_context_provider(remaining)
+                if project_context:
+                    wire.append(
+                        {"role": str(Role.SYSTEM), "content": project_context}
+                    )
+            else:
+                wire.append(
+                    {
+                        "role": str(Role.SYSTEM),
+                        "content": (
+                            "[This conversation has a project workspace "
+                            "selected, but the documents attached to this "
+                            "conversation consumed the whole context budget, "
+                            "so no workspace material is shown. Answer only "
+                            "from what is shown; say so if the workspace "
+                            "would have mattered.]"
+                        ),
+                    }
+                )
+
         if context:
             wire.append({"role": str(Role.SYSTEM), "content": context})
 
@@ -426,6 +489,7 @@ __all__ = [
     "DEFAULT_MAX_CONVERSATIONS_PER_SESSION",
     "DEFAULT_TITLE",
     "DEFAULT_TRANSCRIPT_BUDGET_CHARS",
+    "MIN_PROJECT_CONTEXT_CHARS",
     "Attachment",
     "Conversation",
     "ConversationStore",

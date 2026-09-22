@@ -20,6 +20,15 @@ kind of material:
   and retrieving both as equals means a model can surface a discarded
   hypothesis as settled fact. Transcripts are therefore excluded from
   retrieval unless a caller asks for them explicitly.
+* :attr:`TrustTier.PROJECT` — extracted text from the documents an
+  analyst loaded into a project workspace. This is *evidence*, not
+  reference: a claimant's narrative, an owner's correspondence, a
+  schedule export. It may be self-serving, superseded, or simply
+  wrong, and the tool's job is to quote it accurately rather than to
+  believe it. It is therefore neither curated nor a transcript, and
+  marking it as either would misdescribe it to the model — as
+  authority in the first case, as this tool's own discarded thinking
+  in the second.
 
 Per ``cui-compliance-constraints §2a`` indexed content inherits the
 classification of its source. Nothing here opens a socket: the index is
@@ -53,6 +62,7 @@ class TrustTier(StrEnum):
 
     CURATED = "curated"
     TRANSCRIPT = "transcript"
+    PROJECT = "project"
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +228,62 @@ def chunk_markdown(
     return chunks
 
 
+def chunk_plain_text(
+    text: str,
+    source_id: str,
+    source_path: str = "",
+    tier: TrustTier = TrustTier.PROJECT,
+    max_chars: int = DEFAULT_MAX_CHUNK_CHARS,
+    heading: str = "extracted text",
+) -> list[KnowledgeChunk]:
+    """Chunk extracted, non-markdown text under a single heading trail.
+
+    Extracted schedule material is not markdown and must not be parsed
+    as though it were. An XER export, a CSV dump and a PDF's text layer
+    all routinely carry lines that begin ``# `` — a task code, a column
+    header, a numbered note — and :func:`chunk_markdown` reads those as
+    section headings. That invents a document structure the source does
+    not have and then cites passages under headings the analyst never
+    wrote. In a forensic context a fabricated citation is worse than no
+    citation, because it is the citation somebody checks.
+
+    The whole body therefore sits under one trail, and that trail says
+    what the passage actually is rather than restating the filename:
+    ``source_id`` is already the first element of a citation, so a
+    trail of ``(source_id,)`` would render ``sched.xer > sched.xer``.
+    Oversized text is split on paragraph boundaries by
+    :func:`_split_oversized`, and each part carries its ``part`` and
+    ``part_count`` so a citation says which piece it came from —
+    ``sched.xer > extracted text [2/5]``.
+
+    ``source_path`` is mixed into the chunk id but is not displayed.
+    Two files in one workspace may legitimately share a name — two
+    revisions of ``schedule.xlsx`` is the ordinary case, not the odd
+    one — and ids derived from the display name alone would collide
+    between them.
+    """
+    body = text.strip()
+    if not body:
+        return []
+
+    trail = (heading,) if heading else ()
+    salt = f"{source_path}\x00{source_id}" if source_path else source_id
+    parts = _split_oversized(body, max_chars)
+    return [
+        KnowledgeChunk(
+            chunk_id=_chunk_id(salt, trail, position),
+            source_id=source_id,
+            source_path=source_path,
+            tier=tier,
+            heading_trail=trail,
+            text=part_text,
+            part=position,
+            part_count=len(parts),
+        )
+        for position, part_text in enumerate(parts, start=1)
+    ]
+
+
 def load_markdown_file(
     path: Path,
     source_id: str | None = None,
@@ -274,6 +340,7 @@ __all__ = [
     "KnowledgeChunk",
     "TrustTier",
     "chunk_markdown",
+    "chunk_plain_text",
     "iter_skill_files",
     "load_markdown_file",
     "load_skill_corpus",
