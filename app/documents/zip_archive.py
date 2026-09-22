@@ -74,7 +74,7 @@ One gibibyte is far above any real proposal package — the operator's
 twenty-file cost submission is a fraction of it — and far below what a
 decompression bomb intends. It bounds local resource use only. It is
 *not* a bound on prompt size: that is
-``app.routes.chat.REQUEST_SANITY_LIMIT_BYTES``, which measures the
+``app.routes.chat.REQUEST_SANITY_LIMIT_CHARS``, which measures the
 assembled request and is the limit an analyst will actually meet.
 """
 

@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: f1fc890
-git rev-list --count origin/main          # expect: 147
+git rev-parse origin/main                 # expect: d57552a
+git rev-list --count origin/main          # expect: 154
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -2574,3 +2574,130 @@ can accept** and should be tightened — measured, not fixed here.
 request or a usage quota for the whole session.** If it is a quota, a
 twenty-file map-reduce could exhaust it in one analysis, and the design
 must account for that. Do not build map-reduce without settling it.
+
+---
+
+### 8.1z Session of 2026-09-22 — the backstop that sat above the ceiling
+
+Baseline on `main @ d57552a`: **`2270 passed, 0 skipped`**, exit 0.
+After this unit: **`2286 passed, 0 skipped`**, `ruff check .` clean
+whole-tree. Branch `claude/brave-dirac-vbh7nr` (harness-designated;
+`CLAUDE.md §3` — the harness wins, deviation recorded here and in the
+PR body rather than litigated).
+
+Note on arrival: `git fetch --prune` **deleted**
+`origin/claude/brave-dirac-vbh7nr`. The remote-tracking ref came with
+the clone and the remote branch was already gone, so the branch was
+recreated from `origin/main`. Worth knowing, not a defect.
+
+#### The blocking question, and why it was not as blocking as it looked
+
+`§8.1y` closed with an instruction: *do not build map-reduce until it
+is settled whether the gateway's "1 million per session" is a context
+window per request or a usage quota for the whole session.* That
+instruction stands and was obeyed. But the framing around it was
+overstated, and the overstatement is what kept the unit unbuilt for a
+day.
+
+`§8.1x` measured the operator's twenty-file submission at
+**173,339,309 characters** — roughly **43 million tokens** at the
+4-chars-per-token estimate, which that section correctly flags as an
+estimate. A 1M-token window is about **2.5%** of that, and a single
+average file in the submission already exceeds one window on its own.
+**So the decomposition is mandatory under either reading.** What the
+answer actually changes is the *meter and the consent UX*: how many
+model calls an analysis may spend, and whether the analyst is shown
+the bill before it is spent. That is a real difference. It is not an
+architectural fork.
+
+A third reading was also absent from the register and is worth
+recording: **"1 million per session" could be a throughput or rate
+limit** rather than either a window or a budget. Nothing in this
+container can distinguish the three — no key, no reachable endpoint,
+no documented limits API.
+
+**Operator ruling, 2026-09-22: design for BOTH.** Treat the figure as a
+hard per-request ceiling *and* assume it is a spendable budget. The
+conservative intersection can never over-spend a quota that turns out
+to exist, and the meter is worth having even if it turns out there is
+nothing to meter.
+
+#### What this unit is
+
+The operator also authorised, as a separate small unit, the fix
+`§8.1y` flagged and left undone: `REQUEST_SANITY_LIMIT_BYTES` at 8 MiB
+is larger than a 1M-token window can accept. Two things were wrong
+with that constant, **and both were wrong in the direction that let
+CUI leave the machine.**
+
+**1. It sat above the ceiling it was meant to sit beneath.** 8 MiB is
+about **2.1 million tokens** at the tool's own estimate — roughly
+**twice** the stated gateway capacity. A backstop calibrated to catch
+"no model could possibly take this" was calibrated to twice what this
+model takes, so a prompt between one and two million tokens passed the
+local check and was refused on the wire. That is precisely the
+nine-second, 348 MB CUI upload the guard's own docstring says it
+exists to prevent. The bound is now **derived** —
+`GATEWAY_CONTEXT_TOKENS × CHARS_PER_TOKEN_ESTIMATE`, both named and
+both environment-overridable — so correcting the ceiling corrects the
+bound, and the test asserts the *derivation* rather than the resulting
+number.
+
+**2. It measured characters and called them bytes.** `len()` on a
+Python `str` counts code points. The constant's name said bytes and
+the refusal printed `~N MB`. For ASCII the two coincide and the defect
+is invisible; for a document carrying accented names, `€` or any CJK
+text, one character is two to four UTF-8 bytes and the analyst was
+shown a size **wrong by up to 4×** — in an application whose product
+claim is that its figures are auditable. The constant is now
+`REQUEST_SANITY_LIMIT_CHARS`. The `REQUEST_SANITY_LIMIT_BYTES`
+*environment variable* is still read as a deprecated spelling, so an
+operator's existing configuration is not silently ignored, and the
+refusal payload still carries `assembled_bytes` / `limit_bytes`
+alongside the correct names so an older log reader is not told the
+field vanished. **A test asserts the two spellings agree** rather than
+pinning each — `§8.1o`'s rule, and the reason is that a test pinning
+only the new names passes identically if the deprecated pair is left
+behind holding a stale value.
+
+This is slightly wider than "tighten the number", which is what was
+authorised. Tightening the number alone would have left the refusal
+printing `~4 MB` for 4,000,000 characters — a fabricated precision on
+an analyst-facing message. The rename is two lines and removes a
+false claim; it was taken deliberately and is recorded here rather
+than buried.
+
+#### The refusal is now hedged where its arithmetic is, and only there
+
+The character count is **measured** and is stated exactly. The token
+count is **derived from a rule of thumb** and says so every time it
+appears — in the message, and as an explicit
+`estimated_tokens_is_an_estimate` field. The former wording, *"which
+no model can accept"*, was a certainty the guard could not hold; it now
+names *this* gateway's stated capacity instead of speaking for every
+model that exists. It also warns that **tabular cost data tokenizes
+worse than prose** — two or three characters per token, not four —
+which makes the four-character estimate optimistic **for exactly the
+operator's corpus**. No primary source for a character-to-token ratio
+is cited because none was verified, and the endpoint's own tokenizer
+is the only authority that would settle it.
+
+#### Mutation-tested, six mutants, all red
+
+Default reverted to 8 MiB → **4 red**. Deprecated env fallback removed
+→ red. Estimate hedge removed from the message → red. Deprecated field
+drifted one from the new field → red. The *nothing was transmitted*
+sentence removed → **2 red**, one of them a pre-existing test in
+`tests/test_project_workspace.py`, which is the cross-check worth
+having. The `estimated_tokens_is_an_estimate` flag flipped to `False`
+→ red. Control run after restoring: **54 passed**.
+
+One test was itself wrong before it was right, and it failed in the
+way that looks like the feature is broken. `importlib.reload` **mutates
+the existing module object in place and returns that same object**, so
+a helper that reloads under an override, returns the module, and
+restores in `finally` hands the caller a module holding the *restored*
+values. Three environment-override tests failed against correct code.
+The helper now takes a **snapshot** while the override is still in
+force. **A reload-based test that returns the module tests the
+teardown, not the setup.**
