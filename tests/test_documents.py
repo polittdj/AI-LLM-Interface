@@ -355,6 +355,75 @@ def test_xlsx_row_limit_is_announced(tmp_path: pathlib.Path):
     assert any("only the first 10" in w for w in doc.warnings)
 
 
+def test_xlsx_renders_every_row_by_default(tmp_path: pathlib.Path):
+    """The defect the analyst hit, pinned so it cannot come back.
+
+    The cap was 500 rows per sheet — fewer rows than one pricing
+    package — and a real cost volume met it on first use. 1,200 rows
+    here is comfortably past the old bound; every one must render, and
+    nothing may be announced as cut, because nothing was.
+    """
+    rows = [["Item", "Cost"]] + [[f"line-{n}", n * 10] for n in range(1, 1200)]
+    path = _write_workbook(tmp_path / "big.xlsx", rows)
+
+    doc = XlsxExtractor().extract(path)
+
+    text = doc.sections[0].text
+    assert "line-1 | 10" in text
+    assert "line-1199 | 11990" in text, "a row past the old 500 cap was dropped"
+    assert not any("only the first" in w for w in doc.warnings)
+    assert "not rendered" not in text
+
+
+def test_xlsx_renders_every_column_by_default(tmp_path: pathlib.Path):
+    """Columns are periods in a cost workbook, so this cap ate calendar time.
+
+    The old bound was 64 and it was applied **silently** — a five-year
+    monthly spread runs past it before the label columns are counted,
+    and whole years vanished with nothing on screen.
+    """
+    header = [f"P{n}" for n in range(1, 121)]
+    path = _write_workbook(tmp_path / "wide.xlsx", [header, list(range(1, 121))])
+
+    doc = XlsxExtractor().extract(path)
+
+    text = doc.sections[0].text
+    assert "P120" in text, "a column past the old 64 cap was dropped"
+    assert "120" in text
+    assert doc.warnings == ()
+
+
+def test_a_column_cut_is_announced_when_a_caller_sets_one(tmp_path: pathlib.Path):
+    """The silence was the bug, not the number.
+
+    The bound is gone by default, but a caller may still set one, and
+    when they do the loss must be stated. Before 2026-09-22 it never
+    was: ``row[: self._max_columns]`` with no flag and no warning.
+    """
+    path = _write_workbook(
+        tmp_path / "cut.xlsx", [["a", "b", "c", "d"], [1, 2, 3, 4]]
+    )
+
+    doc = XlsxExtractor(max_columns=2).extract(path)
+
+    assert any("columns beyond the first 2" in w for w in doc.warnings)
+    assert "NOT" in " ".join(doc.warnings)
+
+
+def test_trailing_blank_columns_are_not_reported_as_lost(tmp_path: pathlib.Path):
+    """Padding is not data.
+
+    openpyxl pads rows to the sheet's widest, so a naive width check
+    warns about empty cells. A warning that fires when nothing was lost
+    teaches the analyst to ignore the one that matters.
+    """
+    path = _write_workbook(tmp_path / "pad.xlsx", [["a", "b", None, None]])
+
+    doc = XlsxExtractor(max_columns=2).extract(path)
+
+    assert not any("columns beyond" in w for w in doc.warnings)
+
+
 def test_xlsx_rejects_a_non_workbook(tmp_path: pathlib.Path):
     path = tmp_path / "fake.xlsx"
     path.write_bytes(b"not a zip archive at all")

@@ -86,6 +86,21 @@ Readable as a chat attachment or a project document, today:
 **Excel and PDF are the focus.** The other three work and are tested;
 they are simply not where the effort is going right now.
 
+**Documents are read whole.** There is no row, column, page or slide
+cap — a workbook with fifty thousand rows and two hundred columns is
+extracted in full, and so is the prompt built from it. Earlier builds
+capped extraction at 500 rows and 64 columns per sheet and then split a
+60,000-character prompt budget across every attachment; on nine files
+that was about 6,600 characters each, and the column cut was applied
+with no warning at all.
+
+The trade that removes, and it is a real one: an over-long prompt is now
+**refused by the model endpoint** rather than trimmed and declared. When
+that happens the error says so explicitly, names the request size, and
+tells you what to do about it. For a corpus too large for any context
+window, the answer is a project workspace — store everything, retrieve
+what bears on the question — not a bigger prompt.
+
 ### Not yet, and honestly labelled
 
 **`.mpp` (Microsoft Project) is not accepted as a chat attachment or a

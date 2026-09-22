@@ -509,6 +509,98 @@ def test_a_starved_workspace_is_declared_rather_than_dropped():
     assert "consumed the whole context budget" in joined
 
 
+def _distinct_attachment(text: str, index: int) -> Attachment:
+    """Like ``_attachment`` but with a unique id, so several can coexist.
+
+    ``_attachment`` hardcodes ``"a" * 32``. Attachments live in a dict
+    keyed on that id, so building nine of them with the helper yields
+    one attachment, and a budget test written on it would pass for the
+    wrong reason.
+    """
+    name = f"exhibit-{index:02d}.xlsx"
+    document = ExtractedDocument(
+        source_name=name,
+        kind="xlsx",
+        sections=(DocumentSection(label="Sheet1", text=text),),
+        metadata={},
+        warnings=(),
+    )
+    return Attachment(
+        attachment_id=f"{index:032d}",
+        filename=name,
+        kind="xlsx",
+        byte_size=len(text),
+        sha256=f"{index:064d}",
+        document=document,
+    )
+
+
+def test_nine_attachments_each_reach_the_model_whole():
+    """The analyst's actual screen, and the reason the budget was uncapped.
+
+    The cap was 60,000 characters shared across every attachment. With
+    nine files that is ``60000 // 9`` — about 6,600 each, roughly eighty
+    rows of a wide pricing sheet — and the analyst had exactly nine
+    attached. One sheet announced a 500-row cut; the far larger loss
+    underneath it was this division, and it announced itself only
+    per-file, where it read as nine small trims rather than one large
+    one.
+
+    Each document here is 40,000 characters, so all nine together are
+    360,000 — six times the old total budget. Every one must arrive
+    intact.
+    """
+    conversation = _bare()
+    for index in range(9):
+        conversation.attach(
+            _distinct_attachment(f"MARKER-{index} " + ("x" * 40_000), index)
+        )
+
+    wire = conversation.build_wire_messages()
+    joined = "\n".join(m["content"] for m in wire)
+
+    assert len(conversation.attachments) == 9
+    for index in range(9):
+        assert f"MARKER-{index}" in joined, f"attachment {index} never reached the wire"
+    assert "TRUNCATED" not in joined
+    assert len(joined) > 350_000, "the attachments were trimmed somewhere"
+
+
+def test_an_explicit_budget_still_trims_and_still_says_so():
+    """Uncapped is the default, not the only setting.
+
+    A caller with a reason to bound the prompt must still be able to,
+    and the trim must still be declared — the ruling removed the
+    default, it did not remove the mechanism.
+    """
+    conversation = _bare()
+    conversation.attach(_distinct_attachment("y" * 40_000, 0))
+
+    wire = conversation.build_wire_messages(attachment_budget=5_000)
+    joined = "\n".join(m["content"] for m in wire)
+
+    assert "TRUNCATED" in joined
+
+
+def test_a_long_transcript_is_kept_whole_by_default():
+    """The transcript budget was uncapped by the same ruling.
+
+    Dropping the analyst's earlier turns is the same class of loss as
+    dropping their spreadsheet rows, and it was declared the same way —
+    which made it easy to accept and easy to miss.
+    """
+    conversation = _bare()
+    for index in range(40):
+        conversation.append(Message(role=Role.USER, content=f"TURN-{index} " + "z" * 3_000))
+
+    wire = conversation.build_wire_messages()
+    joined = "\n".join(m["content"] for m in wire)
+
+    assert "earlier turn(s) of this conversation were omitted" not in joined
+    for index in (0, 20, 39):
+        assert f"TURN-{index}" in joined
+
+
 def test_no_provider_means_no_workspace_message():
     wire = _bare().build_wire_messages()
     joined = "\n".join(m["content"] for m in wire)

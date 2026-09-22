@@ -41,8 +41,37 @@ from enum import StrEnum
 
 from app.documents.base import ExtractedDocument
 
-DEFAULT_ATTACHMENT_BUDGET_CHARS = 60_000
-DEFAULT_TRANSCRIPT_BUDGET_CHARS = 40_000
+DEFAULT_ATTACHMENT_BUDGET_CHARS: int | None = None
+"""Characters of attached-document text sent to the model. ``None`` is
+unlimited.
+
+**Operator ruling 2026-09-22: uncapped, over a stated objection.** This
+was 60,000, shared across every attachment, so nine attached files got
+``60000 // 9`` — about 6,600 characters each, roughly eighty rows of a
+wide pricing sheet. The analyst's real session had exactly nine files
+attached and was losing almost all of them.
+
+**What the objection was, recorded because it has not gone away:** a
+model's context window is finite and this setting cannot change that.
+Under the old value an oversized prompt was *declared* — the text said
+what had been cut. Uncapped, an oversized prompt is instead **refused
+by the endpoint**, and the analyst gets a transport error rather than a
+short answer. The trade is a visible failure in place of a silent one,
+which is the right way round for a forensic tool, but it is a trade and
+not a free win. :func:`app.ai.gateway_client` was given an explicit
+oversize message so that failure names its cause.
+
+The durable answer to "analyse my whole workbook" is retrieval, not a
+larger bucket: store everything, send what bears on the question. That
+is ``app/projects`` and it already exists.
+"""
+
+DEFAULT_TRANSCRIPT_BUDGET_CHARS: int | None = None
+"""Characters of conversation history sent to the model. ``None`` is
+unlimited. Uncapped with the attachment budget, same ruling: dropping
+the analyst's earlier turns is the same class of loss as dropping their
+spreadsheet rows.
+"""
 MIN_PROJECT_CONTEXT_CHARS = 2_000
 """Smallest remainder worth offering a project workspace.
 
@@ -230,9 +259,9 @@ class Conversation:
     def build_wire_messages(
         self,
         system_prompt: str = "",
-        attachment_budget: int = DEFAULT_ATTACHMENT_BUDGET_CHARS,
-        transcript_budget: int = DEFAULT_TRANSCRIPT_BUDGET_CHARS,
-        project_context_provider: Callable[[int], str] | None = None,
+        attachment_budget: int | None = DEFAULT_ATTACHMENT_BUDGET_CHARS,
+        transcript_budget: int | None = DEFAULT_TRANSCRIPT_BUDGET_CHARS,
+        project_context_provider: Callable[[int | None], str] | None = None,
     ) -> list[dict[str, str]]:
         """Render the payload sent to the gateway, within budget.
 
@@ -282,10 +311,17 @@ class Conversation:
             wire.append({"role": str(Role.SYSTEM), "content": system_prompt})
 
         context = self.render_attachment_context(attachment_budget)
-        remaining = max(attachment_budget - len(context), 0)
+        # ``None`` propagates as "no bound" rather than collapsing to a
+        # number: the workspace must not inherit a budget the
+        # attachments were never held to.
+        remaining = (
+            None
+            if attachment_budget is None
+            else max(attachment_budget - len(context), 0)
+        )
 
         if project_context_provider is not None:
-            if remaining >= MIN_PROJECT_CONTEXT_CHARS:
+            if remaining is None or remaining >= MIN_PROJECT_CONTEXT_CHARS:
                 project_context = project_context_provider(remaining)
                 if project_context:
                     wire.append(
@@ -343,7 +379,7 @@ class Conversation:
         return wire
 
     def render_attachment_context(
-        self, budget: int = DEFAULT_ATTACHMENT_BUDGET_CHARS
+        self, budget: int | None = DEFAULT_ATTACHMENT_BUDGET_CHARS
     ) -> str:
         """Render attached documents as cited context, within ``budget``.
 
@@ -353,7 +389,9 @@ class Conversation:
         if not self.attachments:
             return ""
 
-        share = max(budget // len(self.attachments), 1000)
+        share = (
+            None if budget is None else max(budget // len(self.attachments), 1000)
+        )
         blocks: list[str] = []
 
         for attachment in self.attachments.values():
@@ -387,14 +425,17 @@ def _derive_title(text: str) -> str:
 
 
 def _fit_recent(
-    messages: Sequence[Message], budget: int
+    messages: Sequence[Message], budget: int | None
 ) -> tuple[list[Message], int]:
-    """Keep the newest messages that fit. Returns (kept, dropped_count)."""
+    """Keep the newest messages that fit. Returns (kept, dropped_count).
+
+    ``budget`` of ``None`` keeps every message.
+    """
     kept: list[Message] = []
     used = 0
     for message in reversed(messages):
         cost = len(message.content)
-        if kept and used + cost > budget:
+        if budget is not None and kept and used + cost > budget:
             break
         kept.append(message)
         used += cost

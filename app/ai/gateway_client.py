@@ -238,13 +238,25 @@ class GatewayClient(AIClient):
         entries = document.get("data") or ()
         return tuple(str(entry["id"]) for entry in entries if "id" in entry)
 
-    def _describe_http_error(self, exc: urllib.error.HTTPError) -> str:
+    def _describe_http_error(
+        self, exc: urllib.error.HTTPError, request_bytes: int | None = None
+    ) -> str:
         """Render an upstream HTTP error with the gateway's own reason.
 
         A bare "HTTP 401" sends the operator to debug their network. The
         gateway's response body usually says precisely what is wrong with
         the credential, so it is surfaced verbatim alongside a
         non-disclosing fingerprint of the key actually sent.
+
+        **Oversize is called out by name.** Since the 2026-09-22 ruling
+        uncapped the attachment and transcript budgets
+        (:data:`app.chat.conversation.DEFAULT_ATTACHMENT_BUDGET_CHARS`),
+        the prompt is no longer trimmed to fit, so a large workspace or
+        a handful of big workbooks can exceed what the endpoint accepts.
+        That arrives as a plain 4xx, and an analyst mid-analysis has no
+        way to connect "HTTP 400" to "your spreadsheets were too big".
+        Naming it, with the actual request size, is the whole mitigation
+        for the trade that ruling accepted.
         """
         try:
             body = exc.read().decode("utf-8", errors="replace").strip()
@@ -252,9 +264,59 @@ class GatewayClient(AIClient):
             body = ""
 
         reason = f' (gateway said: "{body[:400]}")' if body else ""
-        return (
+        message = (
             f"Gateway {self._gateway.id} returned HTTP {exc.code}{reason}. "
             f"Key sent: {self.key_fingerprint()}."
+        )
+
+        if self._looks_oversized(exc.code, body):
+            size = (
+                f"{request_bytes:,} bytes "
+                f"(~{request_bytes // 1024:,} KB) were sent. "
+                if request_bytes
+                else ""
+            )
+            message += (
+                f" THIS LOOKS LIKE AN OVERSIZED REQUEST. {size}"
+                f"Attachment and transcript budgets are uncapped on this "
+                f"build, so the whole of every attached document and the "
+                f"whole workspace are sent rather than a trimmed excerpt. "
+                f"Detach some files, select a smaller workspace, or set "
+                f"DEFAULT_ATTACHMENT_BUDGET_CHARS in "
+                f"app/chat/conversation.py back to a number."
+            )
+
+        return message
+
+    @staticmethod
+    def _looks_oversized(status: int, body: str) -> bool:
+        """Is this 4xx the endpoint refusing an over-long prompt?
+
+        413 is unambiguous. The OpenAI wire format instead answers 400
+        or 422 with the reason in the body, so the phrasing is matched
+        too — deliberately several phrasings, because the wording is the
+        endpoint's and not a standard. A false positive costs one extra
+        sentence of advice; a false negative costs the analyst the only
+        clue they had.
+        """
+        if status == 413:
+            return True
+        if status not in (400, 422):
+            return False
+        lowered = body.lower()
+        return any(
+            marker in lowered
+            for marker in (
+                "context_length",
+                "context length",
+                "maximum context",
+                "too many tokens",
+                "token limit",
+                "too large",
+                "too long",
+                "reduce the length",
+                "request entity too large",
+            )
         )
 
     def generate(self, prompt: str) -> Iterator[str]:
@@ -306,7 +368,9 @@ class GatewayClient(AIClient):
                 exc.code,
                 type(exc).__name__,
             )
-            raise RuntimeError(self._describe_http_error(exc)) from exc
+            raise RuntimeError(
+                self._describe_http_error(exc, request_bytes=len(payload))
+            ) from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             outcome, error_class = Outcome.TRANSPORT_ERROR, type(exc).__name__
             raise RuntimeError(
