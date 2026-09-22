@@ -424,6 +424,30 @@ def _refuse_if_impossible(
     )
 
 
+def _backend_label(client: object) -> str:
+    """Name the backend that answered, for a message the analyst reads.
+
+    **Written because its absence cost an investigation.** Only
+    :class:`~app.ai.gateway_client.GatewayClient` writes to the egress
+    log; the local path is localhost traffic and correctly logs nothing.
+    So an empty audit trail means "no *remote* request", not "no
+    request" — and on 2026-09-22 that difference was read the wrong way
+    round for an hour. A turn that fails now names its own destination
+    rather than leaving it to be inferred from a log that was never
+    going to mention it.
+
+    Metadata only: a class name, a gateway id, a model id. §2d.
+    """
+    name = type(client).__name__
+    gateway = getattr(client, "gateway", None)
+    model = getattr(client, "model", None)
+    if gateway is not None and model:
+        return f"{getattr(gateway, 'id', name)} / {model}"
+    if model:
+        return f"{name} / {model}"
+    return name
+
+
 @chat_bp.post("/chat/conversations/<conversation_id>/messages")
 def send_message(conversation_id: str):
     """Append a user turn and stream the assistant's reply as SSE.
@@ -518,6 +542,8 @@ def send_message(conversation_id: str):
 
     def stream() -> Iterator[str]:
         collected: list[str] = []
+        reasoning_chars = 0
+        failed = False
         try:
             # Unconditional. This used to probe hasattr(client, "chat")
             # and fall back to generate(user_message.content), which
@@ -526,16 +552,51 @@ def send_message(conversation_id: str):
             # remote gateway — silently, and only on the paths CUI work
             # actually uses. chat() is now part of AIClient with a
             # flattening default, so there is nothing to probe.
-            chunks = client.chat(wire)
-            for chunk in chunks:
-                collected.append(chunk)
-                yield _sse("delta", {"content": chunk})
+            #
+            # chat_events, not chat: a reasoning model deliberates for
+            # minutes before its first answer token, and a surface that
+            # cannot see those frames renders "thinking hard" and
+            # "dead" identically. Reasoning is shown, never collected —
+            # it is not the answer and must not enter the transcript.
+            for kind, text in client.chat_events(wire):
+                if kind == "content":
+                    collected.append(text)
+                    yield _sse("delta", {"content": text})
+                else:
+                    reasoning_chars += len(text)
+                    yield _sse("thinking", {"characters": reasoning_chars})
         except RuntimeError as exc:
             # Surfaced inside the stream because headers are already
             # sent. The partial reply is still recorded below: a
             # transcript that silently drops a failed turn hides what
             # was asked.
+            failed = True
             yield _sse("error", {"message": str(exc)})
+        except Exception as exc:  # noqa: BLE001
+            # **Everything else, and the class name only.** Until
+            # 2026-09-22 this clause did not exist: a client raising
+            # anything but RuntimeError escaped the generator, Flask
+            # closed the socket mid-stream, and the analyst got a blank
+            # bubble with no error — measured, reproducible, and one of
+            # five ways this route could answer with silence.
+            #
+            # str(exc) is deliberately NOT sent. A RuntimeError from a
+            # client is a message that client wrote for an operator to
+            # read; an arbitrary exception is not, and per §2d its text
+            # may carry a fragment of the material being analysed.
+            failed = True
+            yield _sse(
+                "error",
+                {
+                    "message": (
+                        f"{_backend_label(client)} failed with an "
+                        f"unexpected {type(exc).__name__}. Nothing further was "
+                        f"received. This is a defect in the tool, not in "
+                        f"your question — the error class is recorded in "
+                        f"the server log."
+                    )
+                },
+            )
         finally:
             # Persisting the partial reply belongs here so it happens
             # even when the browser disconnects mid-stream. Yielding
@@ -547,6 +608,33 @@ def send_message(conversation_id: str):
                 conversation.append(
                     Message(role=Role.ASSISTANT, content="".join(collected))
                 )
+
+        if not collected and not failed:
+            # **A completed stream that produced no answer.** Measured
+            # 2026-09-22: a gateway answering 200 with frames this tool
+            # cannot read emits `done` alone, and the browser renders an
+            # empty assistant bubble — no text, no error, nothing to
+            # report and nothing to act on. An empty answer is always a
+            # defect somewhere; saying so is the minimum.
+            yield _sse(
+                "error",
+                {
+                    "message": (
+                        f"{_backend_label(client)} completed without returning any "
+                        "answer text"
+                        + (
+                            f", after {reasoning_chars:,} characters of "
+                            f"reasoning. The model deliberated and never "
+                            f"concluded — a shorter question, or fewer "
+                            f"documents, is the usual fix."
+                            if reasoning_chars
+                            else ". Nothing was received to display. "
+                            "Check the egress log for the status code "
+                            "and byte count of this request."
+                        )
+                    )
+                },
+            )
 
         yield _sse(
             "done",

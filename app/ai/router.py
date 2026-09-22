@@ -174,6 +174,7 @@ def select_client(
                 classification=classification,
                 session_id=egress.session_id,
                 reason=reason,
+                operator_attested=operator_attested,
             )
         return CuiViolationError(reason)
 

@@ -470,7 +470,10 @@ def test_sse_parser_yields_content_deltas_in_order():
         'data: {"choices":[{"delta":{"content":"float"}}]}',
         "data: [DONE]",
     )
-    assert list(_GatewayClient._iter_sse_content(iter(stream))) == ["Total ", "float"]
+    assert list(_GatewayClient._iter_sse_events(iter(stream))) == [
+        ("content", "Total "),
+        ("content", "float"),
+    ]
 
 
 def test_sse_parser_tolerates_keepalives_and_malformed_chunks():
@@ -484,7 +487,7 @@ def test_sse_parser_tolerates_keepalives_and_malformed_chunks():
         "data: [DONE]",
         'data: {"choices":[{"delta":{"content":"after done"}}]}',
     )
-    assert list(_GatewayClient._iter_sse_content(iter(stream))) == ["ok"]
+    assert list(_GatewayClient._iter_sse_events(iter(stream))) == [("content", "ok")]
 
 
 def test_validate_api_key_accepts_a_well_formed_credential(registry_file):

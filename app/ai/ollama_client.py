@@ -88,3 +88,14 @@ class OllamaClient(AIClient):
                         break
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as exc:
             raise RuntimeError(f"Ollama transport error: {type(exc).__name__}") from exc
+        except json.JSONDecodeError as exc:
+            # A 200 carrying a line that is not JSON. This used to
+            # escape as a bare JSONDecodeError, past the route's
+            # RuntimeError-only handler, and the analyst got a blank
+            # bubble with no error at all. A protocol failure is a
+            # halt like any other and says so. §2f.
+            raise RuntimeError(
+                "Ollama returned a response this client could not parse "
+                "(JSONDecodeError). The daemon answered, but not with the "
+                "streaming JSON /api/generate is documented to emit."
+            ) from exc
