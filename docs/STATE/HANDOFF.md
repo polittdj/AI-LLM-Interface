@@ -2486,3 +2486,91 @@ analysis those files need. The three real gaps, unchanged:
 3. **There is no export layer.** Measured: no `app/export`, no
    `python-docx`, no `reportlab`. The operator asked for a downloadable
    Word document and the application cannot produce one.
+
+---
+
+### 8.1y Session of 2026-09-22 — the export layer
+
+Baseline on `main @ 67fb67f`: **`2245 passed, 0 skipped`**. After:
+**`2270 passed, 0 skipped`**, `ruff` clean whole-tree, `node --check`
+clean.
+
+`app/export/` — DOCX (`python-docx`), XLSX (`openpyxl`, already a
+dependency) and PDF (`reportlab`), reached from
+`GET /chat/conversations/<id>/export/<fmt>` and a control in the chat
+header.
+
+#### Streamed, never stored
+
+`§2c` names "any DOCX/PDF/XLSX produced by the export subsystem" as
+CUI that must not reach the git index, and its enforcement assumes an
+output directory to add to `.gitignore`. **Writing no file at all is
+the stronger form of the same control.** Every renderer returns bytes,
+the route streams them, the only copy is the one the analyst saves,
+and there is nothing on disk to commit.
+
+#### What an export is allowed to claim
+
+The contract is in `app/export/base.py` and it is one sentence: *the
+document must not imply the model saw more than it saw.* Three
+properties, each asserted across all three formats rather than trusted:
+
+1. **Every attachment is listed, including the empty ones.** A scanned
+   PDF that OCR could not read parses perfectly and yields nothing.
+   Listing it beside a conclusion with no indication it was empty tells
+   the reader it informed the answer. All three formats spell it out —
+   `NO TEXT EXTRACTED`, never a bare `0`. Mutation-tested: removing the
+   distinction from all three renderers turns **3 red**.
+2. **The backend is named.** A remote gateway, a local model and a
+   refusal read identically in a bare transcript.
+3. **The classification travels, and disclaims itself.** The export
+   states the marking *the tool recorded* and says that is what it is.
+   **No primary source for CUI banner-marking format is cited in
+   `cui-compliance-constraints`, so none was invented** — the operator
+   applies their organisation's marking.
+
+`provenance_rows()` lives on the payload, not in each renderer, so the
+three formats cannot drift into disagreeing about one conversation.
+A test asserts their *agreement*, per `§8.1o`.
+
+#### Dependencies, and the launcher hazard handled rather than met
+
+`python-docx` and `reportlab` both publish `py3-none-any` wheels —
+measured, not assumed — so they install without a compiler or admin
+rights (`CLAUDE.md §1`). Both are imported **at render time**, so a
+runtime lacking one loses that format and names the package to install
+rather than failing to start. This is the hazard `§8.1w` recorded
+against keyring: `scripts/Start-AnalystAI.ps1:102-107` pip-installs
+`requirements.txt` on every launch and `exit 1`s on failure, so a
+dependency that is merely nice to have must never be able to stop the
+application starting.
+
+#### A test that was meaningless, caught by mutation
+
+The PDF assertions originally searched the rendered bytes for a
+substring. **PDF compresses its content streams**, so that search
+passes or fails for reasons unrelated to what the document says. They
+now render the PDF and read it back through this tool's own
+`PdfExtractor` — which is also a round-trip check worth having.
+
+Two mutations were themselves wrong before they were right: the first
+session-scope mutant guessed at `ConversationStore`'s internals,
+`hasattr` returned False, and the mutant no-op'd into a green test that
+looked like a passing control. The real internal is `_by_id`; mutating
+that turns the test red. **A mutation that does not change behaviour
+proves nothing, and a green mutation run must be read as suspiciously
+as a green test.**
+
+#### What this does not do
+
+It exports **a conversation**, not an audit. The operator's five
+questions still cannot be answered — see `§8.1x`: retrieval returns six
+BM25 passages, and an average file in their submission is ~2.9× a
+1M-token window. **Operator confirmed 2026-09-22 that the gateway is
+1M tokens per session**, which also means
+`REQUEST_SANITY_LIMIT_BYTES` (8 MiB) is **2–3× larger than the gateway
+can accept** and should be tightened — measured, not fixed here.
+**Still unresolved: whether "1M per session" is a context window per
+request or a usage quota for the whole session.** If it is a quota, a
+twenty-file map-reduce could exhaust it in one analysis, and the design
+must account for that. Do not build map-reduce without settling it.

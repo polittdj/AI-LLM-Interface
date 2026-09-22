@@ -59,6 +59,15 @@
             title="Session classification governs where analysis may run.">
         {{ classification|upper }}
       </span>
+      <span id="export-controls">
+        <label for="export-format" class="visually-hidden">Export format</label>
+        <select id="export-format" title="Download this conversation with its provenance.">
+          <option value="docx">Word (.docx)</option>
+          <option value="xlsx">Excel (.xlsx)</option>
+          <option value="pdf">PDF</option>
+        </select>
+        <button type="button" id="export" class="ghost">Download</button>
+      </span>
     </header>
 
     <!-- Project workspace bar.

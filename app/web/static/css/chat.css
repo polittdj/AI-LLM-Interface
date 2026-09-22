@@ -434,3 +434,13 @@ button { font: inherit; }
 }
 
 #project-bar.drop-active { background: var(--warn-bg); }
+
+
+/* ── export control ──────────────────────────────────────────── */
+
+#export-controls { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+#export-format { font-size: 12px; padding: 3px 6px; }
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
