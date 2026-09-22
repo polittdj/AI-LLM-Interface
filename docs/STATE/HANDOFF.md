@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 289c155
-git rev-list --count origin/main          # expect: 145
+git rev-parse origin/main                 # expect: 657752c
+git rev-list --count origin/main          # expect: 146
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -142,15 +142,15 @@ the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `289c155` | `git rev-parse origin/main` |
-| Commits on `main` | 145 | `git rev-list --count origin/main` |
+| Default branch head | `657752c` | `git rev-parse origin/main` |
+| Commits on `main` | 146 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 104 (all merged) | `list_pull_requests state=all` |
+| Highest PR number | 105 (all merged) | `list_pull_requests state=all` |
 
 `main @ 5198576` is `feat(projects): project workspace UI, and gate the
 send path on it (#100)`, merged 2026-09-22T02:21:09Z. The commit before
@@ -1762,6 +1762,90 @@ One existing test was changed rather than worked around:
 three shortcuts — a rename, not a regression. It now asserts the
 property. A contract test that fails on a refactor it should not care
 about teaches the next reader to edit tests until they pass.
+
+### 8.1r Session of 2026-09-22 — every cap removed, and the silent one
+
+Baseline `2165 passed` at `657752c`; after, **`2188 passed`**.
+
+**The report:** *"on some documents the entire document was not
+uploaded and that is not acceptable."* A screenshot showed the message
+`Sheet 'Sheet2': only the first 500 row(s) were rendered into text.`
+over nine attached cost-volume workbooks, with the remote gateway
+banner live — so the operator had the NASA endpoint working and was
+feeding it real pricing packages.
+
+**The warning they saw was the smallest of four cuts.** Measured:
+
+| Cut | Where | Announced? |
+|---|---|---|
+| 500 rows per sheet | `xlsx.py` | yes — the message on screen |
+| **64 columns per sheet** | `xlsx.py`, `row[: self._max_columns]` | **no. Silent.** |
+| 500 pages / 300 slides / 200 XER rows / 200 XML elements | pdf, pptx, xer, schedule_xml | yes |
+| **60,000 chars split across every attachment** | `conversation.py` | per file only |
+
+**The fourth was doing the real damage.** `render_attachment_context`
+computes `budget // len(attachments)`. With nine files that is **6,666
+characters each** — roughly eighty rows of a wide sheet. Removing the
+row cap alone would have changed nothing the analyst could see.
+
+**The second was the worst.** The row cap announced itself; the column
+cap did not — a bare slice, no flag, no warning. A cost workbook lays
+periods across columns, so a five-year monthly spread passes 64 before
+the label columns are counted. **Whole years of cost data were being
+dropped with nothing on screen.** In a tool sold on auditability that
+is a more serious defect than the one reported, and the operator could
+not have found it from the UI.
+
+#### What was done, and the objection that was overruled
+
+Every extraction cap is now `None` by default across all five
+extractors, and both prompt budgets are `None`. `None` means unlimited;
+the parameters remain so a caller can still bound a run, and **a bound
+that is set now announces itself in every case** — the column cut
+included, and only when content was actually lost (trailing blank cells
+are padding, and warning about them would train the analyst to ignore
+the warning that matters).
+
+**The objection put to the operator, and their answer.** Four options
+were offered. The recommendation was to uncap extraction and raise the
+budget to ~300–400k with a safety margin, because a model's context
+window is finite and no setting changes that: under a budget an
+over-long prompt is *declared*, uncapped it is *refused by the
+endpoint*. **The operator chose "uncap everything, no budget limit",
+with that downside written into the option they selected.** Their call,
+their tool; it is recorded here rather than argued again.
+
+**The mitigation that makes the trade survivable** is in
+`app/ai/gateway_client.py`. An oversized request now produces an error
+that says `THIS LOOKS LIKE AN OVERSIZED REQUEST`, names the byte count
+actually sent, and names the remedy. 413 is matched outright; the
+OpenAI wire format answers **400** with the reason in prose, so six
+phrasings are matched too. Negative cases are asserted as hard as
+positive ones — a classifier that cries "too large" at every 4xx would
+send an analyst with a bad API key hunting their spreadsheets.
+
+#### Verification
+
+Every new assertion was falsified by restoring what it replaced:
+
+| Broken on purpose | Result |
+|---|---|
+| caps back to 500 rows / 64 columns | 2 extractor tests red |
+| budgets back to 60k / 40k | 2 budget tests red |
+| `413` classifier returning False | 2 oversize tests red |
+
+`ruff check .` clean whole-tree. 2188 passed, 0 skipped.
+
+#### What this does NOT fix
+
+**Retrieval is still unstemmed** (`§8.1o`). It was a quality issue when
+it was found; it is now the load-bearing path. Uncapping means the
+whole document is *stored*, and for a corpus beyond any context window
+the only way to use it is to retrieve the relevant part — which is BM25
+over exact tokens, so an exhibit reading "delayed" is invisible to a
+question about "delay". **This should be the next unit.**
+
+Internal Python docstrings still say "Schedule Forensics" (`§8.1q`).
 
 ### 8.1h Counts in this file are provisional
 

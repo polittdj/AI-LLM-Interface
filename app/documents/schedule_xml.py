@@ -41,7 +41,16 @@ from app.documents.base import (
 )
 
 DEFAULT_MAX_BYTES = 256 * 1024 * 1024
-DEFAULT_MAX_ELEMENTS_PER_GROUP = 200
+DEFAULT_MAX_ELEMENTS_PER_GROUP: int | None = None
+"""Elements per group rendered. ``None`` means every one of them.
+
+**Operator ruling 2026-09-22: uncapped.** Was 200. The analyst met the
+spreadsheet equivalent of this bound on a real working file and lost
+data to it, so every extraction cap in this package was removed at the
+same time rather than one at a time. It stays a parameter: a caller
+that wants a bound can set one, and a bound that is set still announces
+itself.
+"""
 
 _DOCTYPE_RE = re.compile(rb"<!DOCTYPE", re.IGNORECASE)
 _NAMESPACE_RE = re.compile(r"^\{[^}]*\}")
@@ -141,7 +150,9 @@ def _element_to_fields(element: ET.Element) -> OrderedDict[str, str]:
     return fields
 
 
-def _render_group(name: str, elements: list[ET.Element], max_rows: int) -> str:
+def _render_group(
+    name: str, elements: list[ET.Element], max_rows: int | None
+) -> str:
     """Render repeated elements as a column-aligned delimited block."""
     rows = [_element_to_fields(element) for element in elements[:max_rows]]
     rows = [row for row in rows if row]
@@ -175,7 +186,7 @@ class ScheduleXmlExtractor(DocumentExtractor):
     def __init__(
         self,
         max_bytes: int = DEFAULT_MAX_BYTES,
-        max_elements_per_group: int = DEFAULT_MAX_ELEMENTS_PER_GROUP,
+        max_elements_per_group: int | None = DEFAULT_MAX_ELEMENTS_PER_GROUP,
     ) -> None:
         self._max_bytes = max_bytes
         self._max_rows = max_elements_per_group
@@ -212,7 +223,7 @@ class ScheduleXmlExtractor(DocumentExtractor):
 
         for name, elements in groups.items():
             rendered = _render_group(name, elements, self._max_rows)
-            if len(elements) > self._max_rows:
+            if self._max_rows is not None and len(elements) > self._max_rows:
                 warnings.append(
                     f"{name}: only the first {self._max_rows} of "
                     f"{len(elements)} element(s) were rendered into text."

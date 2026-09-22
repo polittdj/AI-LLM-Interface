@@ -43,7 +43,16 @@ from app.documents.base import (
     MalformedDocumentError,
 )
 
-DEFAULT_MAX_ROWS_PER_TABLE = 200
+DEFAULT_MAX_ROWS_PER_TABLE: int | None = None
+"""Rows per table rendered. ``None`` means every one of them.
+
+**Operator ruling 2026-09-22: uncapped.** Was 200. The analyst met the
+spreadsheet equivalent of this bound on a real working file and lost
+data to it, so every extraction cap in this package was removed at the
+same time rather than one at a time. It stays a parameter: a caller
+that wants a bound can set one, and a bound that is set still announces
+itself.
+"""
 """Rows rendered per table in the text projection.
 
 A real IMS carries tens of thousands of TASK rows. Rendering them all
@@ -244,7 +253,7 @@ def _record_ragged_rows(document: XerDocument) -> None:
             )
 
 
-def _render_table(table: XerTable, max_rows: int) -> tuple[str, bool]:
+def _render_table(table: XerTable, max_rows: int | None) -> tuple[str, bool]:
     """Render a table as delimited text. Returns (text, was_truncated)."""
     lines: list[str] = []
     if table.columns:
@@ -267,7 +276,9 @@ class XerExtractor(DocumentExtractor):
     extensions = (".xer",)
     kind = "p6-xer"
 
-    def __init__(self, max_rows_per_table: int = DEFAULT_MAX_ROWS_PER_TABLE) -> None:
+    def __init__(
+        self, max_rows_per_table: int | None = DEFAULT_MAX_ROWS_PER_TABLE
+    ) -> None:
         self._max_rows = max_rows_per_table
 
     def extract(self, path: Path) -> ExtractedDocument:

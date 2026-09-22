@@ -23,8 +23,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 9d8c0406a0ca5c919f2dfae1629ffb39215cbb5b
-git rev-list --count origin/main             # expect 145
+git rev-parse origin/main                    # expect 657752ce47658ae8cb07694e4189c52435f59f51
+git rev-list --count origin/main             # expect 146
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -200,9 +200,16 @@ events never arrive. Poll directly and keep a check-in armed.
 Nothing here is pre-authorised. Confirm with the operator first.
 
 0. **Stemming, or some morphological matching, in workspace retrieval**
-   (M) — `§8.1o`. Measured 2026-09-22: BM25 over a workspace is
-   unstemmed, so an exhibit reading "delayed" returns **nothing** for
-   `delay`, `delays` or `delaying`, across `.xlsx` and `.pdf` alike.
+   (M) — `§8.1o`, and **now load-bearing rather than a quality nit**.
+   Every extraction cap and both prompt budgets were uncapped on
+   2026-09-22 (`§8.1r`), so the whole document is stored — and for a
+   corpus larger than any context window, retrieval is the *only* way
+   to use it. A retrieval layer that cannot match "delay" to "delayed"
+   is now the bottleneck on the operator's actual workflow.
+
+   Measured 2026-09-22: BM25 over a workspace is unstemmed, so an
+   exhibit reading "delayed" returns **nothing** for `delay`, `delays`
+   or `delaying`, across `.xlsx` and `.pdf` alike.
    The silence is fixed — the prompt now declares an empty retrieval
    instead of omitting the workspace without comment — but the analyst
    still gets a declaration where they wanted their evidence. The
@@ -248,6 +255,9 @@ project workspace UI* — done, merged 2026-09-22 as `5198576`,
 2026-09-22, `§8.1o`. *A desktop icon to stop the app* — done
 2026-09-22, `§8.1p`/`§8.1q`; the product is now **Analyst AI**. *Proving Excel and PDF reach the model through a
 workspace* — done, `§8.1o`; the PDF half had never been tested.
+*Documents truncated on ingest* — every cap removed 2026-09-22,
+`§8.1r`; the 64-column cut was silent and is the reason to read that
+section.
 
 ## 3. Rules that bind every session here
 

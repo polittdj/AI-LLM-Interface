@@ -123,7 +123,7 @@ def render_context(
     store: ProjectStore,
     project_id: str,
     query: str,
-    max_chars: int,
+    max_chars: int | None,
     *,
     limit: int = DEFAULT_RETRIEVAL_LIMIT,
 ) -> str:
@@ -135,7 +135,7 @@ def render_context(
     a document in the workspace yielded no extractable text, and that
     passages were cut for length.
     """
-    if max_chars <= 0:
+    if max_chars is not None and max_chars <= 0:
         return ""
 
     try:
@@ -187,7 +187,10 @@ def render_context(
 
     hits = base.search(query, limit=limit, tiers=[TrustTier.PROJECT])
     fixed = len(header) + sum(len(note) + 2 for note in notes)
-    body = to_prompt_context(hits, max_chars=max(max_chars - fixed, 0))
+    body = to_prompt_context(
+        hits,
+        max_chars=None if max_chars is None else max(max_chars - fixed, 0),
+    )
 
     if not body and not notes:
         return ""

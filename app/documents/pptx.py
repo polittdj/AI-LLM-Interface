@@ -35,7 +35,16 @@ from app.documents.base import (
     MalformedDocumentError,
 )
 
-DEFAULT_MAX_SLIDES = 300
+DEFAULT_MAX_SLIDES: int | None = None
+"""Slides rendered. ``None`` means every one of them.
+
+**Operator ruling 2026-09-22: uncapped.** Was 300. The analyst met the
+spreadsheet equivalent of this bound on a real working file and lost
+data to it, so every extraction cap in this package was removed at the
+same time rather than one at a time. It stays a parameter: a caller
+that wants a bound can set one, and a bound that is set still announces
+itself.
+"""
 
 
 def _require_pptx() -> Any:
@@ -75,7 +84,7 @@ class PptxExtractor(DocumentExtractor):
     extensions = (".pptx",)
     kind = "pptx"
 
-    def __init__(self, max_slides: int = DEFAULT_MAX_SLIDES) -> None:
+    def __init__(self, max_slides: int | None = DEFAULT_MAX_SLIDES) -> None:
         self._max_slides = max_slides
 
     def extract(self, path: Path) -> ExtractedDocument:
@@ -125,7 +134,7 @@ class PptxExtractor(DocumentExtractor):
                 )
             )
 
-        if len(slides) > self._max_slides:
+        if self._max_slides is not None and len(slides) > self._max_slides:
             warnings.append(
                 f"Only the first {self._max_slides} of {len(slides)} slide(s) "
                 f"were extracted."

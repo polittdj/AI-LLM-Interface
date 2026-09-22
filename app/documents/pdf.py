@@ -38,7 +38,16 @@ from app.documents.base import (
     MalformedDocumentError,
 )
 
-DEFAULT_MAX_PAGES = 500
+DEFAULT_MAX_PAGES: int | None = None
+"""Pages rendered. ``None`` means every one of them.
+
+**Operator ruling 2026-09-22: uncapped.** Was 500. The analyst met the
+spreadsheet equivalent of this bound on a real working file and lost
+data to it, so every extraction cap in this package was removed at the
+same time rather than one at a time. It stays a parameter: a caller
+that wants a bound can set one, and a bound that is set still announces
+itself.
+"""
 
 
 def _require_pypdf() -> Any:
@@ -58,7 +67,7 @@ class PdfExtractor(DocumentExtractor):
     extensions = (".pdf",)
     kind = "pdf"
 
-    def __init__(self, max_pages: int = DEFAULT_MAX_PAGES) -> None:
+    def __init__(self, max_pages: int | None = DEFAULT_MAX_PAGES) -> None:
         self._max_pages = max_pages
 
     def extract(self, path: Path) -> ExtractedDocument:
@@ -104,7 +113,13 @@ class PdfExtractor(DocumentExtractor):
         sections: list[DocumentSection] = []
         empty_pages = 0
 
-        for index in range(min(total_pages, self._max_pages)):
+        page_limit = (
+            total_pages
+            if self._max_pages is None
+            else min(total_pages, self._max_pages)
+        )
+
+        for index in range(page_limit):
             number = index + 1
             try:
                 text = reader.pages[index].extract_text() or ""
@@ -120,7 +135,7 @@ class PdfExtractor(DocumentExtractor):
 
             sections.append(DocumentSection(label=f"Page {number}", text=text))
 
-        if total_pages > self._max_pages:
+        if self._max_pages is not None and total_pages > self._max_pages:
             warnings.append(
                 f"Only the first {self._max_pages} of {total_pages} page(s) "
                 f"were extracted."
