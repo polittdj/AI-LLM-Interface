@@ -400,3 +400,21 @@ button { font: inherit; }
  * unstyled badge on the most restrictive marking is the wrong one to
  * leave looking like a bug. */
 .badge-itar { background: var(--warn-bg); color: var(--danger); }
+
+/* ── drop zones ─────────────────────────────────────────────────────
+ *
+ * Two of them: the transcript column attaches to the conversation, the
+ * project bar adds to the workspace. The affordance is an inset outline
+ * rather than a border so nothing reflows while a file is held over the
+ * page — a layout that jumps under the cursor moves the drop target the
+ * analyst is aiming at.
+ */
+
+#pane.drop-active,
+#project-bar.drop-active {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+  background: var(--user-bubble);
+}
+
+#project-bar.drop-active { background: var(--warn-bg); }
