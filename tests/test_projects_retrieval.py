@@ -230,3 +230,76 @@ def test_adding_a_document_invalidates_the_cached_index(store: ProjectStore):
     )
     rendered = render_context(store, project.project_id, "concurrent", 10_000)
     assert "concurrent delay" in rendered
+
+
+# ---------------------------------------------------------------------------
+# stemming — the miss that became the critical path
+# ---------------------------------------------------------------------------
+
+
+def test_an_inflected_exhibit_answers_the_root_question():
+    """The defect this file exists to keep fixed.
+
+    Measured 2026-09-22 before the fix: an exhibit reading "delayed"
+    returned **nothing at all** for `delay`, `delays` or `delaying`,
+    identically across `.xlsx` and `.pdf` — it was never a format
+    problem. It was tolerable while whole documents rode in the prompt
+    anyway; it stopped being tolerable when the budgets were uncapped
+    and retrieval became the only way to use a large corpus.
+    """
+    from app.knowledge.bm25 import tokenize
+
+    document = tokenize("the contractor delayed the pour")
+    for question in ("delay", "delays", "delaying", "delayed"):
+        query = tokenize(question)
+        assert set(query) & set(document), f"{question!r} still misses 'delayed'"
+
+
+def test_the_surface_form_survives_alongside_the_stem():
+    """Stem *as well as*, never *instead of*.
+
+    Replacing the surface form would make `pricing` and `priced`
+    indistinguishable in the index. In a corpus where the difference
+    between a price and the act of pricing is the point, that is a real
+    loss — and it would also stop an exact-word query outscoring a
+    merely-same-root one.
+    """
+    from app.knowledge.bm25 import tokenize
+
+    tokens = tokenize("pricing")
+    assert "pricing" in tokens, "the word the author actually wrote was discarded"
+    assert "price" in tokens, "no stem was emitted"
+
+
+def test_a_word_that_stems_to_itself_is_not_emitted_twice():
+    """Doubling a term silently doubles its BM25 term frequency."""
+    from app.knowledge.bm25 import tokenize
+
+    assert tokenize("pour").count("pour") == 1
+
+
+def test_digits_and_short_tokens_are_left_alone():
+    """Stemming an identifier is noise at best and corruption at worst."""
+    from app.knowledge.bm25 import tokenize
+
+    assert tokenize("2026") == ["2026"]
+    assert tokenize("cp 012") == ["cp", "012"]
+
+
+def test_retrieval_survives_the_stemmer_being_absent():
+    """An optional package must never take the search index down.
+
+    Degrades to exact-token matching — worse than with it, identical to
+    the behaviour that shipped before it, and emphatically not an
+    exception thrown from the middle of a query.
+    """
+    import app.knowledge.bm25 as bm25
+
+    saved_stemmer, saved_flag = bm25._STEMMER, bm25._STEMMER_RESOLVED
+    bm25._STEMMER, bm25._STEMMER_RESOLVED = None, True
+    try:
+        tokens = bm25.tokenize("the contractor delayed the pour")
+    finally:
+        bm25._STEMMER, bm25._STEMMER_RESOLVED = saved_stemmer, saved_flag
+
+    assert tokens == ["contractor", "delayed", "pour"]

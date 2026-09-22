@@ -310,8 +310,13 @@ def test_a_workspace_that_matched_nothing_says_so(client, monkeypatch):
     _add_file(client, project_id, _pdf("delay narrative for window three"), "letter.pdf")
     cid = _conversation(client)
     client.put(f"/chat/conversations/{cid}/project", json={"project_id": project_id})
+    # This used to ask "what delayed?", which missed only because
+    # matching was exact-token. Stemming fixed that, so the question is
+    # now genuinely unrelated to the exhibit — the declaration still has
+    # to fire, because a workspace can still legitimately match nothing.
     client.post(
-        f"/chat/conversations/{cid}/messages", json={"content": "what delayed?"}
+        f"/chat/conversations/{cid}/messages",
+        json={"content": "what is the turbopump bearing clearance?"},
     )
 
     joined = "\n".join(m["content"] for m in captured["wire"])

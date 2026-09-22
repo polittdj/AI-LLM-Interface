@@ -1958,6 +1958,120 @@ standing between them and a working tool.
   dashboard at `/`; this is about the general interface not presenting
   itself as schedule-only.
 
+### 8.1t Session of 2026-09-22 — stemming, and the miss that became the critical path
+
+Baseline `2196 passed`; after, **`2201 passed`**.
+
+`§8.1o` found it and called it a quality issue. `§8.1r` promoted it: once
+the prompt budgets were uncapped, retrieval became the only way to use a
+corpus larger than a context window, so an exhibit reading "delayed"
+being invisible to a question about "delay" stopped being an
+inconvenience. `§8.1p`'s 348 MB incident closed the argument — the
+operator's stated workflow is *"upload documents, deep dive those
+documents, then answer questions"*, and a workspace is the only surface
+that fits it.
+
+**Fixed in `tokenize()`, the single place both indexing and querying go
+through.** `snowballstemmer` — Porter2, pure Python, **zero
+dependencies**, `Requires-Python >=3.3` with **no upper bound**. That
+last detail was chosen deliberately after the OCR engine's `<3.13` cap
+broke CI hours earlier in this same session.
+
+**Surface form first, stem alongside it, never instead of it**, mirroring
+how the tokenizer already handled compounds. A document saying "delayed"
+emits both `delayed` and `delay`; a query for either retrieves it, and a
+document using the questioner's exact word still outscores one that
+merely shares a root. Replacing the surface form would have made
+`pricing` and `priced` identical in the index — a real loss in a corpus
+where the difference between a price and the act of pricing is the point.
+
+Measured end to end, the five cases that returned nothing before:
+
+```
+query 'what delayed?'         -> HIT     query 'delays'   -> HIT
+query 'delay'                 -> HIT     query 'delaying' -> HIT
+query 'what caused the delay' -> HIT
+```
+
+**One existing test had to be re-based, and the reason is worth keeping.**
+`test_a_workspace_that_matched_nothing_says_so` asked *"what delayed?"*
+against an exhibit reading "delay narrative" — it relied on the very
+miss this fix removes. It now asks something genuinely unrelated, because
+a workspace can still legitimately match nothing and the declaration must
+still fire. A test that passes for the wrong reason stops being a test
+the moment the reason changes.
+
+Absent the stemmer, `tokenize()` degrades to exact-token matching —
+identical to what shipped before, not an exception from mid-query.
+Falsified by disabling the stem: two tests red.
+
+### 8.1u Session of 2026-09-22 — the OCR that was never installed, and the message that said it had failed
+
+Baseline `2201 passed`; after, **`2203 passed`**.
+
+The operator attached a six-page rate schedule and the tool said:
+*"...has no extractable text on any of its 6 page(s). This is the
+signature of a scanned or image-only PDF, and OCR did not recover
+anything either — check that the scan is legible and the right way
+up."* They replied, correctly: *"I can read it so the AI should be able
+to as well."*
+
+**They were right and the tool was wrong three times over.**
+
+#### 1. The document was always readable
+
+Run against the operator's own file in this container:
+
+| engine | lines | mean confidence |
+|---|---|---|
+| `rapidocr-onnxruntime` 1.4.4 | 100 | **0.92** |
+| `rapidocr-onnxruntime` 1.2.3 | 87 | **0.82** |
+
+Both recovered `Leidos Proprietary`, `Mechanical Systems IPT Lead`,
+`$153,701.77`, `2080`, `$73.90`. Nothing was wrong with the scan.
+
+#### 2. The dependency marker locked them out — `§8.1s`'s fix was itself a defect
+
+Measured on their workstation: **Python 3.13.13**, `rapidocr installed:
+False`, `pypdfium2 installed: True`.
+
+`§8.1s` added `; python_version < "3.13"` after CI failed, because the
+**1.3+** line declares `Requires-Python <3.13`. That was a true fact and
+the wrong remedy: it silently excluded OCR on the one Python the
+operator actually runs.
+
+**The 1.2 line carries no cap.** `1.2.3` is a pure-Python wheel,
+`onnxruntime` publishes cp313 wheels, and the API is byte-identical to
+the one this code calls — verified by pinning 1.2.3 here and re-running
+their file. `>=1.2,<2.0` resolves to 1.4.x on 3.11/3.12 and 1.2.3 on
+3.13, and every supported Python gets OCR.
+
+`rapidocr` 3.x, the successor package, was evaluated and **rejected**: it
+pulls `antlr4-python3-runtime` via `omegaconf`, which ships no wheel and
+needs a source build. No compiler and no administrator rights
+(`CLAUDE.md §1`) makes that a non-starter, and it would have failed on
+the operator's box exactly as it failed here.
+
+#### 3. The warning claimed a recovery that never ran
+
+The worst of the three, because it is the one that wasted the
+operator's time. `"OCR did not recover anything either"` fired whenever
+every page came back empty — **including when the engine was absent and
+nothing had been attempted.** It sent an analyst to re-scan a perfectly
+legible document.
+
+Three outcomes now carry three messages: engine absent (naming the
+install command and the 3.13 caveat), OCR switched off, and OCR ran and
+found nothing. `metadata["ocr_engine"]` records which. A test asserts
+the old wording never appears when nothing ran.
+
+**The lesson, and it is `§8.1s`'s own lesson turned around:** that
+section congratulated itself for falsifying a documented impossibility.
+It then wrote a version marker from a CI log without checking whether
+the constraint bound the *whole* package or one release line, and
+shipped a warning that described work it had not done. **Measuring one
+claim carefully is not the same as measuring the next one.**
+
 ### 8.1h Counts in this file are provisional
 
 Written at ~86% of the session-token-guardian's effective wall. Every

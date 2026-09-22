@@ -54,8 +54,44 @@ STOPWORDS: frozenset[str] = frozenset(
 )
 
 
+_STEMMER = None
+_STEMMER_RESOLVED = False
+
+
+def _stem(token: str) -> str | None:
+    """The token's stem, or None when it adds nothing.
+
+    Returns None for a token that stems to itself, so the caller emits
+    one term rather than the same term twice and quietly doubles its
+    term frequency.
+
+    The stemmer is optional. Absent, this returns None for everything
+    and retrieval behaves exactly as it did before stemming existed —
+    exact-token, and worse, but not broken. ``snowballstemmer`` is pure
+    Python with no dependencies and declares ``Requires-Python >=3.3``
+    with no upper bound, so unlike the OCR engine it has no version
+    trap; the guard is here because a missing optional package must
+    never take the search index down with it.
+    """
+    global _STEMMER, _STEMMER_RESOLVED
+    if not _STEMMER_RESOLVED:
+        _STEMMER_RESOLVED = True
+        try:
+            import snowballstemmer
+
+            _STEMMER = snowballstemmer.stemmer("english")
+        except Exception:  # noqa: BLE001 - retrieval must survive its absence
+            _STEMMER = None
+
+    if _STEMMER is None or len(token) < 4 or token.isdigit():
+        return None
+
+    stemmed = _STEMMER.stemWord(token)
+    return stemmed if stemmed and stemmed != token else None
+
+
 def tokenize(text: str) -> list[str]:
-    """Lowercase, split, and emit both joined and split compound forms.
+    """Lowercase, split, and emit joined, split and stemmed forms.
 
     Domain vocabulary here is full of compounds — ``DCMA-14``,
     ``FS/SS/FF/SF``, ``NPR 7120.5``, ``pre-2009``. Emitting only the
@@ -64,17 +100,44 @@ def tokenize(text: str) -> list[str]:
     mentioning either half. Both are emitted, so either query form
     retrieves, and a document containing the exact compound scores
     higher than one containing only the pieces.
+
+    **Stems are emitted the same way, and for the same reason — added
+    2026-09-22.** Matching was exact-token, so an exhibit reading
+    "delayed" returned *nothing* for a question asking what "delay"
+    occurred, and the same for "delays" and "delaying". Measured across
+    ``.xlsx`` and ``.pdf`` alike; it was never a format problem. That
+    was tolerable while the prompt carried whole documents anyway. It
+    stopped being tolerable when the budgets were uncapped
+    (``HANDOFF §8.1r``), because retrieval then became the only way to
+    use a corpus larger than a context window — the miss moved from an
+    inconvenience onto the critical path.
+
+    **Surface form first, stem alongside it, never instead of it.** A
+    document saying "delayed" emits both ``delayed`` and ``delay``, so
+    a query for either retrieves it, and a document using the
+    questioner's exact word still scores higher than one that merely
+    shares a root. Replacing the surface form with the stem would have
+    made ``pricing`` and ``priced`` indistinguishable in the index,
+    which is a real loss in a corpus where the difference between a
+    price and the act of pricing is the point.
     """
     tokens: list[str] = []
+
+    def _emit(token: str) -> None:
+        tokens.append(token)
+        stem = _stem(token)
+        if stem is not None and stem not in STOPWORDS:
+            tokens.append(stem)
+
     for match in _TOKEN_RE.finditer(text.lower()):
         token = match.group(0)
         if token in STOPWORDS:
             continue
-        tokens.append(token)
+        _emit(token)
         if _SPLIT_RE.search(token):
-            tokens.extend(
-                part for part in _SPLIT_RE.split(token) if part and part not in STOPWORDS
-            )
+            for part in _SPLIT_RE.split(token):
+                if part and part not in STOPWORDS:
+                    _emit(part)
     return tokens
 
 
