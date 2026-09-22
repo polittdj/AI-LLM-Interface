@@ -16,12 +16,15 @@
 <!-- Egress banner. Rendered hidden and revealed by settings state rather
      than omitted, so the element always exists for the script and for a
      test to assert against. -->
+<!-- The claim sentence is set from JS, not hardcoded here. It used to
+     read "are transmitted off this workstation" unconditionally, which
+     is a present-tense assertion about CUI egress that the markup is in
+     no position to make: the same banner renders when the gateway holds
+     no credential and every send is refused. See applyEgressBanner. -->
 <div id="egress-banner" role="alert" hidden>
-  <strong>REMOTE GATEWAY ACTIVE.</strong>
+  <strong id="egress-banner-state"></strong>
   <span id="egress-banner-detail"></span>
-  Message content and attachment text are transmitted off this
-  workstation to the named endpoint. Every transmission is recorded in
-  the egress audit trail.
+  <span id="egress-banner-claim"></span>
 </div>
 
 <div id="shell">

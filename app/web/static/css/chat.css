@@ -58,6 +58,10 @@ html, body {
   padding: 10px 16px; font-size: 13px; line-height: 1.45;
 }
 #egress-banner[hidden] { display: none; }
+/* Armed and unusable are different states and must not look alike: the
+   red bar reads as "CUI is leaving right now", which is exactly the
+   assurance that was false when no credential was loaded. */
+#egress-banner.not-ready { background: var(--warn, #8a6d1f); }
 
 /* ── layout ──────────────────────────────────────────────────── */
 

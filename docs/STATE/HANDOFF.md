@@ -2300,3 +2300,100 @@ log above invites. Now recorded as measured.
   produced their silence was never established, and this section does
   not claim it was. What is now true is that none of them can produce
   silence again — whichever it was, the next occurrence names itself.
+
+---
+
+### 8.1w Session of 2026-09-22 — the banner that promised egress it could not perform
+
+Baseline on `main @ 4d71d21`: **`2219 passed, 0 skipped`**. After:
+**`2223 passed, 0 skipped`**, `ruff` clean whole-tree, `node --check` clean.
+
+Investigated with an 18-agent workflow (five blind angles, a reproduction
+run in two real OS processes, three fix designs, three adversarial judge
+lenses each). **Every load-bearing claim below was re-verified by hand
+before it was acted on** — `§3`'s "a delegated finding is testimony".
+
+#### What was reproduced
+
+Dropping the module-global `InMemoryCredentialStore` — in-process, then
+across two separate OS processes — empties the store while the signed
+cookie replays intact. Same gateway, same model, same attestation, same
+`gateway_session_id`, no credential. That produces the operator's two
+`list_models` refusal rows exactly.
+
+`FLASK_SECRET_KEY` is **stable by construction** and cannot silently
+rotate: `create_app()` raises rather than minting one, and per-app
+ephemeral keys happen only under `Config.TESTING`. A rotated key would
+have blanked the session and produced a *different* refusal string. So
+their rows prove the key was stable, the session intact, and the store
+alone emptied.
+
+#### What was refuted — including this session's own first reading
+
+**The settings panel does not lie.** `credential` and
+`credential_present` are recomputed from the store on every GET
+(`app/routes/ai_settings.py:140-150`) and the drawer prints "No key
+saved for this gateway."
+
+**The egress banner lied.** Gated on `selected_gateway_id &&
+operator_attested`, both cookie-resident, neither consulting the store.
+Measured with `banner.hidden = false`: *"REMOTE GATEWAY ACTIVE …
+Message content and attachment text are transmitted off this
+workstation"* — at first paint, while every send was refused 409 and
+the endpoint had received nothing.
+
+**This is `§8.1o` with the sign reversed: a false assurance that CUI is
+leaving, rather than a false refusal.** For a tool whose CUI defence is
+that the analyst can see what leaves, that is the worse direction. The
+truthful indicator shipped inside a `hidden` drawer; the false one
+rendered on load.
+
+#### The fix is a field read, not a computation — deliberately
+
+Three designs were judged and **all three scored mediocre (5.7 / 5.3 /
+5.0), every one flagged as requiring an operator decision.** The
+recurring fatal flaw is worth recording: every design in which the
+banner *asks the engine* whether egress is active reintroduced `§8.1o`
+one layer down. The chat gate resolves `_effective_classification`
+across the conversation's **workspace** and carries a halt at
+`app/ai/router.py:192` that a settings-scoped helper cannot see, so a
+helper answering "is egress active" becomes the third surface answering
+the question and drifts from the gate on the axis that matters most.
+
+So `applyEgressBanner` renders only what the settings payload already
+states, and where it cannot know, it does not claim.
+
+#### `§8.1v`'s own fix was incomplete
+
+PR #110 gave `record_refusal` a real `operator_attested` and wired it in
+`app/ai/router.py` — and left `app/routes/ai_settings.py:314` taking the
+`False` default. **Every connectivity-test refusal went on recording an
+un-attested operator**, which is precisely the row that cost this
+investigation an hour. The unit test on `record_refusal` passed
+throughout; only a test *through the route* could see it. `§8.1o`'s rule
+again: assert the agreement between surfaces, not each verdict alone.
+
+#### Persistence: NOT shipped, and the reason is not squeamishness
+
+In-memory is a documented posture, not an accident — `default_store()`
+says persistence "is the operator's to make, not a default to inherit".
+`KeyringCredentialStore` is fully written (Windows Credential Manager,
+no admin rights needed per `CLAUDE.md §1`) and reachable from **nothing**;
+`keyring` is not in `requirements.txt` and not importable here.
+
+**`scripts/Start-AnalystAI.ps1:102-107` runs `pip install -r
+requirements.txt` on every launch and `exit 1`s on failure.** Adding
+`keyring` there risks bricking startup for an operator who never opted
+in. Wiring persistence is an operator decision with a live hazard
+attached; it is recorded here and not taken.
+
+#### Still unverified
+
+Whether a process restart actually occurred between 07:59:15 and
+08:14:39. Nothing writes a pid or boot marker to the egress log, so the
+artifact cannot distinguish a restart from a hand-crafted POST carrying
+`api_key: ""` (the shipped UI omits the field when blank, so a browser
+cannot send that by accident). **A discriminator the operator can
+settle from memory:** `ConversationStore` is the same process-lifetime
+singleton, so if the conversation rail was still populated at 08:14:39,
+no restart occurred and the cause is something else.
