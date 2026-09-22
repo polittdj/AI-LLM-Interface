@@ -134,9 +134,16 @@ not modify them.
   the badge), so nothing broke — but the session's next unit had to be
   rebased onto a new `main` and opened as a separate pull request, which
   is incidents #7 and #8 for the third time.
+- **Tenth incident, 2026-09-22: PR #115, marked ready at `19:24:42Z`
+  and merged at `19:24:47Z` — five seconds.** Codex reported its quota
+  exhausted at `19:24:46Z`, one second before the merge. The fastest of
+  the ten. Nothing was orphaned this time — the session had no commit
+  in flight — so the cost was zero, which is the only thing that
+  distinguishes it from #9 and is not a reason to expect the same next
+  time.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Six for six across #95, #96, #100, #101, #103 and
-  #114.
+  steady state.** Seven for seven across #95, #96, #100, #101, #103,
+  #114 and #115.
   Treat "ready for review" on this
   repository as meaning *no review will occur* unless a human performs
   one, because no bot is going to.
