@@ -82,12 +82,39 @@ def _classification() -> str:
 def _describe(gateway: ApprovedGateway, classification: str) -> dict[str, object]:
     """Render one registry entry for the settings UI.
 
-    ``problems`` is the operator-facing reason an entry cannot be used.
-    An empty list means the declared accreditation covers this
-    classification and has not lapsed — it does not mean the tool has
-    verified that accreditation, which it cannot do.
+    ``problems`` carries only the *blocking* reasons an entry cannot
+    receive this classification — the registry's own evidence, which no
+    operator assertion can override. An empty list means the declared
+    accreditation covers this classification and has not lapsed; it does
+    not mean the tool has verified that accreditation, which it cannot
+    do.
+
+    ``advisories`` carries the missing paperwork. Recording it improves
+    the audit position and does **not** gate the endpoint.
+
+    **Why these are two fields and not one — corrected 2026-09-22.**
+    This function used to compute both ``problems`` and
+    ``usable_for_classification`` from
+    :meth:`~app.ai.gateway_registry.ApprovedGateway.accreditation_problems`,
+    which is blocking *plus* advisory. The operator ruling of the same
+    day made the paperwork advisory in
+    :func:`~app.ai.gateway_registry.resolve_gateway`, but this surface
+    was left behind. The result was a settings panel that labelled the
+    only shipped gateway "not usable for cui" and printed "this endpoint
+    cannot receive cui content", about an endpoint the router would
+    resolve without complaint the moment the operator ticked the
+    attestation box.
+
+    A refusal the engine does not actually make is worse than no
+    warning, because it is the operator-facing surface that teaches an
+    analyst which warnings to believe. This field now mirrors what
+    :func:`resolve_gateway` decides on registry evidence alone.
+    Attestation and credential state are the operator's own actions and
+    are already reported separately as ``operator_attested`` and
+    ``credential_present``.
     """
-    problems = gateway.accreditation_problems(classification)
+    blocking = gateway.blocking_problems(classification)
+    advisories = gateway.advisory_problems()
     return {
         "id": gateway.id,
         "label": gateway.label,
@@ -98,8 +125,9 @@ def _describe(gateway: ApprovedGateway, classification: str) -> dict[str, object
         "ato_reference": gateway.ato_reference,
         "approving_authority": gateway.approving_authority,
         "accreditation_expires": gateway.accreditation_expires,
-        "usable_for_classification": not problems,
-        "problems": list(problems),
+        "usable_for_classification": not blocking,
+        "problems": list(blocking),
+        "advisories": list(advisories),
     }
 
 

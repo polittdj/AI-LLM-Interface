@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: b4eef8d4927603dd091beada14ea6def29ca9638
-git rev-list --count origin/main          # expect: 142
+git rev-parse origin/main                 # expect: 9d8c0406a0ca5c919f2dfae1629ffb39215cbb5b
+git rev-list --count origin/main          # expect: 143
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -142,15 +142,15 @@ the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `b4eef8d` | `git rev-parse origin/main` |
-| Commits on `main` | 142 | `git rev-list --count origin/main` |
+| Default branch head | `9d8c040` | `git rev-parse origin/main` |
+| Commits on `main` | 143 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 101 (all merged) | `list_pull_requests state=all` |
+| Highest PR number | 102 (all merged) | `list_pull_requests state=all` |
 
 `main @ 5198576` is `feat(projects): project workspace UI, and gate the
 send path on it (#100)`, merged 2026-09-22T02:21:09Z. The commit before
@@ -885,7 +885,7 @@ the operator picks.**
 | 5 | **Decide whether M15 should be decomposed** | M | AM23 §2.31 raises it and deliberately leaves it open. #89 and #91 are the natural candidates to move to a retrieval/context milestone. **Operator decision at plan review, not a Claude decision.** |
 | 5b | **`.docx` / `.txt` / `.md` / `.csv` extractors** | S | §6.5. The operator's "any documents" ask, and the highest value per unit of effort in this table. `.docx` needs `python-docx`; the other three need nothing. **Pair it with the copy fix below or it ships a false provenance claim.** |
 | 5c | **Make the provenance claim conditional** | S | §6.5. The empty state and `SYSTEM_PROMPT` promise engine-computed figures. True for a schedule, false for a memo. Must land with or before 5b. |
-| 5d | **Make the local model reachable** | S | `router.py:188` calls `OllamaClient()` with no arguments, so the model is hardcoded to `schedule-analyst` (`ollama_client.py:19`) — a Phase 2 custom Modelfile — with no environment or config override anywhere. Combined with `CUI_SAFE_MODE = True` closing the Claude path and the inert `nasa-fast-luna` ATO closing the gateway path, **all three routes to a model are shut on a stock install.** Measured 2026-09-22 on the operator's workstation. |
+| 5d | **Make the local model reachable** | S | `router.py:188` calls `OllamaClient()` with no arguments, so the model is hardcoded to `schedule-analyst` (`ollama_client.py:19`) — a Phase 2 custom Modelfile — with no environment or config override anywhere. `CUI_SAFE_MODE = True` closes the Claude path. **The gateway path is NOT shut, and this row said it was** — corrected 2026-09-22, §8.1o. The `nasa-fast-luna` ATO has been advisory since the ruling in §6.7; `resolve_gateway` accepts that entry for `cui` *and* `itar` on attestation alone, measured. Only the settings panel claimed otherwise, and that was a defect in the panel. So two routes are shut on a stock install, not three, and the open one needs the operator's key rather than any code. |
 
 | 6 | ~~Project workspace — the UI~~ | — | **DONE 2026-09-22, §8.1i.** Selector, add/remove document controls, BM25 retrieval through a new `TrustTier.PROJECT`, and the workspace joined to the existing prompt budget. The part that was not on the original card: the classification gate had to be fixed first — see §8.1i, and §6.4 for what is still open around it. |
 | 6b | ~~Persistent project workspace — storage~~ | — | **DONE 2026-09-21.** Kept here for the reasoning, which still binds: | The ask: Claude-desktop-style projects that hold reference documents across sessions. The obstacle is not effort, it is posture. `cui-compliance-constraints §2a/§2c` is why chat attachments are extracted and their bytes deleted *in the same request*, and why conversations are memory-only: a persisted transcript is a CUI file that outlives the session, lands in a backup, and may sync to OneDrive. Building persistence is a **compliance decision, not a feature**, and it needs designing against `CLAUDE.md §1`'s CUI working directory held outside OneDrive, with the classification gate and `app/ai/egress_log.py` intact. Scope it as a milestone; do not bolt it onto the chat store. |
@@ -1466,6 +1466,132 @@ timestamp. Reading the Actions timeline properly showed run 395
 came after, not the CI. **The check-run list was right and the first
 reading of it was wrong;** verifying against the workflow timeline
 rather than the PR's check summary is what corrected it.
+
+### 8.1o Session of 2026-09-22 — the panel that refused on the engine's behalf
+
+Branch `claude/project-workspace-ui-hr2wm2`, from `main @ 9d8c040`.
+Baseline before the first edit: **2149 passed, 0 skipped, exit 0**.
+After: **2158 passed**.
+
+**The kickoff named a unit that had already shipped.** It described
+`main @ 2029fc3` / 140 commits and asked for the project workspace UI,
+warning that it was "stale by one merge". It was stale by three: #100
+(the UI itself), #101 and #102 had all merged. Every bullet of the
+assignment — selector, document controls, the workspace joined to the
+existing prompt budget, BM25 retrieval — was already in `5198576`, and
+`NEXT-SESSION-PROMPT.md` already listed the unit under *Retired*. A
+sibling session on `claude/project-workspace-ui-ut12x9` had built it
+about two hours earlier; the branch this session was handed had never
+carried a PR. **Two sessions were dispatched for one unit.** The §0
+falsification caught it in under a minute, which is the whole argument
+for §0.
+
+The operator then redirected: a browser interface to the NASA-approved
+models, Excel and PDF analysis, and Claude-desktop-style project
+libraries — with an explicit "stop trying to make this just like
+Polaris."
+
+**Measured against the tree, all four already existed.** `/chat` boots
+and answers 200; `chat.html` has had a gateway selector, model select,
+attestation checkbox, API-key field and Save / Test / Forget since
+before this session; `app/documents/` reads `.xlsx`, `.xlsm` and
+`.pdf`; #100 shipped the project library. The compliance machinery the
+operator wanted out of the way was not what stood between them and a
+model. **One boolean was.**
+
+#### The defect: `usable_for_classification`
+
+`GET /ai-settings` reported the only shipped gateway as
+`"usable_for_classification": false`, and the panel rendered
+*"NASA FAST/LUNA … — not usable for cui"* over a warning block reading
+*"This endpoint cannot receive cui content"*. Measured against the
+engine at the same moment:
+
+```
+resolve_gateway('cui',  'nasa-fast-luna', operator_attested=True, …) -> OK
+resolve_gateway('itar', 'nasa-fast-luna', operator_attested=True, …) -> OK
+```
+
+`_describe()` computed both the boolean and the problem list from
+`accreditation_problems()`, which is blocking **plus** advisory. The
+ruling in §6.7 made the paperwork advisory in the registry and the
+router on 2026-09-22; this surface was not moved with it. The panel was
+refusing on behalf of an engine that had stopped refusing.
+
+The fix splits the payload: `problems` is now `blocking_problems()`
+alone — registry evidence no attestation can override — and a new
+`advisories` field carries the paperwork, rendered in a calm style
+rather than the warning one. Attestation and credential state were
+already reported separately and are untouched. **`router.py` was not
+modified**: the routing decision and the egress log are exactly as #102
+left them. This was a display defect and the fix stayed inside the
+display.
+
+#### The worse defect, found by the end-to-end test
+
+The operator also asked for proof that Excel and PDF analysis works,
+so a PDF was driven through a workspace into a prompt for the first
+time. Before this session, `grep -i pdf` over
+`test_project_workspace.py`, `test_projects_routes.py` and
+`test_projects_store.py` returned **nothing**: the extractor was
+unit-tested and the workspace path was tested with `.xlsx`, and the
+join had never been crossed.
+
+The new test failed on its first run, and not for the reason expected.
+The PDF extracted correctly. Retrieval dropped it:
+
+```
+doc: "delay narrative for window three"
+query "what delayed?"    ->     0 chars retrieved
+query "delay narrative"  ->   412 chars retrieved
+
+doc: "the contractor delayed the pour"
+query "delay" MISS · "delays" MISS · "delaying" MISS · "delayed" HIT
+```
+
+**BM25 here is unstemmed, and the behaviour is format-agnostic** —
+`.xlsx` and `.pdf` are identical. A missed match is a defensible
+retrieval result. What followed it was not: `build_wire_messages`
+handled a budget-starved workspace by *declaring* the omission, and
+handled a provider returning `""` by falling through to nothing at all.
+The analyst selected a workspace, watched it stay selected, and was
+answered without it, with no line anywhere saying so. Two adjacent
+branches, one honest — which is how the silent one was spotted.
+
+`conversation.py` now declares the empty retrieval in the same idiom as
+the starvation case, and says explicitly that a lexical miss is not
+evidence the workspace is irrelevant.
+
+**What is NOT fixed, and is the next unit: the ranking.** Adding
+stemming is a retrieval-quality change with real design choices (which
+stemmer, and whether it is worth a dependency in a CUI tree). It was
+left to the operator rather than decided here. Until it lands, an
+analyst asking a question phrased differently from their exhibit gets a
+declaration instead of their evidence — visible now, but still a miss.
+
+#### Verification
+
+Every new assertion was falsified by breaking its mechanism and
+watching it go red, per §8.1j:
+
+| Broken on purpose | Result |
+|---|---|
+| `usable_for_classification` back to blocking+advisory | 2 route tests red |
+| same, against the browser suite | 2 browser tests red |
+| the new `else` in `build_wire_messages` neutered | 1 workspace test red |
+
+`ruff check .` clean whole-tree, `node --check` clean on all five live
+scripts, browser suite 11/11 with zero skips, full suite 2158 passed.
+
+#### For the operator, unchanged by any of this
+
+`ato_reference` and `approving_authority` still read `UNVERIFIED` and
+**were deliberately not filled in** — the tool now states plainly that
+recording them strengthens the audit position without gating the
+endpoint, which is the honest version. Whether
+`proxy.fast.luna.nasa.gov` actually speaks the OpenAI wire format this
+client emits remains **UNVERIFIED**; no live endpoint is reachable from
+the container, and that is the likeliest remaining failure.
 
 ### 8.1h Counts in this file are provisional
 

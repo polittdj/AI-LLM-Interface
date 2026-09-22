@@ -127,9 +127,114 @@ def test_read_settings_lists_the_registry_with_accreditation_problems(
     assert body["credential_present"] is False
 
     entry = next(g for g in body["gateways"] if g["id"] == REGISTERED)
-    assert entry["usable_for_classification"] is False
-    assert any("ATO reference" in p for p in entry["problems"])
+    assert any("ATO reference" in p for p in entry["advisories"])
     assert entry["key_prefix"] == "sk-"
+
+
+def test_missing_paperwork_is_advisory_and_does_not_mark_the_entry_unusable(
+    client: FlaskClient,
+):
+    """The regression this file exists to prevent a second time.
+
+    Until 2026-09-22 this surface computed ``usable_for_classification``
+    from blocking *plus* advisory problems, so the shipped gateway —
+    whose only defects are three unrecorded paperwork fields — was
+    reported as unusable for CUI while
+    :func:`~app.ai.gateway_registry.resolve_gateway` resolved it without
+    complaint. The panel refused on the engine's behalf, and the engine
+    had not refused.
+    """
+    entry = next(
+        g
+        for g in client.get("/ai-settings").get_json()["gateways"]
+        if g["id"] == REGISTERED
+    )
+
+    assert entry["problems"] == []
+    assert entry["usable_for_classification"] is True
+    assert len(entry["advisories"]) == 3
+    assert entry["ato_reference"] == "UNVERIFIED"
+
+
+def test_the_panel_agrees_with_the_router_on_the_shipped_registry(
+    client: FlaskClient,
+):
+    """Pin the two surfaces together so they cannot drift apart again.
+
+    The defect was not a wrong constant; it was two surfaces answering
+    the same question from different methods. Asserting the panel's
+    verdict in isolation would have passed before the fix as happily as
+    after, so this asserts the *agreement* instead.
+    """
+    from app.ai.gateway_registry import CuiViolationError, resolve_gateway
+
+    entry = next(
+        g
+        for g in client.get("/ai-settings").get_json()["gateways"]
+        if g["id"] == REGISTERED
+    )
+
+    try:
+        resolve_gateway(
+            "cui",
+            REGISTERED,
+            operator_attested=True,
+            api_key=SECRET,
+        )
+    except CuiViolationError:  # pragma: no cover - the bug, if it returns
+        router_would_send = False
+    else:
+        router_would_send = True
+
+    assert entry["usable_for_classification"] is router_would_send is True
+
+
+def test_a_classification_the_entry_excludes_still_blocks(client: FlaskClient):
+    """Attestation cannot talk an endpoint into a classification it
+    never claimed, and the panel must keep saying so."""
+    from app.ai.gateway_registry import ApprovedGateway
+    from app.routes.ai_settings import _describe
+
+    narrow = ApprovedGateway(
+        id="narrow",
+        label="Unclassified-only endpoint",
+        base_url="https://example.invalid",
+        wire_format="openai",
+        auth_scheme="bearer",
+        key_prefix="sk-",
+        authorizes=("unclassified",),
+        ato_reference="ATO-1",
+        approving_authority="Someone Real",
+        accreditation_expires="2099-01-01",
+    )
+
+    described = _describe(narrow, "cui")
+    assert described["usable_for_classification"] is False
+    assert any("not accredited for" in p for p in described["problems"])
+    assert described["advisories"] == []
+
+
+def test_a_lapsed_accreditation_still_blocks():
+    """An expiry in the past is registry evidence, not paperwork."""
+    from app.ai.gateway_registry import ApprovedGateway
+    from app.routes.ai_settings import _describe
+
+    lapsed = ApprovedGateway(
+        id="lapsed",
+        label="Expired endpoint",
+        base_url="https://example.invalid",
+        wire_format="openai",
+        auth_scheme="bearer",
+        key_prefix="sk-",
+        authorizes=("cui",),
+        ato_reference="ATO-2",
+        approving_authority="Someone Real",
+        accreditation_expires="2000-01-01",
+    )
+
+    described = _describe(lapsed, "cui")
+    assert described["usable_for_classification"] is False
+    assert any("expired on 2000-01-01" in p for p in described["problems"])
 
 
 def test_read_settings_never_returns_a_credential(client: FlaskClient):

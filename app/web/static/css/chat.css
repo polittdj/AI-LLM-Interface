@@ -283,6 +283,18 @@ button { font: inherit; }
 }
 .problems[hidden] { display: none; }
 
+/* Advisory paperwork reads as information, not as a refusal. It shares
+   the shape of .problems so it is plainly the same family of notice,
+   and none of the warning colour, because the endpoint is usable. A
+   surface that shouts identically at "cannot send" and "could document
+   this better" teaches the analyst to read neither. */
+.advisories {
+  background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 9px 11px; font-size: 13px;
+  color: var(--ink-soft); margin: 8px 0 0; white-space: pre-line;
+}
+.advisories[hidden] { display: none; }
+
 .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 #settings-status { margin-top: 14px; font-size: 13px; min-height: 1.4em; }
