@@ -1904,6 +1904,44 @@ working capability rather than an optional extra.
 
 Falsified by disabling the OCR branch: three tests red.
 
+#### The uncapping's first real casualty, and the guard added for it
+
+**Measured from the operator's own egress log, same day:**
+
+```
+request_bytes: 348,119,854   status 413   9.1s
+request_bytes: 348,119,944   status 413   7.4s
+request_bytes:         635   status 200  22.7s   response 72,456
+```
+
+Twenty-nine attached workbooks and PDFs assembled to a **348 MB**
+prompt. The gateway answered `413` after nine seconds of uploading a
+third of a gigabyte of CUI, twice. The third line is the control: the
+same session, key, model and attestation answered a 635-byte question
+normally. Nothing was wrong but the size.
+
+This is `§8.1r`'s accepted trade arriving in practice, and the session
+that diagnosed it first guessed **wrong** — it theorised a hang against
+`DEFAULT_GENERATE_TIMEOUT_SECONDS = 3600.0`. The log said nine seconds
+and a clean 413. *The log settled it; the theory did not.*
+
+`_refuse_if_impossible` in `app/routes/chat.py` now rejects an
+impossible prompt **before transmitting anything**, with the assembled
+size and the remedy, and says explicitly that the material did not
+leave the machine — an analyst reading "413" has to know which side it
+came from. It is a **refusal, not a truncation**: nothing is trimmed,
+so the ruling that removed the budgets stands. `REQUEST_SANITY_LIMIT_BYTES=0`
+disables it.
+
+**The operator is also using the wrong surface, and that is the real
+finding.** Their project read `SLS (CUI, 0 docs)` while 29 files hung
+off the *conversation*. Attachments are sent whole, every time; a
+project workspace searches its documents and sends only what bears on
+the question. Their stated workflow — "upload documents, deep dive
+them, then ask questions" — is the workspace's exact purpose. Which
+makes unstemmed retrieval (`§8.1o`) not a queued nicety but the thing
+standing between them and a working tool.
+
 #### Queued this session and NOT built
 
 * **Export to Excel / Word / PDF with download.** No export layer

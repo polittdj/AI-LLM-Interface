@@ -22,6 +22,7 @@ classes, counts, and filenames only.
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -357,6 +358,72 @@ def _sse(event: str, payload: dict[str, object]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
 
+
+REQUEST_SANITY_LIMIT_BYTES = int(
+    os.environ.get("REQUEST_SANITY_LIMIT_BYTES", 8 * 1024 * 1024)
+)
+"""Largest prompt this tool will attempt to transmit. 0 disables the check.
+
+**This is a refusal, not a truncation, and the difference is the whole
+reason it is allowed to exist.** The operator ruling of 2026-09-22
+uncapped the attachment and transcript budgets so that no document is
+ever silently trimmed, and nothing here trims anything: an over-large
+prompt is sent in full or not at all, and when it is not, the analyst
+is told the exact size and what to do.
+
+**Measured, from the operator's own egress log, 2026-09-22:** twenty-nine
+attached workbooks and PDFs produced a **348,119,854-byte** prompt. The
+gateway answered ``413`` after nine seconds of uploading a third of a
+gigabyte, twice. A 635-byte question on the same session, the same key
+and the same model answered ``200`` with a 72 KB reply, so nothing was
+wrong but the size.
+
+Nine seconds and 348 MB of CUI crossing the wire to learn something
+this process could have said instantly is the defect. The bound is
+deliberately generous — no model's context window is close to 8 MB of
+text — so it catches the impossible without pretending to know the
+endpoint's real limit, which this tool cannot know and does not guess.
+"""
+
+
+def _refuse_if_impossible(
+    wire: list[dict[str, str]],
+) -> tuple[Response, int] | None:
+    """Refuse a prompt too large to have any chance, before sending it.
+
+    Returns ``None`` when the request should proceed. The refusal is a
+    413 of our own, named as local, so it is never confused with the
+    gateway's — an analyst reading "413" needs to know whether their
+    material left the machine, and here it did not.
+    """
+    if REQUEST_SANITY_LIMIT_BYTES <= 0:
+        return None
+
+    size = sum(len(message.get("content", "")) for message in wire)
+    if size <= REQUEST_SANITY_LIMIT_BYTES:
+        return None
+
+    return (
+        jsonify(
+            {
+                "error": "request_too_large",
+                "message": (
+                    f"This request assembles to {size:,} characters "
+                    f"(~{size // (1024 * 1024)} MB), which no model can "
+                    f"accept. Nothing was transmitted — your material did "
+                    f"not leave this machine. Detach some documents, or "
+                    f"put them in a project workspace, which searches the "
+                    f"documents and sends only the passages bearing on "
+                    f"your question instead of all of them."
+                ),
+                "assembled_bytes": size,
+                "limit_bytes": REQUEST_SANITY_LIMIT_BYTES,
+            }
+        ),
+        413,
+    )
+
+
 @chat_bp.post("/chat/conversations/<conversation_id>/messages")
 def send_message(conversation_id: str):
     """Append a user turn and stream the assistant's reply as SSE.
@@ -444,6 +511,10 @@ def send_message(conversation_id: str):
     wire = conversation.build_wire_messages(
         system_prompt=SYSTEM_PROMPT, project_context_provider=provider
     )
+
+    oversize = _refuse_if_impossible(wire)
+    if oversize is not None:
+        return oversize
 
     def stream() -> Iterator[str]:
         collected: list[str] = []

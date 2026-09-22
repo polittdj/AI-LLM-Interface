@@ -626,3 +626,73 @@ def test_a_conversation_summary_carries_its_project_id():
     assert conversation.summary()["project_id"] is None
     conversation.project_id = "b" * 32
     assert conversation.summary()["project_id"] == "b" * 32
+
+
+# ---------------------------------------------------------------------------
+# pre-flight refusal — the 348 MB prompt
+# ---------------------------------------------------------------------------
+
+
+def test_an_impossible_prompt_is_refused_before_anything_is_transmitted(client):
+    """The operator's own failure, reproduced small.
+
+    Measured from their egress log on 2026-09-22: twenty-nine attached
+    workbooks assembled to **348,119,854 bytes**, and the gateway
+    answered ``413`` after nine seconds of uploading a third of a
+    gigabyte of CUI. A 635-byte question on the same session and key
+    answered ``200``, so nothing was wrong except the size.
+
+    The refusal is local and says so. An analyst reading "413" has to
+    know whether their material crossed the wire, and here it did not.
+    """
+    from app.routes import chat as chat_route
+
+    cid = _conversation(client)
+    original = chat_route.REQUEST_SANITY_LIMIT_BYTES
+    chat_route.REQUEST_SANITY_LIMIT_BYTES = 500
+    try:
+        response = client.post(
+            f"/chat/conversations/{cid}/messages",
+            json={"content": "deep dive these documents " + ("x" * 2_000)},
+        )
+    finally:
+        chat_route.REQUEST_SANITY_LIMIT_BYTES = original
+
+    assert response.status_code == 413
+    body = response.get_json()
+    assert body["error"] == "request_too_large"
+    assert "did not leave this machine" in body["message"]
+    assert "project workspace" in body["message"]
+    assert body["assembled_bytes"] > body["limit_bytes"]
+
+
+def test_an_ordinary_prompt_is_not_refused(client, monkeypatch):
+    """The guard must not become the cap the operator rejected."""
+    captured = _capture_classification(monkeypatch)
+    cid = _conversation(client)
+
+    response = client.post(
+        f"/chat/conversations/{cid}/messages", json={"content": "what is the float?"}
+    )
+
+    assert response.status_code == 200
+    assert captured["wire"]
+
+
+def test_the_guard_can_be_switched_off_entirely(client, monkeypatch):
+    """Zero disables it. The operator uncapped this tool on purpose."""
+    from app.routes import chat as chat_route
+
+    _capture_classification(monkeypatch)
+    cid = _conversation(client)
+    original = chat_route.REQUEST_SANITY_LIMIT_BYTES
+    chat_route.REQUEST_SANITY_LIMIT_BYTES = 0
+    try:
+        response = client.post(
+            f"/chat/conversations/{cid}/messages",
+            json={"content": "x" * 50_000},
+        )
+    finally:
+        chat_route.REQUEST_SANITY_LIMIT_BYTES = original
+
+    assert response.status_code == 200
