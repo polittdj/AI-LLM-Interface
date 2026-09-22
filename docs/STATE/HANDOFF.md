@@ -1958,6 +1958,53 @@ standing between them and a working tool.
   dashboard at `/`; this is about the general interface not presenting
   itself as schedule-only.
 
+### 8.1t Session of 2026-09-22 — stemming, and the miss that became the critical path
+
+Baseline `2196 passed`; after, **`2201 passed`**.
+
+`§8.1o` found it and called it a quality issue. `§8.1r` promoted it: once
+the prompt budgets were uncapped, retrieval became the only way to use a
+corpus larger than a context window, so an exhibit reading "delayed"
+being invisible to a question about "delay" stopped being an
+inconvenience. `§8.1p`'s 348 MB incident closed the argument — the
+operator's stated workflow is *"upload documents, deep dive those
+documents, then answer questions"*, and a workspace is the only surface
+that fits it.
+
+**Fixed in `tokenize()`, the single place both indexing and querying go
+through.** `snowballstemmer` — Porter2, pure Python, **zero
+dependencies**, `Requires-Python >=3.3` with **no upper bound**. That
+last detail was chosen deliberately after the OCR engine's `<3.13` cap
+broke CI hours earlier in this same session.
+
+**Surface form first, stem alongside it, never instead of it**, mirroring
+how the tokenizer already handled compounds. A document saying "delayed"
+emits both `delayed` and `delay`; a query for either retrieves it, and a
+document using the questioner's exact word still outscores one that
+merely shares a root. Replacing the surface form would have made
+`pricing` and `priced` identical in the index — a real loss in a corpus
+where the difference between a price and the act of pricing is the point.
+
+Measured end to end, the five cases that returned nothing before:
+
+```
+query 'what delayed?'         -> HIT     query 'delays'   -> HIT
+query 'delay'                 -> HIT     query 'delaying' -> HIT
+query 'what caused the delay' -> HIT
+```
+
+**One existing test had to be re-based, and the reason is worth keeping.**
+`test_a_workspace_that_matched_nothing_says_so` asked *"what delayed?"*
+against an exhibit reading "delay narrative" — it relied on the very
+miss this fix removes. It now asks something genuinely unrelated, because
+a workspace can still legitimately match nothing and the declaration must
+still fire. A test that passes for the wrong reason stops being a test
+the moment the reason changes.
+
+Absent the stemmer, `tokenize()` degrades to exact-token matching —
+identical to what shipped before, not an exception from mid-query.
+Falsified by disabling the stem: two tests red.
+
 ### 8.1h Counts in this file are provisional
 
 Written at ~86% of the session-token-guardian's effective wall. Every
