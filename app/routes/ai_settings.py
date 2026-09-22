@@ -318,6 +318,15 @@ def test_connection() -> tuple[Response, int]:
             session_id=_session_id(),
             reason=str(exc),
             operation=Operation.LIST_MODELS,
+            # **The second call site, missed when the first was fixed.**
+            # PR #110 gave record_refusal a real operator_attested and
+            # wired it in app.ai.router, then left this one taking the
+            # False default — so every connectivity-test refusal went on
+            # recording an un-attested operator whatever was in force.
+            # It is the row an auditor reads beside "No API key
+            # supplied", and reading it as "the attestation gate fired"
+            # is the wrong conclusion twice over.
+            operator_attested=bool(session.get(GATEWAY_ATTESTED_KEY, False)),
         )
         return jsonify({"ok": False, "error": "gate_refused", "message": str(exc)}), 409
 

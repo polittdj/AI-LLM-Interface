@@ -213,7 +213,15 @@ Nothing here is pre-authorised. Confirm with the operator first.
    export to Excel / Word / PDF with download — **no export layer
    exists in `app/` at all**, measured; the archived build had one and
    this one never did.
-1. **Stemming, or some morphological matching, in workspace retrieval**
+1. **Whether to wire persistent credential storage** (S, OPERATOR
+   DECISION) — `§8.1w`. `KeyringCredentialStore` is written and
+   reachable from nothing; in-memory is a documented posture, not an
+   accident. **Live hazard:** `scripts/Start-AnalystAI.ps1:102-107`
+   pip-installs `requirements.txt` on every launch and `exit 1`s on
+   failure, so adding `keyring` there can brick startup for an operator
+   who never opted in. Any wiring must make the dependency optional at
+   startup. Do not ship this without the operator saying so.
+2. **Stemming, or some morphological matching, in workspace retrieval**
    (M) — `§8.1o`, and **now load-bearing rather than a quality nit**.
    Every extraction cap and both prompt budgets were uncapped on
    2026-09-22 (`§8.1r`), so the whole document is stored — and for a
@@ -262,7 +270,11 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *The chat surface answering with silence* — five measured
+**Retired:** *The egress banner claiming CUI was leaving when no
+credential was loaded* — fixed 2026-09-22, `§8.1w`; the banner reads
+`credential_present` rather than computing a verdict, and the reason it
+must not compute one is the most reusable thing in that section.
+*The chat surface answering with silence* — five measured
 paths closed 2026-09-22, `§8.1v`; read it for the theory that passed
 its own test while testing nothing. *Drive PR #99* — merged 2026-09-21 as `2029fc3`. *The
 project workspace UI* — done, merged 2026-09-22 as `5198576`,

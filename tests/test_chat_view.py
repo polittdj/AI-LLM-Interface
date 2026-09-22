@@ -152,7 +152,32 @@ def test_egress_banner_exists_but_starts_hidden(client: FlaskClient):
     html = client.get("/chat").get_data(as_text=True)
     assert 'id="egress-banner"' in html
     assert re.search(r'id="egress-banner"[^>]*\shidden', html)
-    assert "REMOTE GATEWAY ACTIVE" in html
+    assert 'id="egress-banner-state"' in html
+    assert 'id="egress-banner-claim"' in html
+
+
+def test_the_banner_hardcodes_no_claim_about_what_is_transmitted(
+    client: FlaskClient,
+):
+    """The markup must not assert egress it is in no position to know.
+
+    This template used to carry "Message content and attachment text
+    are transmitted off this workstation" as static text, shown
+    whenever a gateway was selected and attested — including with no
+    credential loaded, when every send is refused and the endpoint
+    receives nothing. Measured 2026-09-22 across two processes.
+
+    The sentence is set from JS now, from ``credential_present`` in the
+    settings payload. Keeping it out of the markup is what stops it
+    being resurrected by someone editing the template alone.
+    """
+    # Comments stripped: the assertion is about what an analyst can be
+    # shown, and the comment explaining this rule necessarily quotes the
+    # sentence it bans.
+    html = re.sub(r"<!--.*?-->", "", client.get("/chat").get_data(as_text=True),
+                  flags=re.DOTALL)
+    assert "are transmitted off this" not in html
+    assert "REMOTE GATEWAY ACTIVE" not in html
 
 
 def test_attestation_wording_admits_the_tool_cannot_verify_approval(

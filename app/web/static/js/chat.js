@@ -46,6 +46,8 @@
   const el = {
     banner: $("egress-banner"),
     bannerDetail: $("egress-banner-detail"),
+    bannerState: $("egress-banner-state"),
+    bannerClaim: $("egress-banner-claim"),
     rail: $("conversation-list"),
     newChat: $("new-conversation"),
     clearAll: $("clear-all"),
@@ -768,17 +770,56 @@
     el.status.className = message ? (good ? "ok" : "bad") : "";
   }
 
+  /* **Reads `credential_present`; does not re-derive it.**
+   *
+   * This banner used to be gated on `selected_gateway_id &&
+   * operator_attested` alone — both cookie-resident, neither consulting
+   * the credential store. Measured 2026-09-22: with the store emptied
+   * and the signed cookie replayed, it rendered "REMOTE GATEWAY ACTIVE
+   * … transmitted off this workstation" at first paint while every send
+   * was refused 409 and the endpoint had received nothing. The honest
+   * indicator — "No key saved for this gateway" — was correct all along
+   * and sits inside a `hidden` drawer. The false one was on screen.
+   *
+   * That is `HANDOFF.md §8.1o`'s drift with the sign reversed: a false
+   * assurance that CUI is leaving, rather than a false refusal. In a
+   * tool whose CUI defence is that the analyst can see what leaves,
+   * over-claiming egress is the worse direction of the two.
+   *
+   * The fix is deliberately a field read and not a computation. Every
+   * design reviewed that had this function ask the engine "is egress
+   * active" — or derive it from a new helper — reintroduced §8.1o one
+   * layer down, because the chat gate resolves the *effective*
+   * classification across the conversation's workspace and has halts
+   * this surface cannot see. A banner that computes its own verdict
+   * becomes the third surface answering the question. So it renders
+   * only what the settings payload already states, and where it cannot
+   * know, it does not claim. */
   function applyEgressBanner(state) {
-    const active = Boolean(state.selected_gateway_id && state.operator_attested);
-    el.banner.hidden = !active;
-    if (active) {
-      const gateway = (state.gateways || []).find(
-        (candidate) => candidate.id === state.selected_gateway_id
-      );
-      el.bannerDetail.textContent = gateway
-        ? `${gateway.label} — ${gateway.base_url}.`
-        : `${state.selected_gateway_id}.`;
-    }
+    const configured = Boolean(state.selected_gateway_id && state.operator_attested);
+    el.banner.hidden = !configured;
+    if (!configured) return;
+
+    const gateway = (state.gateways || []).find(
+      (candidate) => candidate.id === state.selected_gateway_id
+    );
+    el.bannerDetail.textContent = gateway
+      ? `${gateway.label} — ${gateway.base_url}.`
+      : `${state.selected_gateway_id}.`;
+
+    const ready = Boolean(state.credential_present);
+    el.banner.classList.toggle("not-ready", !ready);
+    el.bannerState.textContent = ready
+      ? "REMOTE GATEWAY ACTIVE."
+      : "REMOTE GATEWAY SELECTED BUT NOT USABLE.";
+    el.bannerClaim.textContent = ready
+      ? "Message content and attachment text are transmitted off this " +
+        "workstation to the named endpoint. Every transmission is " +
+        "recorded in the egress audit trail."
+      : "No credential is loaded for this gateway, so nothing is being " +
+        "transmitted and every message will be refused. Credentials are " +
+        "held in memory only and do not survive a restart of the " +
+        "application — open Settings and enter the key again.";
   }
 
   function renderSettings(state) {

@@ -494,3 +494,47 @@ def test_unreachable_gateway_surfaces_the_reason_and_a_fingerprint(
     assert body["ok"] is False
     assert "LiteLLM Virtual Key expected" in body["message"]
     assert body["credential"] == "you… (10 characters)"
+
+
+def test_a_connectivity_test_refusal_records_the_real_attestation(
+    client: FlaskClient,
+):
+    """The second `record_refusal` call site, missed when the first was fixed.
+
+    PR #110 gave :func:`record_refusal` a real ``operator_attested``
+    and wired it in :mod:`app.ai.router`. This call site kept taking
+    the ``False`` default, so every connectivity-test refusal went on
+    recording an un-attested operator whatever was in force.
+
+    It is not a cosmetic field. This is the row an auditor reads beside
+    "No API key supplied", and "attested: false" invites the conclusion
+    that the attestation gate fired — when the operator had in fact
+    attested and the refusal was a missing credential. It is exactly
+    the misreading that cost an hour of the 2026-09-22 investigation.
+
+    The unit test on ``record_refusal`` itself passed throughout. Only
+    a test through the route could see this, which is the lesson:
+    ``HANDOFF.md §8.1o``'s "assert the agreement between surfaces, not
+    each verdict in isolation".
+    """
+    from app.ai.egress_log import Operation, Outcome, default_log
+
+    _select(client)
+    assert (
+        client.post("/ai-settings", json={"operator_attested": True}).status_code == 200
+    )
+
+    before = len(default_log().records(outcome=Outcome.REFUSED))
+    # No credential configured, so the connectivity test is refused.
+    response = client.post("/ai-settings/test")
+    assert response.status_code == 409
+
+    refusals = default_log().records(outcome=Outcome.REFUSED)
+    assert len(refusals) == before + 1
+    row = refusals[-1]
+    assert row.operation is Operation.LIST_MODELS
+    assert "No API key supplied" in (row.refusal_reason or "")
+    assert row.operator_attested is True, (
+        "the refusal recorded an un-attested operator while attestation was "
+        "in force — the audit trail lying about its own control"
+    )
