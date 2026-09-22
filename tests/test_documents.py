@@ -568,6 +568,62 @@ def test_the_ocr_warning_names_which_pages(tmp_path: pathlib.Path):
     assert any("page(s) 1" in w for w in doc.warnings)
 
 
+def test_a_missing_engine_is_not_reported_as_a_failed_recovery(
+    tmp_path: pathlib.Path,
+):
+    """The message that sent the operator to re-scan a legible document.
+
+    Reported 2026-09-22 against a six-page rate schedule. The warning
+    read "OCR did not recover anything either", so the analyst went
+    looking at the scan. The scan was fine — this tool reads that exact
+    file at 0.92 confidence when the engine is present. The engine was
+    simply not installed, and nothing had been attempted.
+
+    Saying a recovery was tried when it was not is the same class of
+    false statement as presenting OCR output as a document's own text.
+    Three outcomes, three messages.
+    """
+    import app.documents.pdf as pdf_module
+
+    original = pdf_module.PdfExtractor._try_ocr
+    monkey_target = "app.documents.ocr.ocr_available"
+
+    import app.documents.ocr as ocr_module
+
+    saved = ocr_module.ocr_available
+    ocr_module.ocr_available = lambda: False
+    try:
+        doc = PdfExtractor().extract(
+            _write_blank_pdf(tmp_path / "noengine.pdf", pages=2)
+        )
+    finally:
+        ocr_module.ocr_available = saved
+        pdf_module.PdfExtractor._try_ocr = original
+        assert monkey_target  # keeps the intent readable
+
+    joined = " ".join(doc.warnings)
+    assert "OCR was NOT attempted" in joined
+    assert "not installed" in joined
+    assert "Nothing about this document has been judged unreadable" in joined
+    assert "did not recover anything" not in joined
+    assert "ran but recovered nothing" not in joined
+    assert doc.metadata["ocr_engine"] == "absent"
+
+
+def test_ocr_switched_off_says_so_rather_than_blaming_the_scan(
+    tmp_path: pathlib.Path,
+):
+    """Off is a third thing, distinct from absent and from tried-and-failed."""
+    doc = PdfExtractor(ocr=False).extract(
+        _write_blank_pdf(tmp_path / "off2.pdf", pages=1)
+    )
+
+    joined = " ".join(doc.warnings)
+    assert "OCR is switched off" in joined
+    assert "recovered nothing" not in joined
+    assert doc.metadata["ocr_engine"] == "disabled"
+
+
 def test_ocr_failure_leaves_the_page_reported_empty(tmp_path: pathlib.Path):
     """Recovery must never turn into a new failure.
 

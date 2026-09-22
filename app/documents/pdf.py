@@ -141,6 +141,8 @@ class PdfExtractor(DocumentExtractor):
                 f"{type(exc).__name__}."
             ) from exc
 
+        from app.documents.ocr import ocr_available
+
         sections: list[DocumentSection] = []
         empty_pages = 0
         ocr_pages: list[int] = []
@@ -213,17 +215,43 @@ class PdfExtractor(DocumentExtractor):
                 f"figure taken from those pages against the original."
             )
 
-        if sections and empty_pages == len(sections):
+        # Three outcomes, and conflating them was a defect of its own.
+        # This block used to say "OCR did not recover anything either"
+        # whenever every page came back empty — including when the OCR
+        # engine was never installed and nothing was ever attempted.
+        # That told the analyst a recovery had been tried and failed,
+        # which sent them to re-scan a perfectly legible document
+        # instead of installing a package. Reported 2026-09-22 against a
+        # six-page rate schedule that this tool reads at 0.92 confidence
+        # when the engine is present.
+        engine_missing = self._ocr and not ocr_available()
+
+        if engine_missing:
+            warnings.append(
+                f"{path.name} has no text layer, and OCR was NOT attempted: "
+                f"the recognition engine is not installed in this runtime. "
+                f"Nothing about this document has been judged unreadable. "
+                f"Install it with: pip install rapidocr-onnxruntime "
+                f"pypdfium2 — note that rapidocr publishes no wheel for "
+                f"Python 3.13, so on 3.13 you need 3.11 or 3.12 instead."
+            )
+        elif not self._ocr and empty_pages:
+            warnings.append(
+                f"{empty_pages} of {len(sections)} page(s) have no text "
+                f"layer. OCR is switched off for this extraction, so none "
+                f"was attempted."
+            )
+        elif sections and empty_pages == len(sections):
             warnings.append(
                 f"{path.name} has no extractable text on any of its "
                 f"{len(sections)} page(s). This is the signature of a scanned "
-                f"or image-only PDF, and OCR did not recover anything either "
+                f"or image-only PDF, and OCR ran but recovered nothing "
                 f"— check that the scan is legible and the right way up."
             )
         elif empty_pages:
             warnings.append(
                 f"{empty_pages} of {len(sections)} page(s) had no extractable "
-                f"text and were not recovered by OCR."
+                f"text, and OCR ran on them without recovering any."
             )
 
         return ExtractedDocument(
@@ -235,6 +263,11 @@ class PdfExtractor(DocumentExtractor):
                 "pages_extracted": str(len(sections)),
                 "pages_without_text": str(empty_pages),
                 "pages_read_by_ocr": str(len(ocr_pages)),
+                "ocr_engine": (
+                    "absent"
+                    if engine_missing
+                    else ("disabled" if not self._ocr else "available")
+                ),
             },
             warnings=tuple(warnings),
         )
