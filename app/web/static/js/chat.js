@@ -47,6 +47,8 @@
     banner: $("egress-banner"),
     bannerDetail: $("egress-banner-detail"),
     bannerState: $("egress-banner-state"),
+    exportFormat: $("export-format"),
+    exportButton: $("export"),
     bannerClaim: $("egress-banner-claim"),
     rail: $("conversation-list"),
     newChat: $("new-conversation"),
@@ -972,6 +974,56 @@
     el.title.textContent = "New conversation";
     renderAttachments([]);
     await refreshRail();
+  });
+
+  /* Downloads the rendered document. Deliberately a fetch-then-blob
+   * rather than setting window.location: the route answers a JSON error
+   * for an absent renderer (503) or an empty conversation (409), and a
+   * plain navigation would replace the analyst's conversation with an
+   * error page and lose the transcript, which is held in memory only. */
+  el.exportButton.addEventListener("click", async () => {
+    if (!currentId) {
+      turn("error", "Start a conversation before exporting it.");
+      return;
+    }
+    const format = el.exportFormat.value;
+    el.exportButton.disabled = true;
+    try {
+      let response;
+      try {
+        response = await fetch(`/chat/conversations/${currentId}/export/${format}`);
+      } catch (error) {
+        turn("error", "Export failed — the server was not reached.");
+        reportFailure("chatExport", false, error);
+        return;
+      }
+
+      if (!response.ok) {
+        let message = `Export failed (HTTP ${response.status}).`;
+        try {
+          const payload = await response.json();
+          if (payload && payload.message) message = payload.message;
+        } catch { /* keep the status-only message */ }
+        turn("error", message);
+        return;
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") || "";
+      const match = disposition.match(/filename="([^"]+)"/);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = match ? match[1] : `conversation.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      // Revoked on the next tick: revoking synchronously can cancel the
+      // download in some browsers before it has read the blob.
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } finally {
+      el.exportButton.disabled = false;
+    }
   });
 
   el.composer.addEventListener("submit", async (event) => {

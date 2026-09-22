@@ -44,3 +44,13 @@ pytest>=8.0,<9.0
 pytest-cov>=5.0,<7.0
 ruff>=0.5,<1.0
 pywin32>=306; sys_platform == "win32"
+
+# Export renderers. Both are pure-Python wheels (py3-none-any), so they
+# install without a compiler or administrator rights on the target
+# workstation (CLAUDE.md §1). Both are imported lazily at render time:
+# scripts/Start-AnalystAI.ps1 pip-installs this file on every launch and
+# exits 1 on failure, so a dependency that is merely nice to have must
+# never be able to stop the application starting. A runtime missing one
+# loses that format and says which package to install.
+python-docx>=1.1,<2.0
+reportlab>=4.0,<6.0

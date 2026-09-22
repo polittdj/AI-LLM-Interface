@@ -220,9 +220,12 @@ Nothing here is pre-authorised. Confirm with the operator first.
    files contradict each other" because a contradiction shares no
    vocabulary with the question. Needs a map-reduce pass: structure
    each document within budget, then reason over the summaries.
-   **Pair it with the export layer** (old item 3) — neither is worth
-   much alone, and the operator asked for a Word document the
-   application has no code to produce.
+   The export layer landed 2026-09-22 (`§8.1w`/`§8.1x` superseded by
+   `§8.1y`), so this is now the only half still missing.
+   **Settle first, do not assume:** the operator said the gateway is
+   "1 million per session" — whether that is a context window per
+   request or a usage quota for the whole session is unresolved, and a
+   quota changes the design fundamentally.
 2. **Whether to wire persistent credential storage** (S, OPERATOR
    DECISION) — `§8.1w`. `KeyringCredentialStore` is written and
    reachable from nothing; in-memory is a documented posture, not an
@@ -280,7 +283,10 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *Zip archive ingest* — added 2026-09-22, `§8.1x`; read it
+**Retired:** *Export to Word / Excel / PDF* — landed 2026-09-22,
+`§8.1y`; read it for why a PDF test that searches the raw bytes is
+meaningless, and for two mutations that were no-ops before they were
+real. *Zip archive ingest* — added 2026-09-22, `§8.1x`; read it
 for the two fixtures that were wrong before you write any test that
 patches a zip by signature search. *The egress banner claiming CUI was leaving when no
 credential was loaded* — fixed 2026-09-22, `§8.1w`; the banner reads

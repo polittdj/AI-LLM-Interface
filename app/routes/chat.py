@@ -25,6 +25,7 @@ import json
 import os
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 from flask import Blueprint, Response, current_app, jsonify, request, session
@@ -44,6 +45,15 @@ from app.chat.conversation import (
 )
 from app.documents.base import DocumentError, UnsupportedDocumentError
 from app.documents.registry import default_registry
+from app.export import (
+    SUPPORTED_FORMATS,
+    ConversationExport,
+    ExportAttachment,
+    ExportError,
+    ExporterUnavailableError,
+    ExportTurn,
+    render_export,
+)
 from app.projects.retrieval import render_context
 from app.projects.store import ProjectStore
 from app.routes.ai_settings import (
@@ -421,6 +431,145 @@ def _refuse_if_impossible(
             }
         ),
         413,
+    )
+
+
+def _export_payload(conversation: Conversation, backend: str) -> ConversationExport:
+    """Assemble what the export is entitled to state. Nothing more.
+
+    Built here rather than inside a renderer so the three formats
+    cannot reach past the contract into application state, and so they
+    cannot disagree with each other about the same conversation —
+    ``HANDOFF.md §8.1o``'s drift, which is what two surfaces answering
+    one question from two methods always becomes.
+
+    **Every attachment is listed, including the ones that yielded
+    nothing.** An export that silently omitted an empty extraction
+    would let a reader conclude a document informed an answer when the
+    model never saw a word of it.
+    """
+    attachments = tuple(
+        ExportAttachment(
+            filename=item.filename,
+            kind=item.kind,
+            byte_size=item.byte_size,
+            sha256=item.sha256,
+            section_count=item.document.section_count,
+            is_empty=item.document.is_empty,
+            warnings=tuple(item.document.warnings),
+        )
+        for item in conversation.attachments.values()
+    )
+
+    notes: list[str] = []
+    for item in attachments:
+        for warning in item.warnings:
+            notes.append(f"{item.filename}: {warning}")
+
+    project = _project_summary(conversation)
+    return ConversationExport(
+        title=conversation.title,
+        conversation_id=conversation.conversation_id,
+        exported_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        classification=_effective_classification(conversation),
+        backend=backend,
+        turns=tuple(
+            ExportTurn(
+                role=str(message.role),
+                content=message.content,
+                timestamp=message.timestamp,
+            )
+            for message in conversation.messages
+        ),
+        attachments=attachments,
+        project=(
+            f"{project['name']} ({str(project['classification']).upper()})"
+            if project
+            else None
+        ),
+        notes=tuple(notes),
+    )
+
+
+def _export_filename(conversation: Conversation, fmt: str) -> str:
+    """A safe, recognisable download name.
+
+    The title is analyst-authored and may be CUI, but it is also the
+    only thing that makes a downloaded file findable later. Reduced to
+    filesystem-safe characters rather than replaced with an opaque id.
+    """
+    stem = "".join(
+        character if character.isalnum() or character in " -_" else "-"
+        for character in conversation.title
+    ).strip() or "conversation"
+    return f"{stem[:80]}.{fmt}"
+
+
+@chat_bp.get("/chat/conversations/<conversation_id>/export/<fmt>")
+def export_conversation(conversation_id: str, fmt: str):
+    """Stream the conversation as DOCX, XLSX or PDF.
+
+    **Streamed, never stored.** Per ``cui-compliance-constraints §2c``
+    an exported document is CUI and must not reach the git index; the
+    section's own enforcement assumes an output directory to ignore.
+    Writing no file at all is the stronger form of the same control —
+    the only copy is the one the analyst saves.
+    """
+    conversation = _conversation_or_404(conversation_id)
+    if conversation is None:
+        return _not_found()
+
+    if fmt.lower() not in SUPPORTED_FORMATS:
+        return (
+            jsonify(
+                {
+                    "error": "unsupported_format",
+                    "message": (
+                        f"No exporter for {fmt!r}. Supported: "
+                        f"{', '.join(SUPPORTED_FORMATS)}."
+                    ),
+                }
+            ),
+            400,
+        )
+
+    if not conversation.messages:
+        return (
+            jsonify(
+                {
+                    "error": "empty_conversation",
+                    "message": (
+                        "This conversation has no messages yet, so there is "
+                        "nothing to export."
+                    ),
+                }
+            ),
+            409,
+        )
+
+    gateway_id = session.get(GATEWAY_ID_KEY)
+    model = session.get(GATEWAY_MODEL_KEY)
+    backend = f"{gateway_id} / {model}" if gateway_id and model else "local backend"
+
+    try:
+        payload, media_type = render_export(
+            fmt.lower(), _export_payload(conversation, backend)
+        )
+    except ExporterUnavailableError as exc:
+        return jsonify({"error": "exporter_unavailable", "message": str(exc)}), 503
+    except ExportError as exc:
+        return jsonify({"error": "export_failed", "message": str(exc)}), 400
+
+    return Response(
+        payload,
+        mimetype=media_type,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{_export_filename(conversation, fmt.lower())}"'
+            ),
+            "Content-Length": str(len(payload)),
+            "Cache-Control": "no-store",
+        },
     )
 
 
