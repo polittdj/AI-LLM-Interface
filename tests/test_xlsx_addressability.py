@@ -290,3 +290,193 @@ class TestTheDiagnosisIsBoundedAndOptional:
         doc = extractor.extract(path)
         assert "Sr Engineer" in doc.sections[0].text
         assert not any("no cached result" in w for w in doc.warnings)
+
+
+class TestArithmeticReconciliationReachesTheModel:
+    """The engine must have a caller, and its output must reach the prompt.
+
+    ``HANDOFF.md §6.8`` records ``app/ai/egress_log.py`` sitting in the
+    tree with **no caller anywhere in the application** — written,
+    tested, and doing nothing. A reconciliation engine nothing invokes
+    would be the same defect with better arithmetic.
+
+    It is emitted as a *section*, not a warning, for the reason the
+    uncached-formula marker is rendered in position: warnings reach the
+    analyst's screen, and the section text is what a model reasons
+    over. Computing the arithmetic is pointless if the model still
+    guesses at it.
+    """
+
+    @staticmethod
+    def _labour(path: pathlib.Path, extended: list[float]) -> pathlib.Path:
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "CostVol"
+        sheet.append(["Category", "Hours", "Rate", "Extended"])
+        rows = [("Sr Engineer", 1200, 185.50), ("Technician", 800, 92.25),
+                ("Designer", 450, 145.00), ("PM", 300, 210.00),
+                ("QA", 600, 118.00)]
+        for (label, hours, rate), value in zip(rows, extended, strict=True):
+            sheet.append([label, hours, rate, value])
+        workbook.save(path)
+        return path
+
+    def test_a_broken_extended_cost_is_found_and_cited(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        path = self._labour(
+            tmp_path / "broken.xlsx",
+            [222600.0, 73800.0, 70000.0, 63000.0, 70800.0],
+        )
+        section = next(
+            s
+            for s in XlsxExtractor().extract(path).sections
+            if s.label.startswith("Arithmetic reconciliation")
+        )
+        assert "B4 x C4 = 65,250.00" in section.text
+        assert "D4 states 70,000.00" in section.text
+
+    def test_a_correct_workbook_gets_no_reconciliation_section(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """No section at all, rather than a section saying nothing."""
+        path = self._labour(
+            tmp_path / "clean.xlsx",
+            [222600.0, 73800.0, 65250.0, 63000.0, 70800.0],
+        )
+        labels = [s.label for s in XlsxExtractor().extract(path).sections]
+        assert not any(label.startswith("Arithmetic") for label in labels)
+
+    def test_the_section_states_the_figures_were_computed_not_inferred(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        path = self._labour(
+            tmp_path / "broken.xlsx",
+            [222600.0, 73800.0, 70000.0, 63000.0, 70800.0],
+        )
+        section = next(
+            s
+            for s in XlsxExtractor().extract(path).sections
+            if s.label.startswith("Arithmetic reconciliation")
+        )
+        assert "not inferred by a model" in section.text
+
+    def test_reconciliation_can_be_switched_off(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        path = self._labour(
+            tmp_path / "broken.xlsx",
+            [222600.0, 73800.0, 70000.0, 63000.0, 70800.0],
+        )
+        labels = [
+            s.label
+            for s in XlsxExtractor(reconcile_arithmetic=False)
+            .extract(path)
+            .sections
+        ]
+        assert not any(label.startswith("Arithmetic") for label in labels)
+
+    def test_an_uncached_total_is_not_reconciled_as_zero(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """The two halves of this unit meeting, and the join that matters.
+
+        ``HANDOFF.md §8.1o``: an unexercised join between two tested
+        halves is untested. A formula with no cached result reads
+        ``None`` — and a grid that treated ``None`` as ``0`` would
+        report every uncached extended cost as a multi-million-dollar
+        discrepancy, turning the *first* defect this branch fixed into
+        a flood of false findings.
+        """
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "CostVol"
+        sheet.append(["Category", "Hours", "Rate", "Extended"])
+        for label, hours, rate in [
+            ("A", 1200, 185.50), ("B", 800, 92.25), ("C", 450, 145.00),
+            ("D", 300, 210.00), ("E", 600, 118.00),
+        ]:
+            sheet.append([label, hours, rate, f"=B{sheet.max_row + 1}*C{sheet.max_row + 1}"])
+        path = tmp_path / "uncached.xlsx"
+        workbook.save(path)
+
+        document = XlsxExtractor().extract(path)
+        assert any("no cached result" in w for w in document.warnings)
+        assert not any(
+            s.label.startswith("Arithmetic") for s in document.sections
+        )
+
+    def test_the_numeric_grid_rows_align_with_the_rendered_row_numbers(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """A finding's coordinate must name the same cell the text does.
+
+        Two surfaces, one fact — ``§8.1o``. The renderer skips blank
+        rows; the grid must not, or every coordinate past the first gap
+        points at the wrong cell.
+        """
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "Gapped"
+        sheet.append(["h", "Hours", "Rate", "Extended"])
+        sheet.append([])
+        for label, hours, rate, value in [
+            ("A", 1200, 185.50, 222600.0), ("B", 800, 92.25, 73800.0),
+            ("C", 450, 145.00, 70000.0), ("D", 300, 210.00, 63000.0),
+            ("E", 600, 118.00, 70800.0),
+        ]:
+            sheet.append([label, hours, rate, value])
+        path = tmp_path / "gapped.xlsx"
+        workbook.save(path)
+
+        sections = XlsxExtractor().extract(path).sections
+        finding = next(
+            s for s in sections if s.label.startswith("Arithmetic")
+        ).text
+        rendered = next(
+            s for s in sections if s.label.startswith("Worksheet")
+        ).text
+
+        # The broken row is worksheet row 5: header, blank, A, B, C.
+        assert "B5 x C5" in finding
+        assert "5| C | 450 | 145 | 70000" in rendered
+
+
+class TestWhatCountsAsANumber:
+    """Found by mutation: nothing tested this, and it is load-bearing."""
+
+    def test_a_boolean_is_not_a_number(self) -> None:
+        """``bool`` is a subclass of ``int``, and that is the whole trap.
+
+        A column of ``TRUE`` flags read as numbers becomes a column of
+        ones — and ``x * 1 == x`` holds in every row, so it would
+        "establish" a multiplication with every other column and bury
+        the real findings under noise. The trivial-operand guard in
+        ``app.reconcile.products`` cannot help, because by then the
+        damage is a legitimate-looking column of 1.0.
+        """
+        from app.documents.xlsx import _as_number
+
+        assert _as_number(True) is None
+        assert _as_number(False) is None
+
+    def test_ordinary_numbers_survive(self) -> None:
+        from app.documents.xlsx import _as_number
+
+        assert _as_number(7) == 7.0
+        assert _as_number(7.5) == 7.5
+        assert _as_number(0) == 0.0
+
+    def test_text_is_not_parsed_into_a_number(self) -> None:
+        """Stated as a limitation, not hidden as a feature.
+
+        ``2024`` in a column may be a year, a quantity or a part
+        number. Reading it as an operand invents arithmetic the sheet
+        never performed, and an invented finding costs more than a
+        missed one.
+        """
+        from app.documents.xlsx import _as_number
+
+        assert _as_number("1234") is None
+        assert _as_number("1,234.56") is None
+        assert _as_number(None) is None

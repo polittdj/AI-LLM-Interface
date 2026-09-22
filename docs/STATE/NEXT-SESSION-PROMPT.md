@@ -23,8 +23,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect c1c43be (155) or later
-git rev-list --count origin/main             # expect 155+
+git rev-parse origin/main                    # expect e173b32 (156) or later
+git rev-list --count origin/main             # expect 156+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -213,17 +213,20 @@ Nothing here is pre-authorised. Confirm with the operator first.
    **L2** a curated reference tier (`TrustTier.CURATED` exists), **L3**
    the map-reduce narrative over L1's findings. Operator chose **L1
    first**. L1a — cell addressing and uncached-formula marking — landed
-   2026-09-22, `§8.1aa`. **L1b, the reconciliation engine, is the next
-   unit and is not yet built.** Design note recorded in `§8.1aa`: do
-   *not* build it by guessing which column means "rate" — contractor
-   headers vary and a mis-mapped column produces confidently wrong
-   arithmetic, which is the exact failure being prevented. Discover the
-   sheet's own arithmetic patterns and report the rows that break them.
-   Two operator rulings bind it: Q4 external reasonableness waits on
-   historical actuals the operator will supply (**format not yet
-   stated — ask**); Q2 compliance is **citation-bound indicators plus a
-   separately-marked model opinion, and the opinion layer gets no
-   citation privileges.**
+   2026-09-22, `§8.1aa`. **L1b landed 2026-09-22, `§8.1ab`** —
+   `app/reconcile/`, two rules (products, column totals), wired into
+   `XlsxExtractor`. Read `§8.1ab` before touching it: three of its
+   defects were the author's own, and one was a false positive on a
+   *correct* sheet. **L1 is now complete for `.xlsx`.**
+   **Next is L2, and it is blocked on the operator**: external
+   reasonableness needs the historical actuals and rate data they said
+   they have, and **the format is still unstated — ask before
+   designing.** Also open: Q2 compliance is **citation-bound indicators
+   plus a separately-marked model opinion, and the opinion layer gets
+   no citation privileges** (operator ruling; not built). And
+   **nothing reconciles PDFs** — the corpus is `.xlsx` *and* `.pdf`,
+   and a cost figure in a PDF table is outside every rule written so
+   far.
 1. **The former queue item, now superseded in framing** (L) —
    in their order: (a) remove "schedule" from the general interface —
    `SYSTEM_PROMPT` in `app/routes/chat.py`, the `/chat` empty state, the
@@ -307,7 +310,11 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *The prompt backstop calibrated above the gateway's
+**Retired:** *Arithmetic done by the model instead of the engine* —
+`app/reconcile/` landed 2026-09-22, `§8.1ab`; read it before changing
+any threshold, and read it for a guard that was added on a wrong
+diagnosis with a docstring that asserted a benefit it did not have.
+*The prompt backstop calibrated above the gateway's
 ceiling* — fixed 2026-09-22, `§8.1z`; read it for a constant that
 measured characters and called them bytes, and for why a reload-based
 test that returns the module tests the teardown rather than the setup.

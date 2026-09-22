@@ -31,6 +31,21 @@ from app.documents.base import (
     ExtractorUnavailableError,
     MalformedDocumentError,
 )
+from app.reconcile import Grid, column_letter, reconcile, render
+
+_column_letter = column_letter
+"""One definition, shared with :mod:`app.reconcile`.
+
+A private copy lived here first. It was correct, and that is exactly
+why it was dangerous: the rendered text says ``D2`` and a
+reconciliation finding says ``D2``, and two implementations of the same
+arithmetic will eventually disagree past column Z — at which point a
+finding cites a cell the analyst cannot find. ``HANDOFF.md §8.1o``:
+assert the agreement between two surfaces, or do not have two.
+
+``app.reconcile`` carries no third-party imports, so this does not
+compromise the deferred ``openpyxl`` import below.
+"""
 
 DEFAULT_MAX_ROWS_PER_SHEET: int | None = None
 """Rows rendered per worksheet. ``None`` means every row.
@@ -105,22 +120,6 @@ def _require_openpyxl() -> Any:
     return openpyxl
 
 
-def _column_letter(index: int) -> str:
-    """A1-style column letter for a 0-based tuple position.
-
-    Local rather than ``openpyxl.utils.get_column_letter`` because this
-    module defers its ``openpyxl`` import to extraction time so the
-    package stays importable where the reader is absent, and a
-    module-level import of a utility would undo that.
-    """
-    letters = ""
-    number = index + 1
-    while number > 0:
-        number, remainder = divmod(number - 1, 26)
-        letters = chr(ord("A") + remainder) + letters
-    return letters
-
-
 def _is_formula(value: object) -> bool:
     """Does this cell, read without ``data_only``, hold a formula?
 
@@ -135,6 +134,31 @@ def _is_formula(value: object) -> bool:
     ``GatewayClient._looks_oversized``.
     """
     return isinstance(value, str) and value.startswith("=")
+
+
+def _as_number(value: object) -> float | None:
+    """The cell as a number, or ``None`` if it is not one.
+
+    **Booleans are excluded, and that is not pedantry.** ``bool`` is a
+    subclass of ``int`` in Python, so a column of ``TRUE`` flags would
+    arrive as a column of ones — and a column of ones multiplies
+    trivially with everything, which is exactly the noise
+    ``products.TRIVIAL_OPERAND_LIMIT`` exists to suppress. Letting them
+    in would defeat that guard at the source.
+
+    **A number stored as text is deliberately not parsed.** Workbooks do
+    carry them, and leaving them out means those cells go unchecked —
+    stated plainly here rather than hidden, because the alternative is
+    guessing whether ``2024`` in a column is a year, a quantity or a
+    part number. Reading a year as an operand would invent arithmetic
+    the sheet never performed, and an invented finding costs more than
+    a missed one.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
 
 
 def _cell_to_text(value: object) -> str:
@@ -156,10 +180,12 @@ class XlsxExtractor(DocumentExtractor):
         max_rows_per_sheet: int | None = DEFAULT_MAX_ROWS_PER_SHEET,
         max_columns: int | None = DEFAULT_MAX_COLUMNS,
         detect_uncached_formulas: bool = True,
+        reconcile_arithmetic: bool = True,
     ) -> None:
         self._max_rows = max_rows_per_sheet
         self._max_columns = max_columns
         self._detect_uncached_formulas = detect_uncached_formulas
+        self._reconcile_arithmetic = reconcile_arithmetic
 
     def extract(self, path: Path) -> ExtractedDocument:
         openpyxl = _require_openpyxl()
@@ -190,9 +216,14 @@ class XlsxExtractor(DocumentExtractor):
                     and name in formula_workbook.sheetnames
                     else None
                 )
-                rendered, row_count, truncated, columns_lost, uncached = (
-                    self._render_sheet(sheet, formula_sheet)
-                )
+                (
+                    rendered,
+                    row_count,
+                    truncated,
+                    columns_lost,
+                    uncached,
+                    numeric,
+                ) = self._render_sheet(sheet, formula_sheet)
 
                 if truncated:
                     warnings.append(
@@ -235,6 +266,15 @@ class XlsxExtractor(DocumentExtractor):
                         row_count=row_count,
                     )
                 )
+
+                reconciliation = self._reconcile(numeric, name)
+                if reconciliation:
+                    sections.append(
+                        DocumentSection(
+                            label=f"Arithmetic reconciliation of {name}",
+                            text=reconciliation,
+                        )
+                    )
         finally:
             workbook.close()
             if formula_workbook is not None:
@@ -251,6 +291,25 @@ class XlsxExtractor(DocumentExtractor):
             },
             warnings=tuple(warnings),
         )
+
+    def _reconcile(
+        self, numeric: tuple[tuple[float | None, ...], ...], sheet: str
+    ) -> str:
+        """Arithmetic the tool performs itself, rendered beside the sheet.
+
+        A section rather than a warning, because warnings reach the
+        analyst's screen and the *section text* is what a model reasons
+        over — and the point of computing this is that the model should
+        explain findings rather than invent them.
+
+        Emitted only when a rule fired. An empty section on every clean
+        worksheet would be noise, and :func:`app.reconcile.render`'s own
+        header carries the caveat that matters: silence means no rule
+        fired, not that the sheet is correct.
+        """
+        if not self._reconcile_arithmetic:
+            return ""
+        return render(reconcile(Grid(rows=numeric, sheet=sheet)), sheet=sheet)
 
     def _open_formula_pass(self, openpyxl: Any, path: Path) -> Any:
         """Open a second, un-evaluated view of the same workbook.
@@ -283,7 +342,7 @@ class XlsxExtractor(DocumentExtractor):
 
     def _render_sheet(
         self, sheet: Any, formula_sheet: Any = None
-    ) -> tuple[str, int, bool, bool, list[str]]:
+    ) -> tuple[str, int, bool, bool, list[str], tuple[tuple[float | None, ...], ...]]:
         """Render a worksheet as addressable text.
 
         Returns ``(text, rows_seen, rows_truncated, columns_lost,
@@ -307,6 +366,7 @@ class XlsxExtractor(DocumentExtractor):
         columns_lost = False
         uncached: list[str] = []
         widest = 0
+        numeric: list[tuple[float | None, ...]] = []
 
         value_rows = sheet.iter_rows(values_only=True)
         formula_rows = (
@@ -327,6 +387,12 @@ class XlsxExtractor(DocumentExtractor):
             rows_seen += 1
             if self._max_rows is not None and len(lines) >= self._max_rows:
                 truncated = True
+                # The row still enters the numeric grid. A row cut from
+                # the *text* for length is still a row of the workbook,
+                # and a finding about it names a cell the analyst opens
+                # in Excel — mirroring the cut here would silently leave
+                # part of a cost volume unchecked.
+                numeric.append(tuple(_as_number(value) for value in row))
                 continue
 
             if self._max_columns is not None and len(row) > self._max_columns:
@@ -337,6 +403,7 @@ class XlsxExtractor(DocumentExtractor):
                     columns_lost = True
 
             visible = row[: self._max_columns]
+            numeric.append(tuple(_as_number(value) for value in visible))
             cells: list[str] = []
             for position, value in enumerate(visible):
                 text = _cell_to_text(value)
@@ -373,4 +440,11 @@ class XlsxExtractor(DocumentExtractor):
             )
             lines.insert(0, guide)
 
-        return "\n".join(lines), rows_seen, truncated, columns_lost, uncached
+        return (
+            "\n".join(lines),
+            rows_seen,
+            truncated,
+            columns_lost,
+            uncached,
+            tuple(numeric),
+        )

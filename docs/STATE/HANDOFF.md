@@ -20,11 +20,12 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: c1c43be
-git rev-list --count origin/main          # expect: 155
+git rev-parse origin/main                 # expect: e173b32
+git rev-list --count origin/main          # expect: 156
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
+ls app/reconcile/                         # expect: engine, model, products, totals, tolerance
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -2869,3 +2870,181 @@ reachability test actively lies. One authenticated call from the
 operator's own workstation is the only thing that settles it — and under
 `gateway_client.py:435-444` that call is itself a gated, logged CUI
 egress event, so it is the operator's to make.
+
+---
+
+### 8.1ab Session of 2026-09-22 — the arithmetic layer, and three of my own bugs
+
+Baseline on `main @ e173b32`: **`2304 passed, 0 skipped`**, exit 0.
+After this unit: **`2366 passed, 0 skipped`**, `ruff check .` clean
+whole-tree. Branch `claude/brave-dirac-vbh7nr`, restarted from `main`
+after incident #10.
+
+**`app/reconcile/`** — `model.py` (Grid, Finding, `column_letter`),
+`tolerance.py`, `products.py`, `totals.py`, `engine.py`. Called from
+`XlsxExtractor`, which appends an *Arithmetic reconciliation of
+<sheet>* section beside each worksheet when a rule fires.
+
+#### What it does, and the one thing it refuses to do
+
+Two rules. **Products:** rows where two columns multiply into a third
+— *hours x rate does not equal the extended cost*. **Totals:** columns
+that fail to foot in a row the sheet has already shown is a total row.
+
+**Neither ever asks what a column means.** Contractor headers are a
+swamp — `Rate`, `Hourly Rate`, `Burdened Rate`, `FPR`, or blank with the
+figure merged into a cell above — and a detector that guesses which
+column is the rate will eventually guess wrong and then produce
+*confidently incorrect arithmetic*, which is the failure this whole
+layer exists to prevent. Patterns are discovered from the sheet's own
+numbers: if D is B times C in forty-seven of forty-eight rows, that is
+what the sheet does whatever the headers say, and the forty-eighth is
+the finding. Likewise a total row is identified by **two or more
+columns independently footing to it**, never by the word "TOTAL" —
+which appears as `Total`, `Subtotal`, `Sum`, a bold blank, or nothing,
+and not at all in a proposal written in another language.
+
+Every finding carries the cells it was computed from, the stated and
+implied values, the signed and relative difference, and *how many
+comparable rows the pattern holds in*. The last one matters: 47 of 48
+is a pattern with an exception; 3 of 48 is a coincidence, and an engine
+that dresses the second as the first is worse than none.
+
+#### Three defects of my own, all found by testing rather than review
+
+**1. An arithmetic ramp masqueraded as a total row.** Found by running
+the engine against a *correct* sheet. With `MIN_RUN_LENGTH = 2`, detail
+columns reading `100, 200, 300` beside `1000, 2000, 3000` made the
+third value the sum of the two above it — because that is what a ramp
+does — so two columns "agreed" row 3 was a total row and a third
+column that did not ramp was reported as a discrepancy **in a sheet
+with nothing wrong with it**. Cost spreads are full of ramps:
+escalation, staffing build-up, a straight-line spread across periods.
+Raised to 3, which is the smallest run for which `a + b + c` landing
+on the value beneath it is unlikely to be an accident of sequence.
+**The cost is stated rather than hidden: a block of exactly two detail
+rows above its own subtotal is no longer checked.** A missed finding is
+recoverable; a false one spends the analyst's trust and this package
+has no way to earn it back.
+
+**2. The tight reporting tolerance was dead code.** Found by mutation:
+deleting the reporting filter turned *nothing* red. The first draft
+excluded rows conforming within the loose *discovery* bound from
+reporting at all — and since discovery is fifty times looser, every row
+reaching the reporting check had already failed a stricter test. So the
+tight bound could not fire, and the findings it existed for could never
+be produced. **A $10,000,000 line out by 0.4% is out by $40,000**,
+comfortably inside the discovery bound and nothing like rounding. Both
+bounds now apply to the same rows: such a row votes for the pattern
+*and* is reported.
+
+**3. A threshold added on a wrong diagnosis, then measured and
+removed.** Products looked like the expensive half, so a
+`MIN_PROPOSALS` guard was added requiring three sample rows to
+independently propose a triple. Then it was profiled. **Products took
+0.070 seconds; `find_total_breaks` took 25.0 of 25.1.** The guard bought
+about a tenth of a second and could only ever *suppress* — a pattern
+genuinely holding in the sheet but proposed by only one or two sampled
+rows would have been dropped. Reverted. **The lesson is not "profile
+first", which everyone already says. It is that the docstring written
+for that guard asserted it was "the difference between seconds and
+minutes", and that sentence was false when written.** A justification
+invented alongside a change is not evidence for it.
+
+#### The real bottleneck, and the fix
+
+`_run_above` re-walked the unbroken numeric block above **every** cell:
+quadratic in sheet height. Profiled on one 800-row, 40-column
+worksheet: **24,969,483 value reads, 25.10 seconds** — for one sheet of
+one workbook of a twenty-file submission, where a real cost volume runs
+to thousands of rows.
+
+Rewritten as a single top-down pass carrying each column's block start,
+running sum and length. **Same sheet: 0.017s.** Whole 4.1 MB workbook,
+5 sheets x 3000 rows x 40 columns: **5.81s without reconciliation,
+6.66s with — 0.85s of overhead.**
+
+The semantics are pinned by test, including the odd part: a subtotal is
+a number in its column, so the block continuing past it *includes* it.
+Re-walking produced exactly that, and quietly "improving" it while
+claiming to be a speed-up would have changed results under cover of
+performance work.
+
+#### Wiring, because an engine with no caller is a known defect here
+
+`§6.8` records `app/ai/egress_log.py` sitting in the tree with **no
+caller anywhere in the application** — written, tested, doing nothing.
+A reconciliation engine nobody invokes is that defect with better
+arithmetic. It is emitted as a **section**, not a warning: warnings
+reach the analyst's screen, and the section text is what the model
+reasons over. Computing the arithmetic is pointless if the model still
+guesses at it.
+
+`render()`'s header says the figures were *computed by this tool, not
+inferred by a model*, and — the part that matters — that these are the
+checks that **FIRED**. Silence means no rule fired, not that the sheet
+is correct. A sheet whose totals are unreadable formulas yields nothing
+for the same reason it yields no arithmetic, and an analyst told "no
+discrepancies" would draw the opposite conclusion from the right one.
+
+#### Two joins that were untested until they were tested
+
+`§8.1o`: an unexercised join between two tested halves is untested.
+Both halves of this branch meet here, and both joins were live.
+
+**`None` must never be read as zero.** A formula with no cached result
+(`§8.1aa`) reads `None`. A grid treating that as `0` would report every
+uncached extended cost as a multi-million-dollar discrepancy — turning
+the first defect this branch fixed into a flood of false findings.
+Mutation-tested: 5 red.
+
+**Booleans must never be read as numbers.** `bool` subclasses `int` in
+Python, so a column of `TRUE` flags becomes a column of ones — and
+`x * 1 == x` holds in every row, which would "establish" a
+multiplication with every other column and bury the real findings. The
+trivial-operand guard cannot help, because by then it is a
+legitimate-looking column of `1.0`. **Nothing tested this until a
+mutation survived.**
+
+#### Mutation record
+
+Across four rounds, every mutant red on the final code: `MIN_RUN_LENGTH`
+back to 2 (5 red), `MIN_AGREEING_COLUMNS` to 1 (3), trivial-operand
+guard off (2), `MIN_SUPPORTING_ROWS` to 1 (2), support fraction off (1),
+reporting filter removed from products (13) and totals (6), reporting
+absolute tolerance zeroed (1), `within()` taking min not max (2), dedup
+bypassed (1), dedup keeping the smaller (2), ranking reversed (1), cap
+removed (1), render emitting an empty header (3), grid reading `None`
+as zero (5), engine uncalled (3), numeric grid unpopulated (3),
+booleans admitted (1), `column_letter` backwards (4) and truncated (8),
+gap not resetting the block (2), running sum not accumulating (8),
+`MIN_RUN_LENGTH` bypassed (7), run start pinned to row 1 (1), discovery
+sample cut to one row (1). Control: **80 passed**.
+
+Three mutants survived their first round and each exposed a genuine
+test gap rather than a false alarm — the dedup test used a grid where
+no cell could break both rules, the rounding tests used figures large
+enough that the *relative* bound alone covered them, and every grid had
+its pattern visible in row one.
+
+#### What this does NOT do
+
+**Only internal consistency.** Whether a rate is high *for the market*
+needs a comparison basis this tool does not hold. Operator stated
+2026-09-22 that they have historical actuals and rate data to load;
+**the format is still unstated and is the open question for L2.** Until
+it is loaded the tool must not opine on external reasonableness.
+
+**A number stored as text is not parsed**, deliberately — `2024` in a
+column may be a year, a quantity or a part number, and reading it as an
+operand invents arithmetic the sheet never performed. Those cells go
+unchecked, which the render header's "checks that FIRED" wording
+already covers.
+
+**A sheet with fewer than three numeric columns cannot yield a total
+finding**, because two must foot before a row is believed to be a
+total. Known blind spot, not a claim of correctness.
+
+**Nothing here touches PDFs.** The operator's corpus is `.xlsx` *and*
+`.pdf`, and a cost figure in a PDF table is outside every rule in this
+package.
