@@ -23,8 +23,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 657752ce47658ae8cb07694e4189c52435f59f51
-git rev-list --count origin/main             # expect 146
+git rev-parse origin/main                    # expect f1fc8900d2b1ac9116611099400c0be8c463486c
+git rev-list --count origin/main             # expect 147
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -255,6 +255,8 @@ project workspace UI* — done, merged 2026-09-22 as `5198576`,
 2026-09-22, `§8.1o`. *A desktop icon to stop the app* — done
 2026-09-22, `§8.1p`/`§8.1q`; the product is now **Analyst AI**. *Proving Excel and PDF reach the model through a
 workspace* — done, `§8.1o`; the PDF half had never been tested.
+*Scanned PDFs unreadable* — OCR added 2026-09-22, `§8.1s`; the
+docstring saying it was impossible was wrong, and that is the lesson.
 *Documents truncated on ingest* — every cap removed 2026-09-22,
 `§8.1r`; the 64-column cut was silent and is the reason to read that
 section.

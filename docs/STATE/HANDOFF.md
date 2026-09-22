@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 657752c
-git rev-list --count origin/main          # expect: 146
+git rev-parse origin/main                 # expect: f1fc890
+git rev-list --count origin/main          # expect: 147
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -142,15 +142,15 @@ the ones that produced each value.
 | Fact | Value | Command |
 |---|---|---|
 | Repository | `polittdj/AI-Schedule-Analysis-Solutions` | `git remote -v` |
-| Default branch head | `657752c` | `git rev-parse origin/main` |
-| Commits on `main` | 146 | `git rev-list --count origin/main` |
+| Default branch head | `f1fc890` | `git rev-parse origin/main` |
+| Commits on `main` | 147 | `git rev-list --count origin/main` |
 | Package version | `0.1.0` | `pyproject.toml` |
 | Python package root | `app/` (**not** `src/`) | `ls` |
 | Test root | `tests/` flat + `tests/contracts/` | `pyproject.toml` `testpaths = ["tests"]` |
 | Live JavaScript files | 5 | `ls app/web/static/js/` |
 | Archived JavaScript files | 3 (under `archive/`) | `find archive -name '*.js'` |
 | Remote branches | 9 | `git branch -r` |
-| Highest PR number | 105 (all merged) | `list_pull_requests state=all` |
+| Highest PR number | 106 (all merged) | `list_pull_requests state=all` |
 
 `main @ 5198576` is `feat(projects): project workspace UI, and gate the
 send path on it (#100)`, merged 2026-09-22T02:21:09Z. The commit before
@@ -1846,6 +1846,79 @@ over exact tokens, so an exhibit reading "delayed" is invisible to a
 question about "delay". **This should be the next unit.**
 
 Internal Python docstrings still say "Schedule Forensics" (`§8.1q`).
+
+### 8.1s Session of 2026-09-22 — OCR, and a stated impossibility that was not one
+
+Baseline `2188 passed` at `f1fc890`; after, **`2193 passed`**.
+
+**`pdf.py` said this could not be done.** Its module docstring read:
+*"OCR is deliberately not attempted. Tesseract needs a system install,
+[and this workstation has] no administrator rights (`CLAUDE.md §1`), so
+promising OCR here would produce a feature [that does not work]."*
+
+The reasoning was sound and the conclusion was wrong, because it
+assumed OCR means Tesseract. It does not. `pypdfium2` rasterises a page
+and `rapidocr-onnxruntime` reads it — both ordinary pip wheels, no
+system binary, no installer, no elevation. **Measured before a line was
+written**, on a PDF built from an image of text: `pypdf` returned `''`
+and the OCR path returned the line.
+
+This is worth recording as a pattern, not just a feature. A previous
+session wrote down a real constraint and a conclusion drawn from it,
+and the conclusion outlived the constraint. **A documented
+impossibility is a claim like any other. Falsify it.**
+
+**Everything runs in-process on the CPU.** ONNX models ship inside the
+wheel. A hosted OCR service — Azure Computer Vision, Textract, Cloud
+Vision — would be exactly the export `cui-compliance-constraints §2a`
+forbids, which is why this is not three lines against an API.
+
+#### The part that matters more than the recognition
+
+**OCR output is never presented as the document's own text.** The
+section label is `Page N (OCR — machine transcription)`, a warning
+names every OCR'd page with the mean confidence, and it tells the
+analyst to verify figures against the original.
+
+That is not defensive boilerplate. On this project's own fixture OCR
+read **`CP012` as `CPO12`** — a zero as a letter — at 0.98 confidence.
+A native text layer is what the author wrote; an OCR result is a
+statistical guess about pixels that misreads digits, and a model handed
+one as authoritative will cite a figure nobody wrote *with a page
+number attached*. In a tool sold on auditability that is worse than an
+unreadable page. Both the label and the warning are asserted in tests.
+
+Failure is contained: `_try_ocr` returns None on any exception, so a
+page that was already unreadable stays reported as unreadable rather
+than turning "one page is a photo" into "this PDF could not be opened".
+`PdfExtractor(ocr=False)` restores the old behaviour.
+
+#### Cost, stated because CI pays it
+
+`onnxruntime` and the models are roughly **200 MB installed**, and
+`ci.yml` has no path filters, so every pull request pays that install.
+`app/documents/ocr.py` degrades gracefully when the wheels are absent
+and the tests `importorskip`, so the tree still works without them —
+but they are in `requirements.txt`, because the operator asked for a
+working capability rather than an optional extra.
+
+Falsified by disabling the OCR branch: three tests red.
+
+#### Queued this session and NOT built
+
+* **Export to Excel / Word / PDF with download.** No export layer
+  exists anywhere in `app/` — measured. Its own subsystem.
+* **A model-effort selector.** Requested; not started. **Whether the
+  operator's gateway accepts a reasoning-effort field is unverified
+  and unverifiable from here**, and some OpenAI-compatible endpoints
+  reject unknown JSON fields with a 400, so this must fail safe: omit
+  the field unless explicitly chosen.
+* **Remove "schedule" from the tool.** The operator's answer, finally,
+  to the question five sessions asked — `SYSTEM_PROMPT`
+  (`app/routes/chat.py:58`), the `/chat` empty state and sidebar, and
+  the internal docstrings. Note the tool *does* still have a schedule
+  dashboard at `/`; this is about the general interface not presenting
+  itself as schedule-only.
 
 ### 8.1h Counts in this file are provisional
 
