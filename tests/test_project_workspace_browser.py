@@ -320,3 +320,60 @@ def test_an_unclassified_workspace_shows_no_escalation_note(
     _select_project(page, project_id)
     page.wait_for_selector("#add-document:not([hidden])")
     assert page.is_hidden("#project-note")
+
+
+# ---------------------------------------------------------------------------
+# gateway settings panel — blocking vs advisory
+# ---------------------------------------------------------------------------
+
+
+def _open_settings(page: Page, base_url: str) -> None:
+    page.goto(f"{base_url}/chat")
+    page.wait_for_selector("#open-settings")
+    page.click("#open-settings")
+    page.wait_for_selector("#gateway-select")
+
+
+def test_the_shipped_gateway_is_not_labelled_unusable(page: Page, live_server: str):
+    """The screen must not refuse on the engine's behalf.
+
+    Until 2026-09-22 this option read "… — not usable for cui" and a
+    warning panel below it read "This endpoint cannot receive cui
+    content", about the only gateway in the registry — one that
+    ``resolve_gateway`` accepts the moment the attestation box is
+    ticked. Asserting this from Python would have proved nothing: the
+    route could return the right JSON while the option text was built
+    from a stale field, and the two are indistinguishable without a
+    browser.
+    """
+    _open_settings(page, live_server)
+
+    labels = page.locator("#gateway-select option").all_text_contents()
+    assert any("NASA FAST/LUNA" in text for text in labels)
+    assert not any("not usable" in text for text in labels)
+
+
+def test_paperwork_reads_as_advice_and_blocking_stays_silent(
+    page: Page, live_server: str
+):
+    """Two panels, and only the advisory one appears for this registry.
+
+    ``hidden`` is asserted through the property rather than
+    ``wait_for_selector``, which defaults to ``state="visible"`` and
+    would spend thirty seconds timing out against markup that is
+    behaving exactly as intended — ``NEXT-SESSION-PROMPT.md §1``.
+    """
+    _open_settings(page, live_server)
+    page.select_option("#gateway-select", "nasa-fast-luna")
+
+    advisories = page.locator("#gateway-advisories")
+    page.wait_for_function(
+        "() => !document.getElementById('gateway-advisories').hidden"
+    )
+
+    text = advisories.text_content() or ""
+    assert "Usable." in text
+    assert "ATO reference" in text
+    assert "cannot receive" not in text
+
+    assert page.locator("#gateway-problems").get_attribute("hidden") is not None

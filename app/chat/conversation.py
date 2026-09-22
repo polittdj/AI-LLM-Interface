@@ -263,6 +263,18 @@ class Conversation:
         the workspace is omitted and *said* to be omitted. Every
         truncation here is stated in the text, because a model handed a
         silently trimmed prompt answers as though it saw everything.
+
+        **An empty retrieval is declared too — added 2026-09-22.** The
+        budget-starvation branch below was declared from the start; a
+        provider that returned ``""`` was not, and fell through to
+        nothing at all. That is the same defect wearing different
+        clothes, and it is the likelier one: retrieval is lexical and
+        unstemmed, so a workspace whose exhibit says "delayed" returns
+        nothing for a question asking what "delay" occurred. The analyst
+        selected a workspace, saw it selected, and was answered without
+        it — with no line anywhere saying so. A forensic tool may
+        legitimately fail to find a passage. It may not fail to mention
+        that it found none.
         """
         wire: list[dict[str, str]] = []
 
@@ -278,6 +290,24 @@ class Conversation:
                 if project_context:
                     wire.append(
                         {"role": str(Role.SYSTEM), "content": project_context}
+                    )
+                else:
+                    wire.append(
+                        {
+                            "role": str(Role.SYSTEM),
+                            "content": (
+                                "[This conversation has a project workspace "
+                                "selected, but retrieval matched no passage "
+                                "in it to this message, so no workspace "
+                                "material is shown. This does not mean the "
+                                "workspace is irrelevant — retrieval is "
+                                "lexical and an exhibit phrased differently "
+                                "from the question will not match. Answer "
+                                "only from what is shown, and say that the "
+                                "workspace was not consulted if it would "
+                                "have mattered.]"
+                            ),
+                        }
                     )
             else:
                 wire.append(

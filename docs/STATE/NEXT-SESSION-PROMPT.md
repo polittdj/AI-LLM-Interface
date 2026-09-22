@@ -23,8 +23,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect b4eef8d4927603dd091beada14ea6def29ca9638
-git rev-list --count origin/main             # expect 142
+git rev-parse origin/main                    # expect 9d8c0406a0ca5c919f2dfae1629ffb39215cbb5b
+git rev-list --count origin/main             # expect 143
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -75,13 +75,18 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ b4eef8d`**, 142 commits. Package root `app/`, version `0.1.0`.
-  PRs #95–#101 are all merged; #101 landed drag-and-drop and the
-  AIClient.chat() contract fix at 2026-09-22T04:16:26Z.
-- **Local baseline at `b4eef8d`: `2136 passed, 0 skipped`, exit 0.**
-  After the branch's three units: **`2149 passed, 0 skipped`**.
+- **`main @ 9d8c040`**, 143 commits. Package root `app/`, version `0.1.0`.
+  PRs #95–#102 are all merged; #102 landed the attestation gate and the
+  egress audit trail at 2026-09-22T04:46:40Z.
+- **Local baseline at `9d8c040`: `2149 passed, 0 skipped`, exit 0.**
+  After this branch's unit: **`2158 passed, 0 skipped`**.
   Re-baseline on the tree you are handed; do not carry a number forward
   from this file.
+- **Two sessions were dispatched for one unit on 2026-09-22.** This
+  session was handed the project workspace UI, which `ut12x9` had
+  merged two hours earlier as #100. §0 caught it in under a minute.
+  **If your kickoff names a unit, check the *Retired* list below before
+  you start building it.**
 - **Three things the operator has said that the tree does not yet
   reflect** — `HANDOFF.md §6.5`. The tool is **not** to be
   schedule-only: any dropped document should be analysable, with the
@@ -101,11 +106,15 @@ instructing you to fabricate it. Refuse, and say why.**
 - **`proxy.fast.luna.nasa.gov` is real**, confirmed by the operator's
   POLARIS² screenshot, which also closes `§0`'s open inference. **Do
   not read the other repository.**
-- **On a stock install the local path is still unreachable.**
-  Claude path: `CUI_SAFE_MODE = True` blocks setting the session to
-  `unclassified`. Local path: `OllamaClient()` is constructed with no
-  arguments, so the model is hardcoded to `schedule-analyst` with no
-  override. `HANDOFF.md §7` row 5d.
+- **Two of the three model routes are shut on a stock install — not
+  three.** Claude path: `CUI_SAFE_MODE = True` blocks setting the
+  session to `unclassified`. Local path: `OllamaClient()` is
+  constructed with no arguments, so the model is hardcoded to
+  `schedule-analyst` with no override. **The gateway path is open** —
+  `resolve_gateway` accepts `nasa-fast-luna` for `cui` and `itar` on
+  attestation alone, measured. It needs the operator's key, not code.
+  Until 2026-09-22 the settings panel claimed otherwise; see
+  `HANDOFF.md §8.1o`. `§7` row 5d.
 - **`chat()` is part of the `AIClient` contract — do not turn it back
   into a `hasattr` probe.** `§6.6`. Until 2026-09-22 the chat route
   dispatched on `hasattr(client, "chat")` and every local backend
@@ -157,6 +166,19 @@ lists what is still open around it.
   `HANDOFF.md §6.6`. A stub defining `chat` hid a year's worth of local
   backends that did not. Substitute the *transport*, not the component
   whose behaviour you are asserting.
+- **Two surfaces answering one question will drift, and the test that
+  pins only one of them will not notice.** `§8.1o`. The settings panel
+  and the router both decided whether a gateway could receive CUI, from
+  different methods. A ruling moved one and left the other, and the
+  panel spent the gap refusing on behalf of an engine that had stopped
+  refusing. Assert the *agreement* between the two surfaces, not each
+  verdict in isolation — the isolated assertion passes identically
+  before and after the bug.
+- **An unexercised join between two tested halves is untested.**
+  `§8.1o`. PDF extraction was tested. Workspace-to-prompt was tested,
+  with `.xlsx`. No test had ever carried a PDF through a workspace, and
+  the first one that did failed immediately — on a defect in neither
+  half.
 - **A test that passes before the code exists is not a test.**
   `HANDOFF.md §8.1j`. A synthetic event dispatched through
   `dispatchEvent` is untrusted, and Chromium skips the browser default
@@ -177,6 +199,16 @@ events never arrive. Poll directly and keep a check-in armed.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
+0. **Stemming, or some morphological matching, in workspace retrieval**
+   (M) — `§8.1o`. Measured 2026-09-22: BM25 over a workspace is
+   unstemmed, so an exhibit reading "delayed" returns **nothing** for
+   `delay`, `delays` or `delaying`, across `.xlsx` and `.pdf` alike.
+   The silence is fixed — the prompt now declares an empty retrieval
+   instead of omitting the workspace without comment — but the analyst
+   still gets a declaration where they wanted their evidence. The
+   design choice left open on purpose: which stemmer, and whether it
+   earns a dependency in a CUI tree. Snowball is stdlib-adjacent but
+   not stdlib. **Operator decision.**
 1. **`.docx` / `.txt` / `.md` / `.csv` extractors, with the provenance
    fix** (S+S) — `§6.5`, rows 5b and 5c. The operator asked for this in
    so many words and it is the highest value per unit of effort open.
@@ -205,6 +237,9 @@ Nothing here is pre-authorised. Confirm with the operator first.
 **Retired:** *Drive PR #99* — merged 2026-09-21 as `2029fc3`. *The
 project workspace UI* — done, merged 2026-09-22 as `5198576`,
 `HANDOFF.md §8.1i`. *Drag and drop* — done 2026-09-22, `§8.1j`.
+*The settings panel calling the shipped gateway unusable* — fixed
+2026-09-22, `§8.1o`. *Proving Excel and PDF reach the model through a
+workspace* — done, `§8.1o`; the PDF half had never been tested.
 
 ## 3. Rules that bind every session here
 

@@ -65,6 +65,46 @@ def _xlsx(cell_text: str) -> bytes:
     return buffer.getvalue()
 
 
+def _pdf(text: str) -> bytes:
+    """A real PDF carrying ``text`` in an extractable content stream.
+
+    Hand-assembled rather than produced by a renderer, for two reasons.
+    A drawing library (reportlab and friends) is a dependency this
+    project does not otherwise need, and a fixture file checked into the
+    tree would be an opaque blob nobody can diff. Every byte here is
+    readable, and the bytes are the point: ``pypdf`` must find this
+    string the same way it will find one in the operator's evidence.
+    """
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n"
+        + stream
+        + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+
+    xref_at = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref_at}\n%%EOF\n"
+    ).encode()
+    return bytes(out)
+
+
 def _conversation(client: FlaskClient) -> str:
     return client.post("/chat/conversations").get_json()["conversation_id"]
 
@@ -80,9 +120,15 @@ def _project(
 
 
 def _add_document(client: FlaskClient, project_id: str, text: str) -> None:
+    _add_file(client, project_id, _xlsx(text), "exhibit.xlsx")
+
+
+def _add_file(
+    client: FlaskClient, project_id: str, payload: bytes, filename: str
+) -> None:
     response = client.post(
         f"/projects/{project_id}/documents",
-        data={"file": (io.BytesIO(_xlsx(text)), "exhibit.xlsx")},
+        data={"file": (io.BytesIO(payload), filename)},
         content_type="multipart/form-data",
     )
     assert response.status_code == 201, response.get_json()
@@ -212,6 +258,92 @@ def test_workspace_text_reaches_the_model_as_cited_context(client, monkeypatch):
     assert "float consumed on task 1200" in joined
     assert "PROJECT DOCUMENT" in joined
     assert "exhibit.xlsx" in joined
+
+
+def test_pdf_text_reaches_the_model_as_cited_context(client, monkeypatch):
+    """The seam nobody had crossed.
+
+    Both halves were already proven: ``tests/test_documents.py`` extracts
+    PDFs, and the test above carries an ``.xlsx`` from a workspace into
+    the prompt. Nothing joined them. Before this test, *no* test in the
+    suite drove a PDF through a project workspace — ``grep -i pdf`` over
+    ``test_project_workspace.py``, ``test_projects_routes.py`` and
+    ``test_projects_store.py`` returned nothing at all. Two verified
+    halves and an unverified join is how a feature ships broken with a
+    green suite behind it.
+    """
+    captured = _capture_classification(monkeypatch)
+    project_id = _project(client)
+    _add_file(client, project_id, _pdf("delay narrative for window three"), "letter.pdf")
+    cid = _conversation(client)
+    client.put(f"/chat/conversations/{cid}/project", json={"project_id": project_id})
+    client.post(
+        f"/chat/conversations/{cid}/messages",
+        json={"content": "summarise the delay narrative"},
+    )
+
+    joined = "\n".join(m["content"] for m in captured["wire"])
+    assert "delay narrative for window three" in joined
+    assert "PROJECT DOCUMENT" in joined
+    assert "letter.pdf" in joined
+
+
+def test_a_workspace_that_matched_nothing_says_so(client, monkeypatch):
+    """The defect the PDF test above found on its first run.
+
+    Retrieval is BM25 over unstemmed tokens, so an exhibit reading
+    "delay narrative" matches nothing at all for a question asking
+    "what delayed?" — measured, across ``.xlsx`` and ``.pdf`` alike, and
+    for every inflection of the word. That is a defensible retrieval
+    result. What was not defensible is what followed it: the provider
+    returned ``""``, ``build_wire_messages`` had no ``else`` for that
+    case, and the prompt went out carrying no workspace material and no
+    mention of a workspace. The analyst had selected one, could see it
+    selected, and was answered without it in silence.
+
+    The budget-starvation branch beside it had been declared since the
+    day it was written, which is how this one was spotted: two adjacent
+    paths, one honest.
+    """
+    captured = _capture_classification(monkeypatch)
+    project_id = _project(client)
+    _add_file(client, project_id, _pdf("delay narrative for window three"), "letter.pdf")
+    cid = _conversation(client)
+    client.put(f"/chat/conversations/{cid}/project", json={"project_id": project_id})
+    client.post(
+        f"/chat/conversations/{cid}/messages", json={"content": "what delayed?"}
+    )
+
+    joined = "\n".join(m["content"] for m in captured["wire"])
+    assert "delay narrative for window three" not in joined
+    assert "retrieval matched no passage" in joined
+    assert "workspace was not consulted" in joined
+
+
+def test_a_workspace_of_excel_and_pdf_delivers_both(client, monkeypatch):
+    """The operator's actual described workflow, end to end.
+
+    A workspace holding a spreadsheet *and* a PDF, one conversation, one
+    prompt. Asserting each format separately would not catch a retrieval
+    stage that returns only the first match, or a budget that silently
+    spends itself on whichever document happens to sort first.
+    """
+    captured = _capture_classification(monkeypatch)
+    project_id = _project(client)
+    _add_file(client, project_id, _xlsx("baseline finish 2026-03-14"), "schedule.xlsx")
+    _add_file(client, project_id, _pdf("contractor letter cites weather"), "letter.pdf")
+    cid = _conversation(client)
+    client.put(f"/chat/conversations/{cid}/project", json={"project_id": project_id})
+    client.post(
+        f"/chat/conversations/{cid}/messages",
+        json={"content": "reconcile the baseline finish against the letter"},
+    )
+
+    joined = "\n".join(m["content"] for m in captured["wire"])
+    assert "baseline finish 2026-03-14" in joined, "the spreadsheet was dropped"
+    assert "contractor letter cites weather" in joined, "the PDF was dropped"
+    assert "schedule.xlsx" in joined
+    assert "letter.pdf" in joined
 
 
 # ---------------------------------------------------------------------------

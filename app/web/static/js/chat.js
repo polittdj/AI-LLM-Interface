@@ -66,6 +66,7 @@
     classification: $("classification-select"),
     gateway: $("gateway-select"),
     problems: $("gateway-problems"),
+    advisories: $("gateway-advisories"),
     model: $("model-select"),
     attested: $("attested"),
     apiKey: $("api-key"),
@@ -779,6 +780,12 @@
     const selected = (state.gateways || []).find(
       (candidate) => candidate.id === state.selected_gateway_id
     );
+    // Two tiers, and the difference is the whole point. `problems` are
+    // the registry's own blocking evidence — no attestation overrides
+    // them. `advisories` are missing paperwork: they weaken the audit
+    // position and do not gate the endpoint. Rendering the second as
+    // the first is what made the panel claim the only shipped gateway
+    // could not receive CUI while the router resolved it happily.
     if (selected && selected.problems.length) {
       el.problems.hidden = false;
       el.problems.textContent =
@@ -787,6 +794,17 @@
     } else {
       el.problems.hidden = true;
       el.problems.textContent = "";
+    }
+
+    if (selected && (selected.advisories || []).length) {
+      el.advisories.hidden = false;
+      el.advisories.textContent =
+        "Usable. Recording this paperwork would strengthen the audit " +
+        "trail; it is not required to send:\n• " +
+        selected.advisories.join("\n• ");
+    } else {
+      el.advisories.hidden = true;
+      el.advisories.textContent = "";
     }
 
     el.attested.checked = state.operator_attested;
