@@ -213,7 +213,17 @@ Nothing here is pre-authorised. Confirm with the operator first.
    export to Excel / Word / PDF with download — **no export layer
    exists in `app/` at all**, measured; the archived build had one and
    this one never did.
-1. **Whether to wire persistent credential storage** (S, OPERATOR
+1. **Whole-document analysis that is not retrieval** (L) — `§8.1x`,
+   and now the operator's blocking problem rather than a nicety. Their
+   real questions are cross-document reconciliation over a ten-file
+   cost submission; BM25 over six passages cannot answer "do these
+   files contradict each other" because a contradiction shares no
+   vocabulary with the question. Needs a map-reduce pass: structure
+   each document within budget, then reason over the summaries.
+   **Pair it with the export layer** (old item 3) — neither is worth
+   much alone, and the operator asked for a Word document the
+   application has no code to produce.
+2. **Whether to wire persistent credential storage** (S, OPERATOR
    DECISION) — `§8.1w`. `KeyringCredentialStore` is written and
    reachable from nothing; in-memory is a documented posture, not an
    accident. **Live hazard:** `scripts/Start-AnalystAI.ps1:102-107`
@@ -221,7 +231,7 @@ Nothing here is pre-authorised. Confirm with the operator first.
    failure, so adding `keyring` there can brick startup for an operator
    who never opted in. Any wiring must make the dependency optional at
    startup. Do not ship this without the operator saying so.
-2. **Stemming, or some morphological matching, in workspace retrieval**
+3. **Stemming, or some morphological matching, in workspace retrieval**
    (M) — `§8.1o`, and **now load-bearing rather than a quality nit**.
    Every extraction cap and both prompt budgets were uncapped on
    2026-09-22 (`§8.1r`), so the whole document is stored — and for a
@@ -270,7 +280,9 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *The egress banner claiming CUI was leaving when no
+**Retired:** *Zip archive ingest* — added 2026-09-22, `§8.1x`; read it
+for the two fixtures that were wrong before you write any test that
+patches a zip by signature search. *The egress banner claiming CUI was leaving when no
 credential was loaded* — fixed 2026-09-22, `§8.1w`; the banner reads
 `credential_present` rather than computing a verdict, and the reason it
 must not compute one is the most reusable thing in that section.

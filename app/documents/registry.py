@@ -29,6 +29,7 @@ from app.documents.pptx import PptxExtractor
 from app.documents.schedule_xml import ScheduleXmlExtractor
 from app.documents.xer import XerExtractor
 from app.documents.xlsx import XlsxExtractor
+from app.documents.zip_archive import ZipExtractor
 
 #: Extensions handled by a different subsystem, with where to go instead.
 HANDLED_ELSEWHERE: dict[str, str] = {
@@ -52,6 +53,12 @@ def default_extractors() -> tuple[DocumentExtractor, ...]:
         PptxExtractor(),
         XerExtractor(),
         ScheduleXmlExtractor(),
+        # Last, and a container rather than a format: it dispatches its
+        # members back through this same registry. Registration order
+        # does not matter for dispatch (one extension, one extractor)
+        # but it reads correctly here — everything above reads bytes,
+        # this one reads an envelope.
+        ZipExtractor(),
     )
 
 

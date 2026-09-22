@@ -2397,3 +2397,92 @@ cannot send that by accident). **A discriminator the operator can
 settle from memory:** `ConversationStore` is the same process-lifetime
 singleton, so if the conversation rail was still populated at 08:14:39,
 no restart occurred and the cause is something else.
+
+---
+
+### 8.1x Session of 2026-09-22 — zip archives, and two fixtures that were wrong
+
+Baseline on `main @ fb63f4e`: **`2223 passed, 0 skipped`**. After:
+**`2243 passed, 0 skipped`**, `ruff` clean whole-tree.
+
+`app/documents/zip_archive.py` opens an archive and dispatches each
+member back through the registry, merging sections under labels that
+keep the member's own path so a citation still names a file the analyst
+can open. Registered in `default_extractors()`; the template's
+**hardcoded** accept list was updated with it (a test pins the two must
+agree).
+
+#### What the bounds are actually for
+
+An archive is the one upload whose bytes on disk say nothing about the
+work they imply. Three refusals, none of them a truncation: total
+uncompressed (1 GiB), per member (256 MiB), member count (512).
+Nested archives are not recursed into. Encrypted members are named,
+not crashed on.
+
+**Zip Slip is structurally impossible rather than defended against.**
+Each member is written to a *generated* scratch filename and only its
+extension comes from the archive, so a member called
+`../../etc/passwd.xlsx` has nowhere to go. Such a name is still refused
+and reported, because an archive carrying one is worth knowing about,
+and a test asserts nothing lands outside the scratch directory.
+
+#### Two fixtures that were wrong, and what they taught
+
+**An `.xlsx` is itself a zip.** The encrypted-member fixture patched
+the general-purpose bit flag at `find(b"PK\x03\x04") + 6` — and found
+the *inner* workbook's local header, not the outer archive's. The
+fixture now uses a non-zip payload and asserts `count(signature) == 1`
+before patching. Any test that patches a zip by signature search is
+unsound the moment a member is an Office file.
+
+**Python's `zipfile` will not over-serve, and that changed the design
+story.** The bomb test was written on the premise that a central
+directory *under*-declaring a member's size is what the bounded read
+defends against. Measured: forging both size fields to claim one byte
+for an 8 MB member makes `zipfile` cap its own read at the declared
+length and raise `BadZipFile` on the CRC. The bound is never reached.
+So the under-declaring case is a *read error to be named*, and the
+bounded read's real job is the **honest** bomb — 8 MB of zeros
+truthfully declared, deflating to a few kilobytes. Both are now tested
+separately and the module docstring says which is which. **The first
+draft asserted the wrong mechanism and passed anyway**, which is the
+third time in two days that a premise survived until it was
+mutation-tested.
+
+Five mutations run, all red: bounded read removed, traversal check
+weakened, nested guard removed, encrypted check removed, both
+pre-checks removed. The traversal mutation leaves three of five
+parametrised cases green — correctly, because absolute paths are caught
+by a different branch.
+
+#### What this does NOT fix, and it is the operator's actual problem
+
+**A zip of twenty files is still twenty files.** Ingest was never the
+bottleneck. On 2026-09-22 the operator attached their twenty-file
+Dynetics/Leidos descope submission and the assembled prompt measured
+**173,339,309 characters** — refused locally by
+`REQUEST_SANITY_LIMIT_BYTES`, nothing transmitted. Roughly two hundred
+times what a 200K-token context holds (*estimate: ~4 chars/token; this
+tool cannot measure the gateway's real ceiling*).
+
+This change makes that wall **easier to reach by accident**, which is
+why the uncompressed bound is a refusal and not a truncation. It is a
+convenience for getting files in, and it is not progress on the
+analysis those files need. The three real gaps, unchanged:
+
+1. **Attachments are sent whole** (`DEFAULT_ATTACHMENT_BUDGET_CHARS =
+   None`). The workspace is the retrieved path; using both sends
+   everything.
+2. **Retrieval returns six passages** (`DEFAULT_RETRIEVAL_LIMIT = 6`,
+   `app/projects/retrieval.py:45`), selected by BM25 against the
+   question's own words. The operator's questions — *are there
+   internal disconnects*, *is any element of cost missing* — are
+   cross-document reconciliation. A contradiction between two
+   workbooks shares no vocabulary with the word "contradiction", and
+   absence has no text to match. **No retrieval tuning fixes this
+   class of question.** It needs a map-reduce pass: structure each
+   document within budget, then reason over the structured summaries.
+3. **There is no export layer.** Measured: no `app/export`, no
+   `python-docx`, no `reportlab`. The operator asked for a downloadable
+   Word document and the application cannot produce one.
