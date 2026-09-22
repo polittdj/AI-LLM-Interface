@@ -23,8 +23,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 20062f0 (149) or later
-git rev-list --count origin/main             # expect 149+
+git rev-parse origin/main                    # expect d57552a (154) or later
+git rev-list --count origin/main             # expect 154+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files

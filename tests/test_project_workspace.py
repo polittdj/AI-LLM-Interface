@@ -654,15 +654,15 @@ def test_an_impossible_prompt_is_refused_before_anything_is_transmitted(client):
     from app.routes import chat as chat_route
 
     cid = _conversation(client)
-    original = chat_route.REQUEST_SANITY_LIMIT_BYTES
-    chat_route.REQUEST_SANITY_LIMIT_BYTES = 500
+    original = chat_route.REQUEST_SANITY_LIMIT_CHARS
+    chat_route.REQUEST_SANITY_LIMIT_CHARS = 500
     try:
         response = client.post(
             f"/chat/conversations/{cid}/messages",
             json={"content": "deep dive these documents " + ("x" * 2_000)},
         )
     finally:
-        chat_route.REQUEST_SANITY_LIMIT_BYTES = original
+        chat_route.REQUEST_SANITY_LIMIT_CHARS = original
 
     assert response.status_code == 413
     body = response.get_json()
@@ -691,14 +691,14 @@ def test_the_guard_can_be_switched_off_entirely(client, monkeypatch):
 
     _capture_classification(monkeypatch)
     cid = _conversation(client)
-    original = chat_route.REQUEST_SANITY_LIMIT_BYTES
-    chat_route.REQUEST_SANITY_LIMIT_BYTES = 0
+    original = chat_route.REQUEST_SANITY_LIMIT_CHARS
+    chat_route.REQUEST_SANITY_LIMIT_CHARS = 0
     try:
         response = client.post(
             f"/chat/conversations/{cid}/messages",
             json={"content": "x" * 50_000},
         )
     finally:
-        chat_route.REQUEST_SANITY_LIMIT_BYTES = original
+        chat_route.REQUEST_SANITY_LIMIT_CHARS = original
 
     assert response.status_code == 200

@@ -369,8 +369,50 @@ def _sse(event: str, payload: dict[str, object]) -> str:
 
 
 
-REQUEST_SANITY_LIMIT_BYTES = int(
-    os.environ.get("REQUEST_SANITY_LIMIT_BYTES", 8 * 1024 * 1024)
+GATEWAY_CONTEXT_TOKENS = int(os.environ.get("GATEWAY_CONTEXT_TOKENS", 1_000_000))
+"""Tokens the accredited gateway is stated to accept. **Operator-supplied.**
+
+Confirmed by the operator on 2026-09-22 as "1 million per session".
+**Whether that is a context window per request or a usage quota across
+the whole session is unresolved**, and this tool cannot resolve it from
+here: it has no key, no endpoint reachable from the build container,
+and no documented limits API. The conservative reading is taken —
+treated as a per-request ceiling *and* assumed to be spendable — so
+nothing here relies on the generous one being true.
+
+Overridable so an operator who learns the real figure can set it
+without a code change.
+"""
+
+CHARS_PER_TOKEN_ESTIMATE = 4
+"""Characters per token. **An estimate, and an optimistic one.**
+
+Four characters per token is the common rule of thumb for English
+prose. The material this tool carries is not English prose: cost
+workbooks, schedule exports and tabular PDFs are dense in digits,
+identifiers and punctuation, all of which tokenize *worse* than four
+characters each — frequently two or three. So a prompt sitting just
+under the derived bound may still exceed the model's real window.
+
+**This number is never presented to the analyst as a measurement.**
+Every message deriving from it says it is an estimate. No primary
+source is cited because none was verified; the endpoint's own
+tokenizer is the only authority and it is not reachable from here.
+"""
+
+
+def _sanity_limit_default() -> int:
+    """Characters the derived backstop allows, before any override."""
+    return GATEWAY_CONTEXT_TOKENS * CHARS_PER_TOKEN_ESTIMATE
+
+
+REQUEST_SANITY_LIMIT_CHARS = int(
+    os.environ.get(
+        "REQUEST_SANITY_LIMIT_CHARS",
+        # Deprecated spelling, honoured so an operator's existing
+        # configuration keeps working. It was never bytes.
+        os.environ.get("REQUEST_SANITY_LIMIT_BYTES", _sanity_limit_default()),
+    )
 )
 """Largest prompt this tool will attempt to transmit. 0 disables the check.
 
@@ -389,10 +431,38 @@ and the same model answered ``200`` with a 72 KB reply, so nothing was
 wrong but the size.
 
 Nine seconds and 348 MB of CUI crossing the wire to learn something
-this process could have said instantly is the defect. The bound is
-deliberately generous — no model's context window is close to 8 MB of
-text — so it catches the impossible without pretending to know the
-endpoint's real limit, which this tool cannot know and does not guess.
+this process could have said instantly is the defect.
+
+**Two things about this bound were wrong until 2026-09-22, and both
+were wrong in the direction that let CUI leave the machine.**
+
+*It sat above the ceiling it was meant to sit beneath.* The former
+default of 8 MiB is roughly **2.1 million tokens** at the estimate
+above — about **twice** what the operator has since confirmed the
+gateway accepts. A backstop calibrated to catch "no model could
+possibly take this" was calibrated to twice what this model takes, so
+a prompt between one and two million tokens passed the local check and
+was refused on the wire, which is the exact nine-second failure the
+paragraph above exists to prevent. It is now *derived* from the stated
+ceiling rather than guessed, so correcting the ceiling corrects the
+bound.
+
+*It measured characters and called them bytes.* ``len()`` on a Python
+``str`` counts code points; the old constant's name, and the ``MB``
+figure its refusal printed, both claimed bytes. For ASCII the two
+coincide and the error is invisible. For a document carrying accented
+names, ``€``, or any CJK text, one character is two to four UTF-8
+bytes, so the analyst was shown a size that was wrong by up to 4× —
+in an application whose entire claim is that its figures are
+auditable. The constant is now named for what it measures. The
+``REQUEST_SANITY_LIMIT_BYTES`` environment variable is still read, so
+an operator's existing configuration is not silently ignored.
+
+**What this bound is not:** it is not a promise. A request under it may
+still be refused by the endpoint, because the character-to-token ratio
+is an estimate and the endpoint's tokenizer is the authority. The
+bound catches the impossible; it does not certify the possible, and no
+message derived from it says otherwise.
 """
 
 
@@ -405,29 +475,49 @@ def _refuse_if_impossible(
     413 of our own, named as local, so it is never confused with the
     gateway's — an analyst reading "413" needs to know whether their
     material left the machine, and here it did not.
+
+    **Everything this refusal says about tokens is hedged, and that is
+    deliberate.** The size is measured and stated exactly. The token
+    figure derived from it is an estimate and is labelled one every
+    time it appears. A refusal that states an estimate as a measurement
+    teaches the analyst to distrust the measurements too.
     """
-    if REQUEST_SANITY_LIMIT_BYTES <= 0:
+    if REQUEST_SANITY_LIMIT_CHARS <= 0:
         return None
 
     size = sum(len(message.get("content", "")) for message in wire)
-    if size <= REQUEST_SANITY_LIMIT_BYTES:
+    if size <= REQUEST_SANITY_LIMIT_CHARS:
         return None
 
+    estimated_tokens = size // CHARS_PER_TOKEN_ESTIMATE
     return (
         jsonify(
             {
                 "error": "request_too_large",
                 "message": (
-                    f"This request assembles to {size:,} characters "
-                    f"(~{size // (1024 * 1024)} MB), which no model can "
-                    f"accept. Nothing was transmitted — your material did "
-                    f"not leave this machine. Detach some documents, or "
-                    f"put them in a project workspace, which searches the "
-                    f"documents and sends only the passages bearing on "
-                    f"your question instead of all of them."
+                    f"This request assembles to {size:,} characters. "
+                    f"At an estimated {CHARS_PER_TOKEN_ESTIMATE} characters "
+                    f"per token that is roughly {estimated_tokens:,} tokens, "
+                    f"against a stated gateway capacity of "
+                    f"{GATEWAY_CONTEXT_TOKENS:,}. The token figure is an "
+                    f"estimate, not a measurement — tables and cost data "
+                    f"tokenize worse than prose, so the real count is "
+                    f"likely higher. Nothing was transmitted — your "
+                    f"material did not leave this machine. Detach some "
+                    f"documents, or put them in a project workspace, which "
+                    f"searches the documents and sends only the passages "
+                    f"bearing on your question instead of all of them."
                 ),
+                "assembled_chars": size,
+                "limit_chars": REQUEST_SANITY_LIMIT_CHARS,
+                "estimated_tokens": estimated_tokens,
+                "estimated_tokens_is_an_estimate": True,
+                "gateway_context_tokens": GATEWAY_CONTEXT_TOKENS,
+                # Deprecated spellings. They were never bytes; kept so a
+                # reader of an older log or an older client is not told
+                # the field vanished.
                 "assembled_bytes": size,
-                "limit_bytes": REQUEST_SANITY_LIMIT_BYTES,
+                "limit_bytes": REQUEST_SANITY_LIMIT_CHARS,
             }
         ),
         413,
