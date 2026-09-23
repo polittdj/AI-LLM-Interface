@@ -23,7 +23,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, request
 
 from app.config import Config
-from app.documents.base import UnsupportedDocumentError
+from app.documents.base import DocumentError, UnsupportedDocumentError
 from app.projects.store import ProjectStore
 
 projects_bp = Blueprint("projects", __name__)
@@ -132,6 +132,14 @@ def add_document(project_id: str) -> tuple[Response, int]:
         # catching only ValueError here turned that good message into a
         # 500 and told the analyst nothing.
         return _error("unsupported", str(exc), 400)
+    except DocumentError as exc:
+        # A supported format that will not read — a corrupt PDF, a
+        # workbook that is not one. The same gap as the clause above, one
+        # class over: MalformedDocumentError is not a ValueError either,
+        # so this fell through to a bare 500 and the extractor's message,
+        # naming the file, never reached the analyst. Found by review,
+        # 2026-09-23; 422 matches routes/chat.py.
+        return _error("extraction_failed", str(exc), 422)
     except ValueError as exc:
         return _error("bad_request", str(exc), 400)
     return jsonify(document.summary()), 201

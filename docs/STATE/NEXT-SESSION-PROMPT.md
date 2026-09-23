@@ -8,7 +8,8 @@
 > `main @ 5198576`, in the drag-and-drop commit; refreshed 2026-09-23
 > against `main @ 04dc28a` (159), in the chat-copy commit; refreshed
 > again the same day against `main @ fab78eb` (160), in the incident-#14
-> commit.**
+> commit; refreshed again the same day against `main @ 3550fee` (161),
+> in the cached-blank-formula commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -26,8 +27,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect fab78eb (160) or later
-git rev-list --count origin/main             # expect 160+
+git rev-parse origin/main                    # expect 3550fee (161) or later
+git rev-list --count origin/main             # expect 161+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -79,12 +80,12 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ fab78eb`**, 160 commits. Package root `app/`, version `0.1.0`.
-  PRs #95–#119 are all merged. #119 (the Analyst AI chat copy) was
-  impulse-merge incident #14, three seconds on the API clock,
+- **`main @ 3550fee`**, 161 commits. Package root `app/`, version `0.1.0`.
+  PRs #95–#120 are all merged. #120 (the incident-#14 record) was
+  impulse-merge incident #15, five seconds on the API clock,
   `CLAUDE.md §7`.
-- **Local baseline at `fab78eb`: `2441 passed`, exit 0.** This branch
-  changed documentation only.
+- **Local baseline at `3550fee`: `2441 passed`, exit 0.** This branch
+  adds tests; see `HANDOFF.md §8.1ag` for the count after it.
   Re-baseline on the tree you are handed; do not carry a number forward
   from this file.
 - **Two sessions were dispatched for one unit on 2026-09-22.** This
@@ -244,6 +245,14 @@ Nothing here is pre-authorised. Confirm with the operator first.
    model opinion, and the opinion layer gets no citation privileges**
    (operator ruling; not built, needs the authority text from the
    operator).
+0a. **Fake cached zeros** (M) — `§8.1ag` *Still open*. XlsxWriter,
+   POI SXSSF and LibreOffice in manual mode store `0` for formulas they
+   never computed, and this tool reads each as a real zero, silently —
+   the largest remaining hazard to cross-document analysis. The
+   `calculation_distrust` flags in `app/documents/xlsx_cache.py` would
+   identify most such workbooks; a workbook-level warning is the unit.
+   **Operator decision alongside it:** `pyproject.toml` says Python
+   `>=3.13`, which pins OCR to the older PP-OCRv3 engine; 3.12 gets v4.
 1. **The former queue item, now superseded in framing** (L) —
    in their order: (a) ~~remove "schedule" from the general
    interface~~ — **done 2026-09-23, `HANDOFF.md §8.1ae`**. (b) a
@@ -326,7 +335,14 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *Schedule framing on the general interface, and the two
+**Retired:** *Workbook blanks reported as missing, scratch file names in
+every diagnostic, and an OCR confidence nothing explained* — fixed
+2026-09-23, `§8.1ag`; **read it before touching
+`app/documents/xlsx_cache.py`**: its rule is the third draft, the first
+two were each broken by evidence, and a cell is cleared only when two
+independent readings of the file agree on its formula. It also closed a
+pre-existing loss of every cell but A1 on workbooks whose `<dimension>`
+lies (excelize). *Schedule framing on the general interface, and the two
 provenance promises it carried* — done 2026-09-23, `§8.1ae`; read it
 before changing any copy that tells the analyst or the model what was
 computed, and for the shared label that was the wrong one on the first

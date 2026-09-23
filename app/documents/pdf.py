@@ -28,6 +28,7 @@ document's classification; per §2d this module logs nothing.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -209,7 +210,7 @@ class PdfExtractor(DocumentExtractor):
                 f"{type(exc).__name__}."
             ) from exc
 
-        from app.documents.ocr import ocr_available
+        from app.documents.ocr import engine_version, ocr_available, older_engine_note
 
         sections: list[DocumentSection] = []
         empty_pages = 0
@@ -274,6 +275,9 @@ class PdfExtractor(DocumentExtractor):
                 if ocr_confidences
                 else ""
             )
+            engine_note = older_engine_note(
+                engine_version(), sys.version_info[:2]
+            )
             warnings.append(
                 f"{len(ocr_pages)} page(s) of {path.name} carried no text "
                 f"layer and were read by OCR{average}: "
@@ -281,6 +285,7 @@ class PdfExtractor(DocumentExtractor):
                 f"OCR output is a machine transcription, not the document's "
                 f"own text — it misreads digits and punctuation. Verify any "
                 f"figure taken from those pages against the original."
+                + (f" {engine_note}" if engine_note else "")
             )
 
         # Three outcomes, and conflating them was a defect of its own.
@@ -338,6 +343,7 @@ class PdfExtractor(DocumentExtractor):
                     if engine_missing
                     else ("disabled" if not self._ocr else "available")
                 ),
+                "ocr_engine_version": engine_version() or "absent",
             },
             warnings=tuple(warnings),
         )

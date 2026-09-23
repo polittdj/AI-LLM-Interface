@@ -317,13 +317,16 @@ def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment,
     extraction cannot leave a CUI file behind on disk.
     """
     payload = upload.read()
-    filename = Path(upload.filename or "upload").name
+    # ``or "upload"`` twice: a part named "." or "/" is truthy but has an
+    # empty basename, and an empty display name would leave the scratch
+    # name in every message about the file (review, 2026-09-23).
+    filename = Path(upload.filename or "upload").name or "upload"
     scratch_dir.mkdir(parents=True, exist_ok=True)
     scratch = scratch_dir / f"{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
 
     try:
         scratch.write_bytes(payload)
-        document = default_registry().extract(scratch)
+        document = default_registry().extract(scratch, display_name=filename)
     finally:
         scratch.unlink(missing_ok=True)
 
