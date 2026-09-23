@@ -93,7 +93,7 @@ not modify them.
   `cui-compliance-constraints §6`; it does not evade them.
 - Auto-merge is disabled at the repo level (confirmed by user
   settings check). Every Claude Code PR opens as **DRAFT**.
-- **Thirteen impulse-merge incidents are recorded.** The first six:
+- **Fourteen impulse-merge incidents are recorded.** The first six:
   Sessions 2, 6, 17/18,
   two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and merged at
   `19:40:07Z` (three seconds); and PR #96, marked ready at `20:15:41Z`
@@ -137,20 +137,25 @@ not modify them.
   is incidents #7 and #8 for the third time.
 - **Tenth incident, 2026-09-22: PR #115, marked ready at `19:24:42Z`
   and merged at `19:24:47Z` — five seconds.** Codex reported its quota
-  exhausted at `19:24:46Z`, one second before the merge. The fastest of
-  the ten. Nothing was orphaned this time — the session had no commit
+  exhausted at `19:24:46Z`, one second before the merge. It was recorded
+  here as the fastest of the ten; **it was not** — #95 is recorded above
+  at three seconds, and on the API clock (#14) #115 was four, tying #95
+  and #96. Nothing was orphaned this time — the session had no commit
   in flight — so the cost was zero, which is the only thing that
   distinguishes it from #9 and is not a reason to expect the same next
   time.
 - **Eleventh incident, 2026-09-22: PR #116, marked ready at `20:23:52Z`
-  and merged at `20:23:56Z` — four seconds.** A new record, beating #10
-  by one second. Nothing orphaned; the session had already finished the
-  unit. **That is twice in a row that luck, not a control, prevented
-  the loss** — and the two occasions it did not hold (#7, #8, #9) cost
-  a rebase each.
+  and merged at `20:23:56Z` — four seconds.** It was recorded here as a
+  new record; **it was not** — #95 is recorded at three, and on the API
+  clock #116 was four, tying #95, #96 and #115. Nothing orphaned; the
+  session had already finished the unit. **That is twice in a row that
+  luck, not a control, prevented the loss** — and the three occasions
+  it did not hold (#7, #8, #9) cost a rebase each.
 - **Twelfth incident, 2026-09-22: PR #117, marked ready at `21:03:45Z`
   and merged at `21:03:49Z` — four seconds**, tying #11. Codex posted
-  its quota notice at `21:03:49Z`, the same second as the merge.
+  its quota notice at `21:03:49Z`, the same second as the merge — on
+  the recorded clock. On the API's, the notice was created at
+  `21:03:47Z` against `merged_at` `21:03:48Z`: one second before.
   Nothing orphaned. **Three consecutive incidents have now cost
   nothing because the session happened to be idle**, which is a
   property of the timing, not of any control.
@@ -159,16 +164,47 @@ not modify them.
   posted its quota notice at `21:36:55Z`; `get_reviews` is empty.
   Nothing orphaned — the head branch still points at the merged head
   `681f30f`. **Those two times are the operator's, not the API's.** The
-  ready time is unverified (no session tool reads the PR timeline); the
+  ready time is unverified (no session tool reads the PR timeline —
+  **wrong, see #14**: the API puts it at `21:36:51Z`, four seconds); the
   API's `merged_at`, and the merge commit itself, say `21:36:55Z`, which
   is two seconds. Every recorded merge time from #114 to #117 runs one
   to two seconds behind `merged_at` in the same way, so **compare
   durations within one source, never across two.** Eight incidents fell
   on 2026-09-22 alone — #100, #101, #103, #114–#118 — at a recorded mean
   of 5.5 seconds.
+- **Fourteenth incident, 2026-09-23: PR #119, marked ready at
+  `00:22:06Z` and merged at `00:22:09Z` — three seconds, both times the
+  API's.** The ready time is the `ready_for_review` event from
+  `GET /repos/polittdj/AI-LLM-Interface/issues/119/events`; the merge
+  time is `merged_at`, which the merge commit `fab78eb` matches. The
+  notification relay put ready at `00:22:07Z`, one second late — a
+  third clock. **#13 said no session tool reads the PR timeline. That
+  was wrong:** the public REST API returns it to an unauthenticated
+  `curl`. On that one clock all eleven incidents with a PR number
+  compare, as #13's rule requires: #95 4, #96 4, #100 8, #101 5, #103
+  6, #114 8, #115 4, #116 4, #117 4, #118 4 and #119 **3** seconds — a
+  mean of 4.9, and #119 the fastest. **The ready and merge times
+  recorded for #4–#13 above are left as written; every one is zero to
+  two seconds off the API's.** CI had finished green before the
+  merge, as it had on all ten before it, but **by only 22 seconds** —
+  the narrowest margin of the eleven, where the others ran from 98
+  seconds (#103) to 36 minutes (#101). Both `test` jobs on head
+  `b6c2b7b` report `2441 passed` in their logs: job `106992751406`
+  completed at `00:21:24Z`, job `106992829898` at `00:21:47Z`. Green is
+  not reviewed: `get_reviews` is empty, there are no review threads,
+  and no human or bot reviewed it. **At the merge, Codex had posted
+  nothing.** Its quota notice was created at `00:23:12Z`, 63 seconds
+  after `merged_at` — the only one of the eleven created after the
+  merge; the other ten were created between five seconds before it and
+  the same second. Nothing orphaned — the PR body said the branch held
+  one complete unit with nothing further planned, and
+  `claude/sleepy-einstein-tri74b` still points at the merged head.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Ten for ten across #95, #96, #100, #101, #103,
-  #114, #115, #116, #117 and #118.
+  steady state.** Eleven for eleven across #95, #96, #100, #101, #103,
+  #114, #115, #116, #117, #118 and #119. A report that #119 had no
+  Codex comment at all was true until `00:23:12Z` and false after it.
+  **An absence holds only as of the moment it was checked — record the
+  moment with it, and re-read before relying on it.**
   Treat "ready for review" on this
   repository as meaning *no review will occur* unless a human performs
   one, because no bot is going to.
@@ -193,13 +229,18 @@ not modify them.
   guarded.
 - **Still not enabled as of 2026-09-22T04:16Z, when incident #7
   occurred.** Three incidents have now happened *after* the ruling that
-  was supposed to prevent them. The ruling is eleven months of good
-  intentions and zero enforcement; the gap between "recorded remedy"
+  was supposed to prevent them. The ruling is good intentions and zero
+  enforcement — it is dated 2026-09-21, and this line once called it
+  "eleven months" old, in a repository whose first commit is
+  2026-04-09; the gap between "recorded remedy"
   and "applied control" is the whole finding. A session must not cite
   this section as evidence that merges are gated.
 - **Measured again 2026-09-22T21:41Z, after incident #13: `main` is
   `"protected": false`.** Nine incidents, #5 through #13, now post-date
   the ruling.
+- **Measured again 2026-09-23T00:34Z, after incident #14:
+  `main @ fab78eb` (160 commits) is `"protected": false`.** Ten
+  incidents, #5 through #14, now post-date the ruling.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author

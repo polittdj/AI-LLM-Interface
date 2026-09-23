@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 04dc28a
-git rev-list --count origin/main          # expect: 159
+git rev-parse origin/main                 # expect: fab78eb
+git rev-list --count origin/main          # expect: 160
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -3466,3 +3466,45 @@ false` at `2026-09-22T21:41Z`.
 - L2: the operator's rate documents are unlabelled `.pdf` and `.xlsx`.
   An inventory comes first — inference above, not a ruling.
 - Authority text for the compliance layer.
+
+---
+
+### 8.1af Session of 2026-09-23 — incident #14, and a clock that was there all along
+
+Baseline on `main @ fab78eb` (160 commits): **`2441 passed`**, `ruff
+check .` clean. Branch `claude/gallant-cori-c2xp20` (harness-designated,
+`CLAUDE.md §3`). Documentation only; no code changed, so the suite is
+unchanged.
+
+#### Three of the kickoff's facts, tested
+
+The kickoff dictated incident #14 (PR #119). Measured against the API:
+
+- **"Codex posted nothing" — false by the time it was recorded.** The
+  quota notice exists, created `00:23:12Z`, 63 s after `merged_at`
+  `00:22:09Z`. At the merge the kickoff was right; a minute later it
+  was not. It is the only one of eleven notices created after the
+  merge. Eleven for eleven.
+- **"~2 s, mixed clocks, not comparable" — a single clock existed.**
+  `GET /repos/polittdj/AI-LLM-Interface/issues/{n}/events` returns
+  `ready_for_review` to an unauthenticated `curl`. #119 is **3 s** on the
+  API clock, the fastest of the eleven PR incidents (mean 4.9 s). `§8.1ae`
+  and `CLAUDE.md §7 #13` said the timeline was unreadable. It was not.
+- **"CI green before the merge" — true, and true of all ten before it.**
+  What sets #119 apart is the margin: 22 s, against 98 s to 36 min.
+
+#### Pre-existing `§7` errors, verified then corrected in place
+
+- #10 "the fastest of the ten" and #11 "a new record": #95 is recorded
+  at 3 s, on the document's own figures.
+- #11 "the two occasions ... (#7, #8, #9)": three.
+- #12 "the same second as the merge": one second before, on the API.
+- "eleven months of good intentions": the ruling is dated 2026-09-21,
+  and the first commit is 2026-04-09.
+
+The #4–#13 times themselves are left as recorded, with a note that each
+is zero to two seconds off the API's. Rewriting them would erase the
+evidence of the clock skew.
+
+`main` measured `"protected": false` at `2026-09-23T00:34Z`.
+

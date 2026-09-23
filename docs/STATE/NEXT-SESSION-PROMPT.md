@@ -6,7 +6,9 @@
 > 2026-09-22 against `main @ 2029fc3`, in the commit that added the
 > project workspace UI; refreshed again the same day against
 > `main @ 5198576`, in the drag-and-drop commit; refreshed 2026-09-23
-> against `main @ 04dc28a` (159), in the chat-copy commit.**
+> against `main @ 04dc28a` (159), in the chat-copy commit; refreshed
+> again the same day against `main @ fab78eb` (160), in the incident-#14
+> commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -24,8 +26,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 04dc28a (159) or later
-git rev-list --count origin/main             # expect 159+
+git rev-parse origin/main                    # expect fab78eb (160) or later
+git rev-list --count origin/main             # expect 160+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -77,12 +79,12 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 04dc28a`**, 159 commits. Package root `app/`, version `0.1.0`.
-  PRs #95–#118 are all merged. #118 (`app/costelements/`) was the last
-  of five merged on the evening of 2026-09-22 — impulse-merge incident
-  #13, `CLAUDE.md §7`.
-- **Local baseline at `04dc28a`: `2427 passed, 0 skipped`, exit 0.**
-  After this branch's unit: **`2441 passed, 0 skipped`**.
+- **`main @ fab78eb`**, 160 commits. Package root `app/`, version `0.1.0`.
+  PRs #95–#119 are all merged. #119 (the Analyst AI chat copy) was
+  impulse-merge incident #14, three seconds on the API clock,
+  `CLAUDE.md §7`.
+- **Local baseline at `fab78eb`: `2441 passed`, exit 0.** This branch
+  changed documentation only.
   Re-baseline on the tree you are handed; do not carry a number forward
   from this file.
 - **Two sessions were dispatched for one unit on 2026-09-22.** This
