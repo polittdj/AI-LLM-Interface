@@ -1,4 +1,4 @@
-"""Configuration constants for the Schedule Forensics Flask app.
+"""Configuration constants for the Analyst AI Flask app.
 
 The 500 MB upload limit is locked per BUILD-PLAN.md §2.11 and
 Milestone 1 Acceptance Criterion 3. Changing ``UPLOAD_LIMIT_BYTES``

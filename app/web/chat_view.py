@@ -26,6 +26,8 @@ from __future__ import annotations
 
 from flask import Blueprint, render_template, session
 
+from app.reconcile.engine import RECONCILIATION_LABEL
+
 chat_view_bp = Blueprint(
     "chat_view",
     __name__,
@@ -42,4 +44,9 @@ def chat_page() -> str:
         selected_gateway_id=session.get("gateway_id"),
         selected_model=session.get("gateway_model"),
         operator_attested=bool(session.get("gateway_attested", False)),
+        # Passed rather than typed into the template: the empty state
+        # tells the analyst which label marks a computed figure, and a
+        # label the extractors have stopped writing is a false
+        # provenance claim. One constant, every reader.
+        reconciliation_label=RECONCILIATION_LABEL,
     )

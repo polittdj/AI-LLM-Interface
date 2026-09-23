@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Schedule Forensics — Analyst Chat</title>
+  <title>Analyst AI</title>
   {# Inline data-URI favicon. Browsers request /favicon.ico on every
      page load whether or not one is declared, and an undeclared one
      logs a 404 each time. Inlining it answers the request without a
@@ -32,7 +32,7 @@
   <!-- ─────────────── conversation rail ─────────────── -->
   <nav id="rail" aria-label="Conversations">
     <div class="rail-head">
-      <span class="wordmark">Schedule Forensics</span>
+      <span class="wordmark">Analyst AI</span>
       <button type="button" id="new-conversation" class="primary">
         New chat
       </button>
@@ -98,16 +98,24 @@
 
     <div id="transcript" role="log" aria-live="polite" aria-relevant="additions">
       <div class="empty-state">
-        <h2>Ask about a schedule</h2>
+        <h2>Ask about your documents</h2>
         <p>
-          Attach an Excel workbook, a PDF, a PowerPoint deck, or a
+          Attach an Excel workbook, a PDF, a PowerPoint deck, a
           Primavera P6 export (<code>.xer</code>, <code>.xml</code>),
-          then ask a question about it.
+          or a <code>.zip</code> of them, then ask a question about it.
         </p>
+        {# This paragraph used to promise that every figure was computed
+           by the engine and that anything else would be marked as
+           model-derived. Nothing marked anything, and most figures are
+           never computed. It now names the one label that is written,
+           from the constant that writes it. HANDOFF.md 8.1ae. #}
         <p class="muted">
-          Figures are computed by the engine, not by the model. Anything
-          the model states that the engine did not compute is marked as
-          model-derived.
+          Sections headed &ldquo;{{ reconciliation_label }}&nbsp;&hellip;&rdquo;
+          report discrepancies this tool computed in spreadsheet and PDF
+          tables. No such section means no rule fired, not that the
+          figures are right. Every other figure in a reply is the
+          model&rsquo;s reading of your documents &mdash; check it
+          against the source before relying on it.
         </p>
       </div>
     </div>
@@ -121,7 +129,7 @@
       <label for="composer-input" class="visually-hidden">Message</label>
       <textarea id="composer-input"
                 rows="1"
-                placeholder="Ask a question about the attached schedule…"
+                placeholder="Ask a question about the attached documents…"
                 aria-describedby="composer-hint"></textarea>
 
       <div class="composer-actions">

@@ -56,6 +56,7 @@ from app.export import (
 )
 from app.projects.retrieval import render_context
 from app.projects.store import ProjectStore
+from app.reconcile.engine import RECONCILIATION_LABEL
 from app.routes.ai_settings import (
     GATEWAY_ATTESTED_KEY,
     GATEWAY_ID_KEY,
@@ -67,14 +68,38 @@ from app.routes.ai_settings import (
 chat_bp = Blueprint("chat", __name__)
 
 SYSTEM_PROMPT = (
-    "You are assisting a forensic schedule analyst. Ground every factual "
-    "claim in the attached documents or the analyst's own statements, and "
-    "cite the section label you took it from. If a figure is not present "
-    "in what you were given, say that it is not present rather than "
-    "estimating it. Schedule arithmetic — float, critical path, variance — "
-    "is computed by the tool's engine, not by you; do not recompute or "
-    "override a value the analyst supplies."
+    "You are assisting an analyst. Ground every factual claim in the "
+    "documents attached to this conversation or held in its project "
+    "workspace, or in the analyst's own statements, and cite the section "
+    "label you took it from. If a figure is not present in what you were "
+    "given, say that it is not present rather than estimating it. "
+    f'A section whose label begins "{RECONCILIATION_LABEL}" reports '
+    "discrepancies this tool computed from the source figures: cite it "
+    "rather than redoing that arithmetic, and do not present it as proof "
+    "the source is correct, because it covers only the checks it lists. "
+    "The absence of such a section means no rule fired, not that the "
+    "figures are correct. Every other figure is your reading of the text, "
+    "not a computed result, so never describe it as computed or verified. "
+    "Do not recompute or override a value the analyst supplies."
 )
+"""Sent first on every conversation, whatever is attached.
+
+**It used to open "You are assisting a forensic schedule analyst" and
+told the model that float, critical path and variance were "computed by
+the tool's engine".** Nothing on this path computes any of them: the
+schedule engine serves the dashboard at ``/``, and a ``.xer`` attached
+here reaches the model as rendered tables. The model was being told a
+figure had been checked when nothing had checked it. What this path
+*does* compute is the arithmetic reconciliation in :mod:`app.reconcile`,
+and the prompt now names that section by the same constant the
+extractors label it with, so the two cannot drift apart.
+
+It also says what a *missing* section means. A reconciliation section
+exists only when a rule fired, so a model left to infer would read its
+absence as a clean bill — the misreading ``app.reconcile.render``'s own
+docstring warns against. Operator ruling 2026-09-22: the general
+interface is not schedule-specific. HANDOFF.md 8.1ae.
+"""
 
 
 def _store() -> ConversationStore:

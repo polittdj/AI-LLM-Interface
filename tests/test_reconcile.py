@@ -6,7 +6,7 @@ other, what are the top cost risks worth, are any estimates
 unreasonable — are at bottom arithmetic. Asking a language model to
 multiply hours by a rate over pipe-delimited text is asking it to do
 the one thing it is least reliable at, over the material where being
-wrong is most expensive, in a tool whose chat surface prints *Figures
+wrong is most expensive, in a tool whose chat surface then printed *Figures
 are computed by the engine, not by the model*.
 
 **The most important test in this file asserts silence.**

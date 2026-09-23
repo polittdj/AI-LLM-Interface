@@ -93,7 +93,8 @@ not modify them.
   `cui-compliance-constraints §6`; it does not evade them.
 - Auto-merge is disabled at the repo level (confirmed by user
   settings check). Every Claude Code PR opens as **DRAFT**.
-- **Seven impulse-merge incidents are recorded**: Sessions 2, 6, 17/18,
+- **Thirteen impulse-merge incidents are recorded.** The first six:
+  Sessions 2, 6, 17/18,
   two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and merged at
   `19:40:07Z` (three seconds); and PR #96, marked ready at `20:15:41Z`
   and merged at `20:15:46Z` (five seconds) — and **PR #100 on
@@ -153,9 +154,21 @@ not modify them.
   Nothing orphaned. **Three consecutive incidents have now cost
   nothing because the session happened to be idle**, which is a
   property of the timing, not of any control.
+- **Thirteenth incident, 2026-09-22: PR #118, marked ready at `21:36:53Z`
+  and merged at `21:36:57Z` — four seconds**, tying #11 and #12. Codex
+  posted its quota notice at `21:36:55Z`; `get_reviews` is empty.
+  Nothing orphaned — the head branch still points at the merged head
+  `681f30f`. **Those two times are the operator's, not the API's.** The
+  ready time is unverified (no session tool reads the PR timeline); the
+  API's `merged_at`, and the merge commit itself, say `21:36:55Z`, which
+  is two seconds. Every recorded merge time from #114 to #117 runs one
+  to two seconds behind `merged_at` in the same way, so **compare
+  durations within one source, never across two.** Eight incidents fell
+  on 2026-09-22 alone — #100, #101, #103, #114–#118 — at a recorded mean
+  of 5.5 seconds.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Nine for nine across #95, #96, #100, #101, #103,
-  #114, #115, #116 and #117.
+  steady state.** Ten for ten across #95, #96, #100, #101, #103,
+  #114, #115, #116, #117 and #118.
   Treat "ready for review" on this
   repository as meaning *no review will occur* unless a human performs
   one, because no bot is going to.
@@ -184,6 +197,9 @@ not modify them.
   intentions and zero enforcement; the gap between "recorded remedy"
   and "applied control" is the whole finding. A session must not cite
   this section as evidence that merges are gated.
+- **Measured again 2026-09-22T21:41Z, after incident #13: `main` is
+  `"protected": false`.** Nine incidents, #5 through #13, now post-date
+  the ruling.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author

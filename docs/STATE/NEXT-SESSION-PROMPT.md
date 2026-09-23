@@ -5,7 +5,8 @@
 > `main @ 72eafccc4272fec700c16d118cea9ca11535b191`; refreshed
 > 2026-09-22 against `main @ 2029fc3`, in the commit that added the
 > project workspace UI; refreshed again the same day against
-> `main @ 5198576`, in the drag-and-drop commit.**
+> `main @ 5198576`, in the drag-and-drop commit; refreshed 2026-09-23
+> against `main @ 04dc28a` (159), in the chat-copy commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -23,8 +24,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 1afdd1b (158) or later
-git rev-list --count origin/main             # expect 158+
+git rev-parse origin/main                    # expect 04dc28a (159) or later
+git rev-list --count origin/main             # expect 159+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -76,11 +77,12 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 9d8c040`**, 143 commits. Package root `app/`, version `0.1.0`.
-  PRs #95–#102 are all merged; #102 landed the attestation gate and the
-  egress audit trail at 2026-09-22T04:46:40Z.
-- **Local baseline at `9d8c040`: `2149 passed, 0 skipped`, exit 0.**
-  After this branch's unit: **`2158 passed, 0 skipped`**.
+- **`main @ 04dc28a`**, 159 commits. Package root `app/`, version `0.1.0`.
+  PRs #95–#118 are all merged. #118 (`app/costelements/`) was the last
+  of five merged on the evening of 2026-09-22 — impulse-merge incident
+  #13, `CLAUDE.md §7`.
+- **Local baseline at `04dc28a`: `2427 passed, 0 skipped`, exit 0.**
+  After this branch's unit: **`2441 passed, 0 skipped`**.
   Re-baseline on the tree you are handed; do not carry a number forward
   from this file.
 - **Two sessions were dispatched for one unit on 2026-09-22.** This
@@ -229,17 +231,21 @@ Nothing here is pre-authorised. Confirm with the operator first.
    operator stated 2026-09-22 it is **"not in one place / not sure
    yet"** — so design the intake for several shapes rather than asking
    again for one format, and until something is loaded the tool must
-   not opine on whether a rate is high for the market. Also open: Q2
+   not opine on whether a rate is high for the market. **Refined
+   2026-09-23 (`HANDOFF.md §8.1ae`):** the operator holds *"a bunch of
+   documents that have rates in the titles"*, `.pdf` or `.xlsx`, and
+   does not know *"what is what or what they contain"*. So the first
+   step is probably an **inventory** of what each file holds, for the
+   operator to label, before anything becomes a comparison basis. That
+   is an inference, not a ruling — confirm it before building. Also open: Q2
    compliance is **citation-bound indicators plus a separately-marked
    model opinion, and the opinion layer gets no citation privileges**
    (operator ruling; not built, needs the authority text from the
    operator).
 1. **The former queue item, now superseded in framing** (L) —
-   in their order: (a) remove "schedule" from the general interface —
-   `SYSTEM_PROMPT` in `app/routes/chat.py`, the `/chat` empty state, the
-   sidebar, the input placeholder, docstrings in `app/config.py`,
-   `app/__init__.py`, `app/models/*`, `app/metrics/README.md`; the
-   schedule dashboard at `/` **stays**. (b) a model-effort selector —
+   in their order: (a) ~~remove "schedule" from the general
+   interface~~ — **done 2026-09-23, `HANDOFF.md §8.1ae`**. (b) a
+   model-effort selector —
    whether the gateway accepts a reasoning-effort field is
    **unverifiable from the container**, and some OpenAI-compatible
    endpoints 400 on unknown fields, so it must omit the field unless
@@ -293,7 +299,8 @@ Nothing here is pre-authorised. Confirm with the operator first.
    application cannot talk to any model at all on a stock install.
 3. **Close or decompose M13 / M14** (L) — `HANDOFF.md §2`. The only two
    open milestones with no closure commit. Scope before coding.
-2. **Realign the product copy with the README** (S) — `§8.1o`. The
+2. ~~**Realign the product copy with the README**~~ — **done
+   2026-09-23 with (a) above, `§8.1ae`.** Kept for the record: (S) — `§8.1o`. The
    README now describes a general document-analysis interface, per the
    operator's 2026-09-22 repositioning. The application does not.
    `SYSTEM_PROMPT` (`app/routes/chat.py:58`) still opens "You are
@@ -317,7 +324,11 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *"Is any element of cost missing" being unanswerable* —
+**Retired:** *Schedule framing on the general interface, and the two
+provenance promises it carried* — done 2026-09-23, `§8.1ae`; read it
+before changing any copy that tells the analyst or the model what was
+computed, and for the shared label that was the wrong one on the first
+try. *"Is any element of cost missing" being unanswerable* —
 `app/costelements/` landed 2026-09-22, `§8.1ad`; read it before
 changing any wording in `coverage.render`, and read it for the
 regression it caused: making `render_context`'s empty return

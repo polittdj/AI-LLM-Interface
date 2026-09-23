@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 1afdd1b
-git rev-list --count origin/main          # expect: 158
+git rev-parse origin/main                 # expect: 04dc28a
+git rev-list --count origin/main          # expect: 159
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -3302,3 +3302,167 @@ read as suspiciously as a green test.
 Unchanged and both on the operator: **rate data** (stated "not in one
 place / not sure yet", so the intake must accept several shapes) and
 **authority text** for the compliance layer.
+
+---
+
+### 8.1ae Session of 2026-09-23 — the general interface, and two promises nothing kept
+
+Baseline on `main @ 04dc28a` (159 commits): **`2427 passed, 0 skipped`**,
+`ruff` clean. After: **`2441 passed, 0 skipped`**, `ruff check .` clean
+whole-tree. Branch `claude/sleepy-einstein-tri74b` (harness-designated,
+`CLAUDE.md §3`). On arrival `git fetch --prune` deleted
+`origin/claude/sleepy-einstein-tri74b`; the local branch already sat at
+`04dc28a`, so nothing was lost or rebased.
+
+#### Operator rulings, this session
+
+- **Unit: queue item 1**, removing "schedule" from the general
+  interface. Chosen over the effort selector and L3. L3 was advised
+  against because its own prerequisite, L2, is blocked.
+- **The `/chat` surface is named Analyst AI**, matching the launcher
+  and README (`§8.1p`).
+- **Docstrings: app-level only.** `app/__init__.py` and `app/config.py`
+  changed. `app/models/*` and `app/metrics/README.md` describe the
+  schedule parser and the DCMA metrics the dashboard still uses, so
+  "schedule" there is accurate and stays.
+- **Rate data for L2, in the operator's words:** *"I have a bunch of
+  documents that have rates in the titles but I don't know what is what
+  or what they contain but they are either .pdf files or Microsoft Excel
+  Workbooks."* The corpus is unlabelled and its contents are unknown to
+  the operator too. **Inference, not a ruling:** the first L2 step is
+  therefore an *inventory*, not an intake for a known shape. It would
+  report what each file holds (tables, columns, which ones look like
+  rates, periods, labour categories) so the operator can say what a file
+  *is* before the tool treats anything as a comparison basis. The
+  standing rule is unchanged: no opinion on market reasonableness until
+  the operator has confirmed a basis.
+- **Authority text: not supplied.** The compliance layer stays blocked.
+
+#### The word was the small half
+
+Removing "schedule" took four strings. The copy it sat in made **two
+claims that no code kept**, and both were claims about provenance, in a
+tool whose product claim is auditability.
+
+**1. The system prompt told the model the engine had computed things it
+never computes.** It read: *"Schedule arithmetic — float, critical
+path, variance — is computed by the tool's engine, not by you."*
+Measured: nothing under `app/routes/chat.py`, `app/chat/`,
+`app/documents/`, `app/projects/` or `app/costelements/` imports
+`app.engine`. A `.xer` attached to a conversation reaches the model as
+rendered tables. The schedule engine serves the dashboard at `/`. The
+model was being told a figure had been checked when nothing had checked
+it.
+
+**2. The empty state promised a marking that does not exist.** It read:
+*"Figures are computed by the engine, not by the model. Anything the
+model states that the engine did not compute is marked as
+model-derived."* `grep -rni 'model-derived' app/` found only that
+sentence. Nothing marked anything, and most figures in a reply are
+never computed.
+
+Both are replaced by copy that names what *is* computed — sections
+headed **"Arithmetic reconciliation of …"**, written by `app.reconcile`
+over `.xlsx` sheets and PDF tables — and calls everything else the
+model's reading. The prompt also tells the model not to present a
+reconciliation section as proof the source is correct.
+
+**The prompt and the page both say what a missing section means, and
+the first draft said it on neither.** Self-review caught it before
+commit. A reconciliation section exists only when a rule **fired**. So
+a sheet no rule could check has no section — unreadable formulas, fewer
+than three numeric columns, numbers stored as text — and that looks
+exactly like a sheet that checked out clean. Copy that names the label
+but not what its absence means invites the misreading `§8.1ab`
+recorded: an analyst, or a model, told "no discrepancies" draws the
+opposite conclusion from the right one. Both surfaces now say it:
+*no such section means no rule fired, not that the figures are
+right.*
+
+#### The label is one constant, and my first choice was wrong
+
+The first draft shared the phrase *"computed by this tool"* between the
+engine, the prompt and the page. Then I checked what the analyst
+actually sees. A model cites a section **label**, and the label is
+`Arithmetic reconciliation of <sheet>`, written separately by
+`xlsx.py` and `pdf.py` as two literals. The phrase I had picked lives
+in the section **text**, which the analyst sees only if a model quotes
+it. The page would have told the analyst to look for a marker that
+never reaches them.
+
+It is now `app.reconcile.engine.RECONCILIATION_LABEL`, read by five
+places: the `render` header, both extractors' section labels, the system
+prompt, and the `/chat` empty state. `chat_view` passes it into the
+template rather than the template typing it out. **Once the analyst is
+told to look for a label, the label is a contract**, and three literals
+is `§8.1o`'s drift waiting to happen.
+
+#### Tests: agreement, not isolation
+
+`tests/test_chat_copy.py`, 14 tests. The agreement tests do not import
+the constant. They pull the phrase each surface names out of the
+**rendered** prompt and the **rendered** page by regex. They then
+extract a real `.xlsx` and a real PDF, each with a planted product
+break, find the computed section by its *text* (selecting by label would
+assume the answer), and assert its label starts with that phrase.
+
+- **Against the old code: 13 red, 1 green.** The green one is the
+  dashboard guard, which pins the ruling's scope and is meant to pass on
+  both sides.
+- **Ten mutants, all red:**
+
+  | Mutant | Red |
+  |---|---|
+  | xlsx label drifts | 2 |
+  | pdf label drifts | 2 |
+  | prompt hardcodes a stale label | 2 |
+  | template hardcodes a stale label | 2 |
+  | view stops passing the label | 2 |
+  | model-derived promise restored | 1 |
+  | schedule placeholder restored | 1 |
+  | overstatement guard dropped | 1 |
+  | prompt's silence rule inverted | 1 |
+  | page's silence rule dropped | 1 |
+
+  If the view stops passing the label, the page reads *"Sections headed
+  “ …”"*, which is silent and plausible. Control: **14 passed**.
+- **Rendered in Chromium and read**, not only asserted: the title, the
+  wordmark, the empty state and the placeholder read as intended.
+
+`tests/test_reconcile.py`'s module docstring said the chat surface
+*"prints"* the old sentence. It now says *"then printed"*. A docstring
+my change made false is in scope.
+
+#### Not changed, deliberately
+
+- **The dashboard and its frame** — `/`, `base.html`, `upload.html`,
+  `dashboard*.html`, and `app/ai/prompt_builder.py` (the dashboard's
+  narrative prompt). Ruling.
+- **`app/models/*`, `app/metrics/README.md`.** Ruling.
+- **The `schedule-forensics:` console prefix** in `chat.js`,
+  `classification_toggle.js` and `upload.js`. It goes to the developer
+  console, not the analyst, it is shared with dashboard scripts, and it
+  was not in the ruling's list.
+- **The local model name `schedule-analyst`.** `§7` row 5d is a
+  separate item, about reachability rather than copy.
+
+#### Incident #13, and a second clock
+
+PR #118 is recorded in `CLAUDE.md §7`. The kickoff's figures were ready
+`21:36:53Z` and merged `21:36:57Z`. **The API's `merged_at` says
+`21:36:55Z`**, and so does the merge commit. Every recorded merge time
+from #114 to #117 runs one to two seconds behind `merged_at` in the same
+way (`:39`/`:38`, `:47`/`:45`, `:56`/`:54`, `:49`/`:48`). So the records
+come from a different clock than the API. The ready time cannot be
+checked with this session's tools, which do not read the PR timeline.
+**Compare durations within one source.** The kickoff also said five
+merges on 2026-09-22. The recorded count for that date is eight: #100,
+#101, #103 and #114 through #118. `main` was measured `"protected":
+false` at `2026-09-22T21:41Z`.
+
+#### Still open
+
+- Queue item 2 (the effort selector) and item 3 (L3, gated on L2).
+- L2: the operator's rate documents are unlabelled `.pdf` and `.xlsx`.
+  An inventory comes first — inference above, not a ruling.
+- Authority text for the compliance layer.

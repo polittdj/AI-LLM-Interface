@@ -1,4 +1,4 @@
-"""Flask application factory for the Schedule Forensics tool.
+"""Flask application factory for Analyst AI.
 
 Importing this module must not start a server or perform any side
 effects that touch the JVM, COM, or the network. The factory is the
