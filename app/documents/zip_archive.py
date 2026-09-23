@@ -278,7 +278,12 @@ class ZipExtractor(DocumentExtractor):
                 total_bytes += len(payload)
 
                 try:
-                    member = self._extract_payload(registry, payload, suffix)
+                    member = self._extract_payload(
+                        registry,
+                        payload,
+                        suffix,
+                        posixpath.basename(name.replace("\\", "/")),
+                    )
                 except DocumentError as exc:
                     skipped += 1
                     warnings.append(f"{name}: {exc}")
@@ -312,18 +317,26 @@ class ZipExtractor(DocumentExtractor):
         )
 
     @staticmethod
-    def _extract_payload(registry, payload: bytes, suffix: str) -> ExtractedDocument:
+    def _extract_payload(
+        registry, payload: bytes, suffix: str, display_name: str
+    ) -> ExtractedDocument:
         """Materialise one member and extract it, then delete it.
 
         The scratch name is generated; only the *extension* comes from
         the archive. That is what makes Zip Slip structurally impossible
         rather than merely checked for.
+
+        ``display_name`` — the member's own file name — never touches
+        the filesystem. It is handed to the registry as text, to replace
+        the generated name in the member's diagnostics, and that is the
+        only use it has: the archive still chooses nothing but the
+        extension.
         """
         with tempfile.TemporaryDirectory(prefix="asas_zip_") as scratch:
             target = Path(scratch) / f"{uuid.uuid4().hex}{suffix}"
             target.write_bytes(payload)
             try:
-                return registry.extract(target)
+                return registry.extract(target, display_name=display_name)
             finally:
                 target.unlink(missing_ok=True)
 

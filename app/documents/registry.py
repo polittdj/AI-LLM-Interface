@@ -20,6 +20,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from app.documents.base import (
+    DocumentError,
     DocumentExtractor,
     ExtractedDocument,
     UnsupportedDocumentError,
@@ -112,10 +113,57 @@ class DocumentRegistry:
             f"{', '.join(self.supported_extensions)}."
         )
 
-    def extract(self, path: Path | str) -> ExtractedDocument:
-        """Select an extractor for ``path`` and run it."""
+    def extract(
+        self, path: Path | str, *, display_name: str | None = None
+    ) -> ExtractedDocument:
+        """Select an extractor for ``path`` and run it.
+
+        ``display_name`` is the name the analyst knows the file by, when
+        ``path`` is a scratch copy under a generated name. Extractors
+        name the path they were given; this puts the real name back into
+        every diagnostic and failure message, so a warning about
+        ``8588d2bc….pdf`` reads as a warning about the file that was
+        uploaded (:meth:`ExtractedDocument.renamed`). The substitution
+        lives here, once, because three upload paths each write a
+        scratch copy and each would otherwise need to remember it.
+        """
         target = Path(path)
-        return self.extractor_for(target).extract(target)
+        scratch = target.name
+        try:
+            document = self.extractor_for(target).extract(target)
+        except DocumentError as exc:
+            renamed = _renamed_error(exc, scratch, display_name)
+            if renamed is None:
+                raise
+            # ``MalformedDocumentError`` promises the originating parser
+            # error as ``__cause__``; the renamed copy keeps that promise
+            # rather than pointing at the copy it replaced.
+            raise renamed from (exc.__cause__ if exc.__cause__ is not None else exc)
+        if display_name and scratch:
+            return document.renamed(scratch, display_name)
+        return document
+
+
+def _renamed_error(
+    exc: DocumentError, scratch: str, display_name: str | None
+) -> DocumentError | None:
+    """The same failure naming the real file, or None to re-raise as is.
+
+    None when there is nothing to rename, and when the exception's type
+    takes more than a message: losing the failure to a failure of the
+    rename would be worse than a message naming a scratch file.
+    """
+    message = str(exc)
+    # An empty scratch name is "in" every string, and replacing it
+    # threads the display name between every character (review).
+    if not display_name or not scratch or scratch == display_name:
+        return None
+    if scratch not in message:
+        return None
+    try:
+        return type(exc)(message.replace(scratch, display_name))
+    except TypeError:
+        return None
 
 
 _DEFAULT_REGISTRY: DocumentRegistry | None = None
@@ -129,9 +177,15 @@ def default_registry() -> DocumentRegistry:
     return _DEFAULT_REGISTRY
 
 
-def extract_document(path: Path | str) -> ExtractedDocument:
-    """Extract ``path`` using the default registry."""
-    return default_registry().extract(path)
+def extract_document(
+    path: Path | str, *, display_name: str | None = None
+) -> ExtractedDocument:
+    """Extract ``path`` using the default registry.
+
+    Pass ``display_name`` when ``path`` is a scratch copy; see
+    :meth:`DocumentRegistry.extract`.
+    """
+    return default_registry().extract(path, display_name=display_name)
 
 
 __all__ = [

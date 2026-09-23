@@ -104,6 +104,48 @@ class ExtractedDocument:
     def section_count(self) -> int:
         return len(self.sections)
 
+    def renamed(self, scratch_name: str, display_name: str) -> ExtractedDocument:
+        """The same extraction, speaking of the file by its real name.
+
+        Every upload path writes the bytes to a generated scratch name
+        before extracting — a ``uuid4`` hex for chat uploads and zip
+        members, an ``mkstemp`` name for workspace documents — and the
+        extractors name the file they were handed. **Reported
+        2026-09-23:** the analyst's screen said *"6 page(s) of
+        8588d2bc2c274094b2ae9db3a1362308.pdf carried no text layer"*
+        about a PDF they knew as *CP12 Support for Salary Based
+        Rates.pdf*. A diagnostic that names a file nobody has cannot be
+        acted on, and in a zip of twenty members cannot even be matched
+        to its document by elimination.
+
+        Diagnostics, labels and ``source_name`` are rewritten. **Section
+        text is not**: it is the document's own words, and no extractor
+        writes its path into them — ``tests/test_scratch_names.py``
+        asserts that end to end for zip members and workspace documents
+        and through the registry — so
+        rewriting it could only ever change content, never repair a
+        leak.
+        """
+        if not scratch_name or scratch_name == display_name:
+            return self
+        return ExtractedDocument(
+            source_name=self.source_name.replace(scratch_name, display_name),
+            kind=self.kind,
+            sections=tuple(
+                DocumentSection(
+                    label=section.label.replace(scratch_name, display_name),
+                    text=section.text,
+                    row_count=section.row_count,
+                )
+                for section in self.sections
+            ),
+            metadata=self.metadata,
+            warnings=tuple(
+                warning.replace(scratch_name, display_name)
+                for warning in self.warnings
+            ),
+        )
+
     @property
     def is_empty(self) -> bool:
         """True iff no section carries any non-whitespace text.

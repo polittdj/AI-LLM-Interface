@@ -313,7 +313,7 @@ class ProjectStore:
         try:
             with os.fdopen(handle, "wb") as raw:
                 raw.write(payload)
-            extracted = extract_document(temp_path)
+            extracted = extract_document(temp_path, display_name=safe_name)
         finally:
             try:
                 os.unlink(temp_path)

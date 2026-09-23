@@ -20,12 +20,13 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: fab78eb
-git rev-list --count origin/main          # expect: 160
+git rev-parse origin/main                 # expect: 3550fee
+git rev-list --count origin/main          # expect: 161
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
 ls app/reconcile/                         # expect: engine, model, products, totals, tolerance
+ls app/documents/xlsx_cache.py            # expect: present; absent means the cached-blank commit has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -3508,3 +3509,237 @@ evidence of the clock skew.
 
 `main` measured `"protected": false` at `2026-09-23T00:34Z`.
 
+
+---
+
+### 8.1ag Session of 2026-09-23 — the blank reported missing, a file nobody had, and a rule broken twice before it held
+
+Baseline on `main @ 3550fee` (161 commits): **`2441 passed`**, `ruff
+check .` clean. After: **`2558 passed`** (`python3 -m pytest -q -p
+no:cacheprovider`), `ruff check .` clean whole-tree. Branch
+`claude/magical-mayer-a0k6hk` (harness-designated, `CLAUDE.md §3`). §0
+drift was the expected one — `fab78eb`/160 to `3550fee`/161, PR #120 —
+and on arrival `git fetch --prune` deleted
+`origin/claude/magical-mayer-a0k6hk`; the local branch already sat at
+`3550fee`, so nothing was lost. Incident #15 (PR #120) is recorded in
+`CLAUDE.md §7` in this commit, every figure read from the API.
+
+#### The report
+
+The operator loaded two zip archives of `.xlsx` and `.pdf` and asked for
+the root cause *"that will allow the tool to read all of these files so
+that we can cross analyze the documents"*. Eleven workbook warnings, one
+per BOE narrative sheet, each naming the same template cell — `J15` on
+the three sheets of `04_CP012_Pkg 2_USA BOE.xlsx`, `J14` on the eight of
+`08_CP012_Pkg 3_USA BOE.xlsx` — as *"no cached result … open the
+workbook in Excel and re-save it"*; and one PDF warning, *"6 page(s) of
+8588d2bc2c274094b2ae9db3a1362308.pdf carried no text layer and were read
+by OCR, mean confidence 0.82"*.
+
+**The tool read every file; nothing was refused.** Three things it said
+about them were wrong.
+
+#### 1. A calculated blank reported as a missing value — probable, not proven
+
+`openpyxl` 3.1.5 parses a stored value as
+`element.findtext(VALUE_TAG, None) or None`
+(`openpyxl/worksheet/_reader.py:199`, read in the installed package), so
+an empty `<v></v>` becomes the same `None` as a formula never
+calculated. `§8.1aa` knew the two were merged and chose to report both.
+They can be told apart one level down — but **the rule that does it
+took three drafts, and the first two were each broken by evidence:**
+
+- **Draft 1 — a string type alone.** The four-lens review workflow
+  (`review-cached-blank-diff`, 8 agents, every finding re-run by a
+  skeptic; **14 findings, 14 confirmed**) found Apache POI 3.17 and
+  4.0.1 `XSSFCell.setFormula` ending `if(_cell.isSetV()) {
+  _cell.unsetV(); }` without touching `t`: a string type over **no**
+  value on a formula nobody evaluated, rendered blank with no warning.
+- **Draft 2 — a string type plus a value element.** The producer survey
+  (`xlsx-empty-string-cache-rule`, 6 agents; verdict **UNSOUND**)
+  reported excelize (`t="str"`, no `<v>`, every uncomputed formula since
+  v2.7.0), XlsxWriter's array path and `rust_xlsxwriter` (`t="str"` +
+  `<v></v>` on formulas never computed), POI SXSSF, NPOI and the Open
+  XML SDK all writing string types on formulas they never computed.
+  **Re-measured here: the XlsxWriter array case** —
+  `write_array_formula(..., '')` gives `<c r="A1" t="str"><f t="array"
+  ref="A1">B1*2</f><v></v></c>` under `fullCalcOnLoad="1"`, and the
+  shipped rule keeps it marked. The other producers are the survey's
+  testimony (source reads and runs in its scratchpad), not re-run.
+- **Draft 3 — what shipped.** Calculated blank iff `t="str"`, a `<v>`
+  present and empty, no `<is>`, **and** the workbook declares none of
+  `fullCalcOnLoad`, `forceFullCalc` or `calcMode="manual"`. The fourth
+  condition is what separates Excel from its mimics: across about 1.52
+  million formula cells in the POI (NPOI mirror), ClosedXML, Open XML
+  SDK and EPPlus test corpora, the **398** cells of Excel's shape sat in
+  **15** files, 14 naming Excel, **none** declaring either flag — while
+  openpyxl, XlsxWriter, `rust_xlsxwriter` and EPPlus declare
+  `fullCalcOnLoad` by default. **Zero** cells paired an empty `<v>` with
+  no type. The 398, the 15, the absent flags and the zero were
+  **re-counted by an independent script** after the agents reported
+  them (1,519,190 cells by that count, 1,519,166 by theirs).
+
+**Residual false negatives, documented rather than claimed away:** a
+caller that supplies `""` as a formula's result without evaluating it —
+POI `setCellValue("")`, NPOI `SetCellValue("")`, an Open XML SDK caller,
+and ClosedXML re-saving an NPOI file whose formula cells kept a stale
+`t="s"` — writes bytes identical to a computed blank in a workbook that
+declares nothing. Those render blank; before this change they were
+marked.
+
+**Why this is the probable cause of the operator's eleven warnings, and
+why it is not proven:** every other formula in both workbooks was
+cached, and one template cell per sheet was not — the signature of a
+formula that evaluates to `""` while its input is empty, which is
+exactly Excel's `t="str"` + `<v/>` shape. But Excel was not run, and
+the operator's files are CUI and were not read. The operator can settle
+it locally (below).
+
+**What changed:** `app/documents/xlsx_cache.py` (new) reads each part
+with `pyexpat` handlers and refuses any `DOCTYPE` or entity declaration
+**in any encoding** — review found the first draft's byte search for
+`<!DOCTYPE` walked straight past a UTF-16 part. It addresses cells as
+openpyxl does (row from `<row>`, column from `<c r>`) and leaves a cell
+whose `r` names another row, or a coordinate that appears twice,
+unclassified. It stops at the end of the last row holding a wanted cell.
+The claimed `<Application>` name is read once, stripped of control
+characters and cut to 80 characters (review measured it unbounded and
+re-parsed per sheet). `app/documents/xlsx.py` holds rows as cells,
+probes once per sheet, clears calculated blanks and counts them in
+`metadata["formula_cells_cached_blank"]`, and applies the row cap
+*after* the probe (review: the cap once counted rows the probe then
+emptied). The remaining warning names the claimed application, says
+when the workbook's own calculation flags withheld its blanks, and
+advises **Ctrl+Alt+F9 on a copy**.
+
+**A second review round** (`reverify-cached-blank-fixes`, 2 agents)
+re-ran every first-round reproduction and survey shape against the
+fixed tree — 25 fixed — and attacked the rewritten probe fresh. Its
+finding class: **on crafted XML the probe and `openpyxl` could disagree
+about which cell is which** — a row numbered `"3.0"`, a non-`<c>` child
+of `<row>`, a `<v>` in a foreign namespace or nested in `<f>` or
+`<extLst>`, a sheet name used twice, a `sheet` or `calcPr` element
+inside an extension, a package whose content types and root
+relationship name different workbooks — and in each, the probe
+classified one cell while the extractor cleared another. Each was fixed
+to read as `openpyxl` reads, **and a general guard was added: a cell is
+cleared only when the formula text the probe read equals, exactly, the
+formula `openpyxl` read at the same coordinate.** Two independent
+readings must agree before either is believed. `calcCompleted="0"` now
+also withholds blanks. It also found **one regression of mine**: with a
+column cap set, a row whose only data lay past the cap stopped raising
+the "columns beyond … NOT rendered" warning.
+
+**Pre-existing silent holes, closed on the way:**
+
+- `_is_formula` excluded `openpyxl`'s `ArrayFormula` objects "so the
+  marker is never printed over a value that is really there" — but it
+  is only asked about a cell whose value read empty, so there was never
+  a value to cover. An uncalculated array total rendered blank with no
+  warning. The same held for `DataTableFormula`, which carries no text.
+- **Read-only `openpyxl` trusts a sheet's `<dimension>`.** excelize (Go)
+  writes `<dimension ref="A1"/>` whatever the sheet holds, so **every
+  cell but A1 was dropped with no warning** — on `main` as on this
+  change until the survey found it. `reset_dimensions()` is now called
+  on every read-only sheet; rows arrive ragged, which the renderer and
+  `app.reconcile.Grid` both accept.
+- A workbook with a chart sheet raised `AttributeError` and lost the
+  whole upload (a 500 on the workspace route); a chart sheet is now a
+  one-line note. An exception *during* the formula pass — `openpyxl`'s
+  shared-formula translator on cells without `r` — lost the whole
+  document; it now stops the diagnosis only, and says so.
+
+#### 2. Every diagnostic named a scratch file
+
+`8588d2bc….pdf` is the `uuid4` name the zip reader writes each member
+to. Three upload paths write a scratch copy — zip members and chat
+attachments (`uuid4`), workspace documents (`mkstemp`) — and every
+extractor names the path it is handed. Fixed once, in
+`DocumentRegistry.extract(display_name=...)`: warnings, section labels,
+`source_name` and `DocumentError` messages carry the real name, the
+originating `__cause__` is kept, and section text — the document's own
+words — is not rewritten; a test now asserts no extractor writes its
+path there (review found the docstring claiming a test that did not
+exist). Review also found two edge cases (an empty basename; an empty
+scratch name threading the display name between every character) and
+**a pre-existing bare 500**: `routes/projects.py` caught
+`UnsupportedDocumentError` and `ValueError`, and `MalformedDocumentError`
+is neither — a corrupt workspace upload is now a 422 naming the file,
+matching `routes/chat.py`.
+
+#### 3. The OCR confidence was the older engine's fingerprint
+
+`0.82` is exactly `§8.1u`'s figure for `rapidocr-onnxruntime` 1.2.3 on
+the operator's six-page rate schedule (1.4.4: `0.92`, 100 lines against
+87). Measured from PyPI and the wheels: 1.2.3 and 1.2.13 ship PP-OCRv3,
+1.3.0 and 1.4.4 PP-OCRv4; Python caps are 1.2.3 none, 1.2.4–1.2.8
+`<=3.10`, 1.2.9–1.3.17 `<3.12`, 1.3.18–1.4.4 `<3.13`. On Python 3.13 the
+range resolves to 1.2.3. **That the upload is the same document `§8.1u`
+measured is an inference**, from page count, subject and the identical
+figure.
+
+The OCR warning now states the release and the Python constraint when a
+pre-1.3 release read the page, and prescribes nothing. **The first
+draft said "running on Python 3.12 would use the newer engine"; review
+showed that untrue as a remedy** — `scripts/Start-AnalystAI.ps1` tries
+`py -3` first and reuses an existing `.venv` with a plain `pip install
+-r`, so a relaunch keeps 1.2.3 — **and `pyproject.toml` declares
+`requires-python = ">=3.13"`**, so on every Python the project declares,
+the newer engine cannot install. Which Python to run is now an
+**operator decision**, recorded below.
+
+#### Verification and mutation record
+
+117 new tests: `tests/test_xlsx_cached_blank.py` (81, including one
+negative fixture per surveyed producer shape and one per second-round
+divergence), `tests/test_scratch_names.py` (18, all three upload paths
+end to end, with real section text), `tests/test_ocr_engine_line.py`
+(18). Mutation, final code: **xlsx probe and renderer 41 mutants, 39
+red, 2 equivalent** — both redundant second locks: the entity-
+declaration handler behind the DOCTYPE handler, and the nested-element
+flag behind the formula cross-check; **names 11/11 red; OCR note 6/6
+red.** Three tests were theatre and were caught: "stops reading once
+every cell is found" (the parse error after the cell returned the same
+answer with the early stop deleted — replaced by a byte count); every
+DOCTYPE fixture (each also declared an entity, so either handler caught
+it — a bare-DOCTYPE fixture added); and the section-text half of the
+name-leak tests (every extraction was a blank PDF with empty text, so a
+reviewer's plugin writing the scratch name into section text passed —
+it now fails three tests). Fixtures
+forged over openpyxl bases now strip `fullCalcOnLoad`, because openpyxl
+plus `t="str"` is a combination no calculating producer writes; one
+fixture match on `<v></v>` failed without `lxml` (review) and now
+accepts every spelling.
+
+#### For the operator — confirm the cause locally, safely
+
+A PowerShell one-liner, tested here under PowerShell 7.5.3 against both
+fixture shapes, prints for every `J14`/`J15` cell only its `t`, whether
+it holds a formula, and whether its value element is empty, absent or
+populated — never the formula or the value — plus the `<Application>`
+claim and `<calcPr>`. `t=str`, `v=empty` and a `calcPr` without
+`fullCalcOnLoad` or `calcMode="manual"` means cause (1), and this change
+clears those warnings. Anything else means the cells really are
+uncalculated, and the warning now says why. **Its output is structural
+and carries no cell content; the workbook itself must not leave the
+workstation.**
+
+#### Operator decisions opened by this session
+
+- **Python 3.12 vs 3.13 for OCR quality.** `pyproject.toml` says
+  `>=3.13`; `requirements.txt`'s comment says 1.4.x resolves on
+  3.11/3.12; the launcher accepts 3.11+. They disagree, and the choice
+  decides whether scanned pages are read by PP-OCRv3 or v4.
+
+#### Still open
+
+- **Fake cached zeros — the largest remaining silent hazard for
+  cross-analysis.** XlsxWriter writes `<v>0</v>` for every formula
+  it did not compute (measured), SXSSF writes `<v>0.0</v>`, LibreOffice
+  in manual mode `t="n"` `<v>0</v>`; this tool reads each as a real
+  zero, silently. The same `calculation_distrust` flags would identify
+  most such workbooks, and none of the 15 Excel files carries them —
+  but a workbook-level warning was not built here.
+- `pypdf` logs `invalid pdf header: b'not a'` — five bytes of file
+  content — to stderr on a malformed PDF. `cui-compliance-constraints
+  §2d` binds this code, not the library; not changed.
