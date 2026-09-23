@@ -31,7 +31,13 @@ from app.documents.base import (
     ExtractorUnavailableError,
     MalformedDocumentError,
 )
-from app.reconcile import Grid, column_letter, reconcile, render
+from app.reconcile import (
+    RECONCILIATION_LABEL,
+    Grid,
+    column_letter,
+    reconcile,
+    render,
+)
 
 _column_letter = column_letter
 """One definition, shared with :mod:`app.reconcile`.
@@ -271,7 +277,7 @@ class XlsxExtractor(DocumentExtractor):
                 if reconciliation:
                     sections.append(
                         DocumentSection(
-                            label=f"Arithmetic reconciliation of {name}",
+                            label=f"{RECONCILIATION_LABEL} {name}",
                             text=reconciliation,
                         )
                     )

@@ -38,6 +38,7 @@ from app.documents.base import (
     ExtractorUnavailableError,
     MalformedDocumentError,
 )
+from app.reconcile import RECONCILIATION_LABEL
 
 DEFAULT_MAX_PAGES: int | None = None
 """Pages rendered. ``None`` means every one of them.
@@ -162,7 +163,7 @@ class PdfExtractor(DocumentExtractor):
             if reconciliation:
                 built.append(
                     DocumentSection(
-                        label=f"Arithmetic reconciliation of {table.label}",
+                        label=f"{RECONCILIATION_LABEL} {table.label}",
                         text=reconciliation,
                     )
                 )
