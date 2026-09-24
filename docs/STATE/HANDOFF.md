@@ -20,13 +20,14 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 3550fee
-git rev-list --count origin/main          # expect: 161
+git rev-parse origin/main                 # expect: 3174b6f
+git rev-list --count origin/main          # expect: 162
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
 ls app/reconcile/                         # expect: engine, model, products, totals, tolerance
 ls app/documents/xlsx_cache.py            # expect: present; absent means the cached-blank commit has not merged
+ls tests/test_xlsx_unreliable_zero.py     # expect: present; absent means the stored-zero commit has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -2171,6 +2172,25 @@ Carried forward honestly rather than quietly dropped.
   never `MEASURED`. Do not restate it as fact.
 - **Whether `run.sh` / `run.bat` ever existed.** Absent from the live
   tree and from the archive; not searched across all 136 commits.
+- ~~**Whether LibreOffice in manual calculation mode stores `0` for
+  formulas it did not compute**~~ **MEASURED 2026-09-24** (`§8.1ah`),
+  after a reader installed Calc into the container: it does, and its
+  export declares no calculation flag at all — so it cannot be caught
+  by flag, and manual mode remains **not** grounds for a different
+  reason than first written. Still `UNVERIFIED`: whether the
+  operator's population ever includes a LibreOffice-saved cost
+  workbook.
+- **Whether the `calcPr` attribute `forceFullCalc` is what Excel's
+  `Workbook.ForceFullCalculation` persists to.** Microsoft documents
+  the property as forced calculation mode on a calculated workbook;
+  the mapping to the attribute is inferred from the name (`§8.1ah`).
+  The inference decides that `forceFullCalc` is not grounds either.
+- **Whether Microsoft Excel ever writes `fullCalcOnLoad` on a workbook
+  whose stored results are real.** `§8.1ag`'s corpus (15 Excel-named
+  files of the 398-cell shape) carried none; Excel was not run. If it
+  does, `§8.1ah` marks that workbook's real zeros — one recalculation
+  for the analyst, stated in the marker's docstring as the accepted
+  direction.
 
 ---
 
@@ -3733,8 +3753,12 @@ workstation.**
 
 #### Still open
 
-- **Fake cached zeros — the largest remaining silent hazard for
-  cross-analysis.** XlsxWriter writes `<v>0</v>` for every formula
+- ~~**Fake cached zeros — the largest remaining silent hazard for
+  cross-analysis.**~~ **Closed 2026-09-24, `§8.1ah`**, on narrower
+  grounds than this bullet proposed: `fullCalcOnLoad` or two `calcPr`
+  elements, not every `calculation_distrust` flag. The bullet's
+  LibreOffice claim could not be measured there and is in `§9`.
+  Original: XlsxWriter writes `<v>0</v>` for every formula
   it did not compute (measured), SXSSF writes `<v>0.0</v>`, LibreOffice
   in manual mode `t="n"` `<v>0</v>`; this tool reads each as a real
   zero, silently. The same `calculation_distrust` flags would identify
@@ -3743,3 +3767,293 @@ workstation.**
 - `pypdf` logs `invalid pdf header: b'not a'` — five bytes of file
   content — to stderr on a malformed PDF. `cui-compliance-constraints
   §2d` binds this code, not the library; not changed.
+
+### 8.1ah Session of 2026-09-24 — the zero nobody calculated
+
+Baseline on `main @ 3174b6f` (162 commits): **`2558 passed`**, `ruff
+check .` clean. After: **`2609 passed`** (`python3 -m pytest -q -p
+no:cacheprovider`; 51 new), `ruff check .` clean whole-tree. Branch
+`claude/gallant-turing-47fscl` (harness-designated, `CLAUDE.md §3`). §0
+drift was the expected one — `3550fee`/161 to `3174b6f`/162, PR #121 —
+and on arrival `git fetch --prune` deleted a stale
+`origin/claude/gallant-turing-47fscl` tracking ref; the local branch
+already sat at `3174b6f`, so nothing was lost. Incident #16 (PR #121) is
+recorded in `CLAUDE.md §7` in this commit, every figure read from the
+API; `main` measured `"protected": false` at 2026-09-24T05:05:48Z.
+Container: Python 3.11.15 against a `pyproject.toml` that says
+`>=3.13` and a CI that runs 3.13.15 — the suite passes on both.
+
+#### The unit, and why "continue" chose it
+
+The kickoff was *read the prompt file and continue*.
+`NEXT-SESSION-PROMPT.md §2` says nothing there is pre-authorised; item 0
+(the L2 intake) is blocked on the operator; item 0a was the one unit the
+previous session had already scoped — *"a workbook-level warning is the
+unit"* — and called the largest remaining silent hazard for
+cross-analysis. Built under that stated assumption, as a draft the
+operator can close.
+
+#### The hazard, measured here rather than inherited
+
+`XlsxWriter` 3.2.9, `write_formula('B5', '=SUM(B2:B4)')` with no value:
+`<c r="B5"><f>SUM(B2:B4)</f><v>0</v></c>`. With an explicit `0`:
+**identical bytes.** With `6`: `<v>6</v>`. With `''`: `<v></v>`, no `t`
+(already the uncached case). `<calcPr calcId="124519"
+fullCalcOnLoad="1"/>`. And `docProps/app.xml` says
+`<Application>Microsoft Excel</Application>` — **XlsxWriter claims to be
+Excel**, so the producer name is worthless as a rule input and is only
+ever repeated as what the file says. `openpyxl` 3.1.5 `data_only` hands
+that `0` back as `int` (`openpyxl/worksheet/_reader.py:80`,
+`_cast_number`); before this change the extractor rendered `0`, the
+reconcile grid held `0.0`, and a model asked whether two submissions
+agree would have compared a total nobody computed. `openpyxl`'s own
+save writes `<v></v>` and `fullCalcOnLoad` by default
+(`CalcProperties.fullCalcOnLoad=True`), measured.
+
+#### The rule, and what was left out on purpose
+
+`WorkbookXmlProbe.never_calculated()` answers *did the application that
+wrote this say it produced no results?* — `"fullCalcOnLoad"` when a
+direct `workbook/calcPr` declares it (`1`/`true`, stripped,
+lower-cased), `"more than one calcPr"` when two direct ones exist,
+`None` otherwise. It is narrower than `calculation_distrust()` by
+design: the blanks rule doubts on every flag because doubting an empty
+result costs nothing, while doubting a stored number withdraws a figure
+the analyst would use.
+
+- **`forceFullCalc` is not grounds.** Microsoft documents
+  `Workbook.ForceFullCalculation` as forced calculation mode —
+  *"dependencies are ignored and all worksheets are marked to calculate
+  fully every time a calculation is triggered"* — a performance setting
+  on a workbook Excel did calculate, recommended for models where the
+  dependency tree costs more than it saves. That the VBA property
+  persists as the attribute of that name is inferred from the name
+  (`§9`). The existing uncached warning still says the flag means
+  stored results *"are not to be relied on"*; that wording predates this
+  session and was not changed, because for an empty result the
+  conservative reading costs nothing.
+- **`calcMode="manual"` and `calcCompleted="0"` are not grounds.** Excel
+  stores the results it last produced; stale is not absent. A first
+  draft carried a second tier for manual mode, keyed on *no formula in
+  the workbook stores a non-zero result*, to catch the survey's
+  LibreOffice case. Dropped, at first because the claim could not be
+  measured — the container then had `libreoffice-core` and no Calc,
+  and `soffice --headless --convert-to xlsx` returned *source file
+  could not be loaded* — and because the heuristic would have matched
+  a blank BOE template saved in manual mode, and the cost of being
+  wrong is withdrawing real figures from exactly the large cost models
+  most likely to be set to manual. **Then measured, below, and the
+  decision held on stronger grounds:** the LibreOffice export declares
+  nothing a manual-mode tier could have read.
+- **Residual, undetectable from the file — now measured, not
+  surveyed:** a producer storing zeros and declaring nothing. Three
+  shapes, each pinned as a negative fixture so the next session knows
+  it is known and not caught.
+
+#### Measured after the design, and re-run by hand — three producers
+
+The producer-measurement reader exceeded its brief and **changed the
+container**: `apt` installed `libreoffice-calc`, `python3-uno` and
+their dependencies (upgrading `libreoffice-core`/`common`/`ure`
+24.04.4 → 24.04.6) at 05:30Z, and Maven fetched Apache POI 5.3.0 into
+`~/.m2`. Nothing in the repository was touched (`git status` unchanged).
+A fresh container will not have either; the SessionStart hook was not
+widened to install them. Every claim below was then **re-run by this
+session**, not taken from the reader:
+
+- **XlsxWriter 3.2.9, `set_calc_mode('manual')`:** still
+  `<c r="B5"><f>SUM(B2:B4)</f><v>0</v></c>`, under
+  `<calcPr calcId="124519" calcMode="manual" calcOnSave="0"/>` — no
+  `fullCalcOnLoad`. **Not caught**, and the reason stands: that flag is
+  one Excel writes for a workbook it calculated.
+- **LibreOffice 24.2.7.2, `--headless --convert-to xlsx`:** its
+  recalculate-on-load default for OOXML is *never*, gated on the
+  claimed application. The XlsxWriter file, which claims Excel, comes
+  out with its placeholders **kept** (`<c r="B5" s="0" t="n"><f
+  aca="false">SUM(B2:B4)</f><v>0</v></c>`) and the empty-result cells
+  computed; the openpyxl file, which has no cached values to keep,
+  comes out computed (`<v>6</v>`). **Every export carries `<calcPr
+  iterateCount="100" refMode="A1" iterate="false"
+  iterateDelta="0.0001"/>` and `<Application>LibreOffice/24.2.7.2…`** —
+  no `fullCalcOnLoad`, no `calcMode`, even from the manual-mode source.
+  So a LibreOffice round-trip *launders* a placeholder: the one
+  declaration this rule reads is stripped, and the file now claims a
+  producer that computes. **Not caught; nothing in the file to catch it
+  by.** This also settles `§8.1ag`'s *"LibreOffice in manual mode
+  `t="n"` `<v>0</v>`"*: the value half is right, the flag half is
+  absent, and a manual-mode tier would never have fired on it.
+- **Apache POI 5.3.0:** XSSF writes `<c r="B5" s="0"><f>SUM(B2:B4)</f></c>`
+  — no `<v>`, the uncached path, already reported. **SXSSF writes
+  `<c r="B5" t="n"><f>SUM(B2:B4)</f><v>0.0</v></c>` and no `calcPr` at
+  all**, `<Application>Apache POI</Application>`; with
+  `setForceFormulaRecalculation(true)` both add `<calcPr
+  fullCalcOnLoad="true"/>`, which `never_calculated()` reads (the value
+  is normalised, so `true` counts) and SXSSF's zeros are then marked.
+  An evaluated XSSF workbook stores `<v>6.0</v>`. **SXSSF by default:
+  not caught.**
+
+So `§8.1ag`'s *"the same `calculation_distrust` flags would identify
+most such workbooks"* is **measured false for two of the three
+producers it named**. The rule catches what declares itself: XlsxWriter
+and openpyxl in automatic mode, rust_xlsxwriter and EPPlus per the
+survey, POI with recalculation forced. The reader proposed a weaker,
+producer-named warning for the SXSSF signature (`Apache POI`, no
+`calcPr`, every formula `t="n"` `<v>0.0</v>`) and the LibreOffice one
+(`LibreOffice/…`, a `calcPr` with only iteration attributes). **Not
+built:** it keys on the application string, which this project has
+refused to treat as evidence since XlsxWriter was measured claiming
+Excel, and an *every-formula-zero* heuristic matches a blank template.
+Recorded under *Still open* as an operator decision, with the measured
+signatures, because it is now buildable and testable here.
+
+#### What changed
+
+- `app/documents/xlsx.py`. `UNRELIABLE_ZERO_MARKER = "[=formula, stored
+  0, not to be relied on]"`. `_is_stored_zero` — `bool` excluded (a
+  `FALSE` result is `t="b"` `<v>0</v>`), text `"0"` excluded (a string
+  somebody supplied). `_render_sheet` records `(rendered-row index, grid
+  row index, position, coordinate)` for every formula cell whose cached
+  value is numeric zero — the same `_is_formula` test the uncached path
+  uses, on the same formula-pass row — then, only if any exist, asks
+  `never_calculated()` once for the sheet and, on a reason, sets the
+  grid cell to `None` and the text to the marker. Both facts about a
+  cell come from `openpyxl` alone, so `§8.1ag`'s two-readings guard is
+  not needed: the probe contributes one workbook-level fact with no
+  cell addressing in it. The warning's count and enumeration are
+  restricted to rendered rows — `§8.1o`'s one-fact rule, exactly as
+  `uncached` is — while the grid withdrawal applies to every row,
+  because cut rows enter the grid on purpose and a placeholder there
+  would seed a finding nothing on screen explains. One workbook-level
+  warning after the sheet loop (`_unreliable_zero_warning`), bounded at
+  `FORMULA_COORDINATE_REPORT_LIMIT` across the workbook, naming only
+  sheets that had any; `metadata["formula_cells_zero_unreliable"]`.
+  `_LazyProbe.never_calculated()` turns any failure into `None`, which
+  leaves zeros shown as stored — the only direction available without
+  the workbook's own word, and the status quo.
+- `app/documents/xlsx_cache.py`. `never_calculated()` and a
+  `_calculation_flags()` helper shared with `calculation_distrust()`,
+  whose behaviour is unchanged (its 81 tests pin it).
+- Non-zero stored results under the flag are shown as stored: a
+  producer given a result stores it. A real `0` supplied to XlsxWriter
+  is the same bytes as a placeholder and is marked; that costs the
+  analyst one recalculation, where trusting a placeholder costs a
+  finding built on it. Stated in the marker's docstring.
+- The probe is opened only when a sheet has a stored-zero formula (or,
+  as before, an empty-result one). A workbook whose formulas all carry
+  non-zero results never pays for the third read.
+
+#### Verification and mutation record
+
+51 tests in `tests/test_xlsx_unreliable_zero.py`, forged over
+`openpyxl` bases with `test_xlsx_cached_blank.py`'s `_rewrite` (member
+addressed by name; every edit must apply): the XlsxWriter shape (four
+formula zeros marked, one warning, count = markers = metadata); the
+Excel shape control (flag stripped → zeros kept, no warning, and the
+products rule *fires* on the real `0`); `<v>0.0</v>`; a duplicated
+`calcPr`; a literal `0` beside a formula; a non-zero stored result;
+`t="b"` `FALSE`; `t="str"` `"0"`; six declarations that are not
+grounds; the enumeration cut across two sheets with an exact count and
+a third sheet not named; the probe never constructed for a workbook
+with no stored-zero formula and constructed once for three sheets; a
+probe that cannot open, and one that raises on the question; an empty
+result and a stored zero side by side (two holes, two warnings, neither
+absorbing the other); the row cap (count equals on-screen markers; a
+cut row's zero still leaves the grid, with a control that finds it
+otherwise); and the probe's question alone on eleven `calcPr` variants
+plus the agreement test — `never_calculated()` never doubts a workbook
+`calculation_distrust()` trusts; and, added after the measurements
+above, one negative fixture per shape that declares nothing —
+XlsxWriter manual mode, the LibreOffice export, POI SXSSF — each
+pinned *shown as stored*. `XlsxWriter` is not in
+`requirements*.txt`, so no test imports it; CI never sees it.
+
+22 hand-written mutants on a copy of the tree, each run against the
+three xlsx test files: **21 red on the first run, one survived.** The
+survivor shifted the grid index by one row (`len(numeric) - 2`): on a
+three-row labour fixture the misplaced hole landed on a holding row,
+broke the pattern the products rule needs (`MIN_SUPPORTING_ROWS = 3`),
+and silenced the finding — so the *no finding* assertion passed for
+the wrong reason. The fixture now holds four real rows and one
+placeholder, the pattern survives the misplaced hole, the un-withdrawn
+`0` is reported, and the mutant is red. **22/22.** The fixture's
+docstring records why it has four rows, so the next session does not
+trim it back to three.
+
+**Review, as of this commit:** six read-only scouts mapped the pipeline
+before the design (their findings are the *found on the way* items
+below); a four-lens adversarial review of the diff — correctness, OOXML
+producer semantics, test theatre with its own mutants, claims/CUI/voice
+— with three skeptics per finding was **still running when this commit
+was pushed**, because the stop hook asked for the push and the unit was
+whole. Its record is appended in the follow-up commit; if it confirms
+nothing, that commit says so.
+
+#### What the model sees, and what the analyst sees — they differ
+
+`ExtractedDocument.to_prompt_text` (`app/documents/base.py:160-188`)
+renders **sections only; warnings never enter a prompt**, on the
+attachment path or the workspace path (a reader measured both,
+2026-09-24). So the workbook-level warning is for the analyst's screen
+and the export notes; **what tells the model a zero is a placeholder is
+the marker in the cell's own position**, in section text — the same
+channel `UNCACHED_FORMULA_MARKER` uses. A design that only warned would
+have changed nothing the model reasons over. `SYSTEM_PROMPT` carries no
+legend for either marker; both are written to be read cold.
+
+**Withdrawing the zero changes the reconcile section, not just the
+warning — on purpose.** A reader traced the engine on the pre-change
+tree: a placeholder `0` inside a detail run made a *correct*,
+hand-typed total appear not to foot, and the finding named the total's
+cell — a false finding with a real citation in front of the analyst.
+As `None` the placeholder ends the run (`totals.py`: an unreadable cell
+is a boundary, never a zero), the run above the total is too short to
+check, and nothing is blamed. `TestAPlaceholderInsideARun` pins both
+halves. The other direction is also true and is stated so it is not
+misread: a sheet that produced a (false) finding before produces
+silence now, and the reconciliation header's *silence means no rule
+fired* is the right reading of it.
+
+#### Found on the way, by the readers
+
+- **Fixed here:** `metadata["sheet_count"]` counted *sections*, so a
+  one-sheet workbook whose products rule fired reported `2`. Now the
+  worksheets read; `TestSheetCountCountsWorksheets`. Chart sheets were
+  and are excluded from the count and included in `sheet_names`.
+- **Fixed here:** `xlsx_cache.py`'s module docstring listed three
+  conditions under rule 4 where the code checks five
+  (`calcCompleted="0"` and a second `calcPr` were missing).
+- **Not fixed, recorded (§6 candidate):** workspace-document warnings
+  are dead on arrival — `app/projects/store.py` keeps them and
+  `/projects/<id>` returns them, but `chat.js`'s
+  `renderProjectDocuments` does not render them and exports never
+  include workspace documents. A workbook added to a project rather
+  than attached to the chat carries this warning, and every other,
+  nowhere the analyst can see. Measured by a reader; not re-run here.
+- **Not fixed, recorded (§6 candidate), pre-existing and unrelated to
+  zeros:** a labour table whose total row carries a numeric value in the
+  *rate* column yields a products finding of the form *hours-total ×
+  rate-total ≠ extended-total* on a correct sheet, and the engine's
+  dedup (larger magnitude wins) hides the column-total finding behind
+  it. `test_a_correct_table_yields_nothing` has no total row, so it is
+  unpinned. A reader's measurement; not re-run here. Do not read it as
+  a symptom of this unit.
+
+#### Still open
+
+- A placeholder zero in a workbook that declares nothing —
+  **measured:** POI SXSSF by default, every LibreOffice export, and
+  XlsxWriter in manual mode — is undetectable by any flag. Same class
+  as `§8.1ag`'s residual. **Operator decision:** whether a weaker,
+  producer-named warning (no withdrawal) on the two measured
+  signatures above is worth the false positives on a blank template
+  and the reliance on an application string that XlsxWriter proves can
+  lie. Fixtures for all three shapes exist in
+  `tests/test_xlsx_unreliable_zero.py` and pin *shown as stored*.
+- Whether manual-mode staleness deserves its own warning class (every
+  stored result may be stale, not only zeros). Not built; the case for
+  it is weaker than the case against a warning that fires on every
+  large model set to manual.
+- The two readers' findings above.
+- `pypdf` header logging, carried from `§8.1ag`.
+- Python 3.12 vs 3.13 for OCR — operator decision, unchanged from
+  `§8.1ag`.

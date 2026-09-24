@@ -93,7 +93,7 @@ not modify them.
   `cui-compliance-constraints §6`; it does not evade them.
 - Auto-merge is disabled at the repo level (confirmed by user
   settings check). Every Claude Code PR opens as **DRAFT**.
-- **Fifteen impulse-merge incidents are recorded.** The first six:
+- **Sixteen impulse-merge incidents are recorded.** The first six:
   Sessions 2, 6, 17/18,
   two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and merged at
   `19:40:07Z` (three seconds); and PR #96, marked ready at `20:15:41Z`
@@ -224,9 +224,32 @@ not modify them.
   quota notice was created at `00:55:17Z`, **one second before**
   `merged_at`. Nothing orphaned — `claude/gallant-cori-c2xp20` still
   points at the merged head `5a7601f`.
+- **Sixteenth incident, 2026-09-23: PR #121, marked ready at
+  `12:44:54Z` and merged at `12:45:00Z` — six seconds, both times the
+  API's** (`issues/121/events` `ready_for_review`; `pulls/121`
+  `merged_at`, which the merge commit `3174b6f` matches). **PR #121 was
+  the pull request that recorded incident #15** — the fourth time the
+  record of one incident has become the next (#96 recorded #4 and
+  became #5, #100 reported #5 and became #6, #120 recorded #14 and
+  became #15). Its body opened **"DRAFT."**, said this section recorded
+  fifteen incidents and `main` was measured `"protected": false`, and
+  stated **"This branch holds one complete unit. Nothing further is
+  planned for it."** On the one clock, all thirteen incidents with a PR
+  number: #95 4, #96 4, #100 8, #101 5, #103 6, #114 8, #115 4, #116 4,
+  #117 4, #118 4, #119 3, #120 5 and #121 **6** seconds — 65 over
+  thirteen, a mean of 5.0. CI had finished green before the merge, as on
+  all twelve before it: both `test` jobs on head `a930fe3` report
+  `2558 passed` in their logs — job `107047895863` completed at
+  `04:44:55Z`, job `107048114471` at `04:45:50Z` — **7 hours 59
+  minutes** before `merged_at`, the widest margin of the thirteen (the
+  others ran from #119's 22 seconds to #101's 36 minutes). Green is not
+  reviewed: `pulls/121/reviews` is empty; no human or bot reviewed it.
+  Codex's quota notice was created at `12:44:58Z`, **two seconds
+  before** `merged_at`. Nothing orphaned — `claude/magical-mayer-a0k6hk`
+  still points at the merged head `a930fe3`.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Twelve for twelve across #95, #96, #100, #101, #103,
-  #114, #115, #116, #117, #118, #119 and #120. A report that #119 had no
+  steady state.** Thirteen for thirteen across #95, #96, #100, #101,
+  #103, #114, #115, #116, #117, #118, #119, #120 and #121. A report that #119 had no
   Codex comment at all was true until `00:23:12Z` and false after it.
   **An absence holds only as of the moment it was checked — record the
   moment with it, and re-read before relying on it.**
@@ -270,6 +293,9 @@ not modify them.
   `main @ 3550fee` (161 commits) is `"protected": false`**
   (`GET /repos/polittdj/AI-LLM-Interface/branches/main`). Eleven
   incidents, #5 through #15, now post-date the ruling.
+- **Measured again 2026-09-24T05:05:48Z, after incident #16:
+  `main @ 3174b6f` (162 commits) is `"protected": false`** (same
+  endpoint). Twelve incidents, #5 through #16, now post-date the ruling.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author
