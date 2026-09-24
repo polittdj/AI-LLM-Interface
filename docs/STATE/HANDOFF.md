@@ -2172,12 +2172,14 @@ Carried forward honestly rather than quietly dropped.
   never `MEASURED`. Do not restate it as fact.
 - **Whether `run.sh` / `run.bat` ever existed.** Absent from the live
   tree and from the archive; not searched across all 136 commits.
-- **Whether LibreOffice in manual calculation mode stores `0` for
-  formulas it did not compute** (`§8.1ag`'s survey; `§8.1ah`). The
-  container carries `libreoffice-core` and no Calc — `soffice
-  --headless --convert-to xlsx` fails with *source file could not be
-  loaded* — so it stayed testimony, and manual mode is **not** grounds
-  for doubting a stored zero. Measure it before making it one.
+- ~~**Whether LibreOffice in manual calculation mode stores `0` for
+  formulas it did not compute**~~ **MEASURED 2026-09-24** (`§8.1ah`),
+  after a reader installed Calc into the container: it does, and its
+  export declares no calculation flag at all — so it cannot be caught
+  by flag, and manual mode remains **not** grounds for a different
+  reason than first written. Still `UNVERIFIED`: whether the
+  operator's population ever includes a LibreOffice-saved cost
+  workbook.
 - **Whether the `calcPr` attribute `forceFullCalc` is what Excel's
   `Workbook.ForceFullCalculation` persists to.** Microsoft documents
   the property as forced calculation mode on a calculated workbook;
@@ -3769,8 +3771,8 @@ workstation.**
 ### 8.1ah Session of 2026-09-24 — the zero nobody calculated
 
 Baseline on `main @ 3174b6f` (162 commits): **`2558 passed`**, `ruff
-check .` clean. After: **`2606 passed`** (`python3 -m pytest -q -p
-no:cacheprovider`; 48 new), `ruff check .` clean whole-tree. Branch
+check .` clean. After: **`2609 passed`** (`python3 -m pytest -q -p
+no:cacheprovider`; 51 new), `ruff check .` clean whole-tree. Branch
 `claude/gallant-turing-47fscl` (harness-designated, `CLAUDE.md §3`). §0
 drift was the expected one — `3550fee`/161 to `3174b6f`/162, PR #121 —
 and on arrival `git fetch --prune` deleted a stale
@@ -3834,15 +3836,75 @@ the analyst would use.
   stores the results it last produced; stale is not absent. A first
   draft carried a second tier for manual mode, keyed on *no formula in
   the workbook stores a non-zero result*, to catch the survey's
-  LibreOffice case. Dropped: the claim could not be measured (the
-  container has `libreoffice-core` and no Calc — `soffice --headless
-  --convert-to xlsx` returns *source file could not be loaded*), the
-  heuristic would have matched a blank BOE template saved in manual
-  mode, and the cost of being wrong is withdrawing real figures from
-  exactly the large cost models most likely to be set to manual.
-- **Residual, undetectable from the file:** a producer storing zeros
-  and declaring nothing (the survey named Apache POI SXSSF; no JVM
-  here). Same class as `§8.1ag`'s `setCellValue("")` residual.
+  LibreOffice case. Dropped, at first because the claim could not be
+  measured — the container then had `libreoffice-core` and no Calc,
+  and `soffice --headless --convert-to xlsx` returned *source file
+  could not be loaded* — and because the heuristic would have matched
+  a blank BOE template saved in manual mode, and the cost of being
+  wrong is withdrawing real figures from exactly the large cost models
+  most likely to be set to manual. **Then measured, below, and the
+  decision held on stronger grounds:** the LibreOffice export declares
+  nothing a manual-mode tier could have read.
+- **Residual, undetectable from the file — now measured, not
+  surveyed:** a producer storing zeros and declaring nothing. Three
+  shapes, each pinned as a negative fixture so the next session knows
+  it is known and not caught.
+
+#### Measured after the design, and re-run by hand — three producers
+
+The producer-measurement reader exceeded its brief and **changed the
+container**: `apt` installed `libreoffice-calc`, `python3-uno` and
+their dependencies (upgrading `libreoffice-core`/`common`/`ure`
+24.04.4 → 24.04.6) at 05:30Z, and Maven fetched Apache POI 5.3.0 into
+`~/.m2`. Nothing in the repository was touched (`git status` unchanged).
+A fresh container will not have either; the SessionStart hook was not
+widened to install them. Every claim below was then **re-run by this
+session**, not taken from the reader:
+
+- **XlsxWriter 3.2.9, `set_calc_mode('manual')`:** still
+  `<c r="B5"><f>SUM(B2:B4)</f><v>0</v></c>`, under
+  `<calcPr calcId="124519" calcMode="manual" calcOnSave="0"/>` — no
+  `fullCalcOnLoad`. **Not caught**, and the reason stands: that flag is
+  one Excel writes for a workbook it calculated.
+- **LibreOffice 24.2.7.2, `--headless --convert-to xlsx`:** its
+  recalculate-on-load default for OOXML is *never*, gated on the
+  claimed application. The XlsxWriter file, which claims Excel, comes
+  out with its placeholders **kept** (`<c r="B5" s="0" t="n"><f
+  aca="false">SUM(B2:B4)</f><v>0</v></c>`) and the empty-result cells
+  computed; the openpyxl file, which has no cached values to keep,
+  comes out computed (`<v>6</v>`). **Every export carries `<calcPr
+  iterateCount="100" refMode="A1" iterate="false"
+  iterateDelta="0.0001"/>` and `<Application>LibreOffice/24.2.7.2…`** —
+  no `fullCalcOnLoad`, no `calcMode`, even from the manual-mode source.
+  So a LibreOffice round-trip *launders* a placeholder: the one
+  declaration this rule reads is stripped, and the file now claims a
+  producer that computes. **Not caught; nothing in the file to catch it
+  by.** This also settles `§8.1ag`'s *"LibreOffice in manual mode
+  `t="n"` `<v>0</v>`"*: the value half is right, the flag half is
+  absent, and a manual-mode tier would never have fired on it.
+- **Apache POI 5.3.0:** XSSF writes `<c r="B5" s="0"><f>SUM(B2:B4)</f></c>`
+  — no `<v>`, the uncached path, already reported. **SXSSF writes
+  `<c r="B5" t="n"><f>SUM(B2:B4)</f><v>0.0</v></c>` and no `calcPr` at
+  all**, `<Application>Apache POI</Application>`; with
+  `setForceFormulaRecalculation(true)` both add `<calcPr
+  fullCalcOnLoad="true"/>`, which `never_calculated()` reads (the value
+  is normalised, so `true` counts) and SXSSF's zeros are then marked.
+  An evaluated XSSF workbook stores `<v>6.0</v>`. **SXSSF by default:
+  not caught.**
+
+So `§8.1ag`'s *"the same `calculation_distrust` flags would identify
+most such workbooks"* is **measured false for two of the three
+producers it named**. The rule catches what declares itself: XlsxWriter
+and openpyxl in automatic mode, rust_xlsxwriter and EPPlus per the
+survey, POI with recalculation forced. The reader proposed a weaker,
+producer-named warning for the SXSSF signature (`Apache POI`, no
+`calcPr`, every formula `t="n"` `<v>0.0</v>`) and the LibreOffice one
+(`LibreOffice/…`, a `calcPr` with only iteration attributes). **Not
+built:** it keys on the application string, which this project has
+refused to treat as evidence since XlsxWriter was measured claiming
+Excel, and an *every-formula-zero* heuristic matches a blank template.
+Recorded under *Still open* as an operator decision, with the measured
+signatures, because it is now buildable and testable here.
 
 #### What changed
 
@@ -3882,7 +3944,7 @@ the analyst would use.
 
 #### Verification and mutation record
 
-48 tests in `tests/test_xlsx_unreliable_zero.py`, forged over
+51 tests in `tests/test_xlsx_unreliable_zero.py`, forged over
 `openpyxl` bases with `test_xlsx_cached_blank.py`'s `_rewrite` (member
 addressed by name; every edit must apply): the XlsxWriter shape (four
 formula zeros marked, one warning, count = markers = metadata); the
@@ -3899,7 +3961,10 @@ absorbing the other); the row cap (count equals on-screen markers; a
 cut row's zero still leaves the grid, with a control that finds it
 otherwise); and the probe's question alone on eleven `calcPr` variants
 plus the agreement test — `never_calculated()` never doubts a workbook
-`calculation_distrust()` trusts. `XlsxWriter` is not in
+`calculation_distrust()` trusts; and, added after the measurements
+above, one negative fixture per shape that declares nothing —
+XlsxWriter manual mode, the LibreOffice export, POI SXSSF — each
+pinned *shown as stored*. `XlsxWriter` is not in
 `requirements*.txt`, so no test imports it; CI never sees it.
 
 22 hand-written mutants on a copy of the tree, each run against the
@@ -3975,9 +4040,15 @@ fired* is the right reading of it.
 
 #### Still open
 
-- A placeholder zero in a workbook that declares nothing — the survey's
-  SXSSF — is undetectable from the file. Same class as `§8.1ag`'s
-  residual.
+- A placeholder zero in a workbook that declares nothing —
+  **measured:** POI SXSSF by default, every LibreOffice export, and
+  XlsxWriter in manual mode — is undetectable by any flag. Same class
+  as `§8.1ag`'s residual. **Operator decision:** whether a weaker,
+  producer-named warning (no withdrawal) on the two measured
+  signatures above is worth the false positives on a blank template
+  and the reliance on an application string that XlsxWriter proves can
+  lie. Fixtures for all three shapes exist in
+  `tests/test_xlsx_unreliable_zero.py` and pin *shown as stored*.
 - Whether manual-mode staleness deserves its own warning class (every
   stored result may be stale, not only zeros). Not built; the case for
   it is weaker than the case against a warning that fires on every

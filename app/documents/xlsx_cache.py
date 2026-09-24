@@ -521,12 +521,20 @@ class WorkbookXmlProbe:
         on each calculation — a setting on a workbook Excel *did*
         calculate; ``calcMode="manual"`` and ``calcCompleted="0"``,
         under which Excel stores the results it last computed, which may
-        be stale but were produced. A survey reported LibreOffice in
-        manual mode storing ``0`` for formulas it did not compute; that
-        is testimony this session could not measure (the container
-        carries LibreOffice without Calc), and reading every zero in a
-        manually calculated cost model as a placeholder would withdraw
-        real figures from the workbooks most likely to be set that way.
+        be stale but were produced. **Measured 2026-09-24, and left out
+        knowingly:** ``XlsxWriter`` after ``set_calc_mode('manual')``
+        still stores placeholder zeros and declares only
+        ``calcMode="manual" calcOnSave="0"`` — a flag Excel also writes
+        for a calculated workbook, so reading every zero under it as a
+        placeholder would withdraw real figures from the large cost
+        models most likely to be set to manual. LibreOffice 24.2.7.2
+        keeps a XlsxWriter placeholder (the file claims to be Excel, so
+        it is not recalculated on load) and exports it under a
+        ``calcPr`` carrying no calculation flag at all; Apache POI 5.3.0
+        SXSSF stores ``t="n"`` ``<v>0.0</v>`` and writes no ``calcPr``
+        unless ``setForceFormulaRecalculation(true)`` adds
+        ``fullCalcOnLoad="true"``, which this method then reads. A
+        workbook that declares nothing leaves nothing to read.
         ``HANDOFF.md §8.1ah``.
         """
         count, flags = self._calculation_flags()

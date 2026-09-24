@@ -255,10 +255,15 @@ Nothing here is pre-authorised. Confirm with the operator first.
    results. **Read `§8.1ah` before widening the grounds:**
    `forceFullCalc` is `Workbook.ForceFullCalculation`, a calculation
    mode on a workbook Excel *did* calculate; manual mode stores results
-   Excel produced; and the LibreOffice manual-mode-zeros claim is
-   survey testimony this container could not measure (it carries
-   LibreOffice without Calc). Still open there, and undetectable from
-   the file: a placeholder zero in a workbook that declares nothing.
+   Excel produced, and XlsxWriter's own manual mode writes placeholders
+   under that same flag; and LibreOffice, **measured**, keeps a
+   XlsxWriter placeholder while stripping every calculation flag, so no
+   flag rule can catch it. Still open there, undetectable from the
+   file, and pinned as negative fixtures: a placeholder zero in a
+   workbook that declares nothing — POI SXSSF by default, every
+   LibreOffice export, XlsxWriter in manual mode. Whether a weaker
+   producer-named warning is worth its false positives is an **operator
+   decision** recorded in `§8.1ah`.
    **Operator decision still open:** `pyproject.toml` says Python
    `>=3.13`, which pins OCR to the older PP-OCRv3 engine; 3.12 gets v4.
 1. **The former queue item, now superseded in framing** (L) —

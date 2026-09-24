@@ -297,6 +297,14 @@ class TestAZeroTheWorkbookStandsBehindIsKept:
         [
             pytest.param('<calcPr calcId="191029" forceFullCalc="1"/>', id="forceFullCalc"),
             pytest.param('<calcPr calcId="191029" calcMode="manual"/>', id="manual"),
+            pytest.param(
+                '<calcPr calcId="124519" calcMode="manual" calcOnSave="0"/>',
+                id="xlsxwriter-manual",
+            ),
+            pytest.param(
+                '<calcPr iterateCount="100" refMode="A1" iterate="false" iterateDelta="0.0001"/>',
+                id="libreoffice",
+            ),
             pytest.param('<calcPr calcId="191029" calcCompleted="0"/>', id="incomplete"),
             pytest.param('<calcPr calcId="191029" fullCalcOnLoad="0"/>', id="flag-off"),
             pytest.param('<calcPr calcId="191029"/>', id="bare"),
@@ -313,12 +321,49 @@ class TestAZeroTheWorkbookStandsBehindIsKept:
         these because doubting an empty result costs nothing; doubting a
         stored number withdraws it, and needs the producer's own
         statement that no result was produced.
+
+        Two of these pin a measured residual rather than a principle.
+        ``xlsxwriter-manual`` is exactly what ``XlsxWriter`` 3.2.9 writes
+        after ``set_calc_mode('manual')`` — placeholder zeros under a
+        flag Excel also writes for a calculated workbook, so the zeros
+        are shown as stored. ``libreoffice`` is what LibreOffice 24.2.7.2
+        writes on every export: it keeps a XlsxWriter placeholder (the
+        file claims to be Excel, so it is not recalculated) and strips
+        ``fullCalcOnLoad``, laundering the one declaration this rule
+        reads. Both measured in this container, 2026-09-24.
         """
         doc = XlsxExtractor().extract(_with_calc(tmp_path, calc))
         assert _fields(doc, 2) == ["Sr Engineer", "1200", "185.5", "0"]
         assert _markers(doc) == 0
         assert _zero_warnings(doc) == []
         assert doc.metadata["formula_cells_zero_unreliable"] == "0"
+
+
+    def test_a_placeholder_that_declares_nothing_is_shown_as_stored(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """Apache POI SXSSF writes ``t="n"`` ``<v>0.0</v>`` and no ``calcPr`` at all.
+
+        Measured with POI 5.3.0 in this container, 2026-09-24. Nothing in
+        the file says the zeros were not computed, so nothing here can
+        doubt them: the residual `HANDOFF.md §8.1ah` states, pinned so a
+        later session knows the shape is known and not caught.
+        """
+        path = _rewrite(
+            _cost_sheet(tmp_path / "raw.xlsx"),
+            tmp_path / "sxssf.xlsx",
+            {
+                _SHEET1: [
+                    ('<c r="D2"><f>', '<c r="D2" t="n"><f>'),
+                    (_EMPTY_VALUE, "<v>0.0</v>"),
+                ],
+                _WORKBOOK: [(_CALC_PR, "")],
+            },
+        )
+        doc = XlsxExtractor().extract(path)
+        assert _fields(doc, 2) == ["Sr Engineer", "1200", "185.5", "0.0"]
+        assert _markers(doc) == 0
+        assert _zero_warnings(doc) == []
 
 
 class TestTheEnumerationIsBounded:
