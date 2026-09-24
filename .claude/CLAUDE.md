@@ -179,8 +179,10 @@ not modify them.
   time is `merged_at`, which the merge commit `fab78eb` matches. The
   notification relay put ready at `00:22:07Z`, one second late — a
   third clock. **#13 said no session tool reads the PR timeline. That
-  was wrong:** the public REST API returns it to an unauthenticated
-  `curl`. On that one clock all eleven incidents with a PR number
+  was wrong:** the REST API returns it to `curl` from the managed
+  container — whose proxy authenticates the request as the repository
+  owner; the repository is private, and an unauthenticated call gets
+  404 (corrected 2026-09-24; this line once said "unauthenticated"). On that one clock all eleven incidents with a PR number
   compare, as #13's rule requires: #95 4, #96 4, #100 8, #101 5, #103
   6, #114 8, #115 4, #116 4, #117 4, #118 4 and #119 **3** seconds — a
   mean of 4.9, and #119 the fastest. **The ready and merge times
@@ -240,8 +242,9 @@ not modify them.
   thirteen, a mean of 5.0. CI had finished green before the merge, as on
   all twelve before it: both `test` jobs on head `a930fe3` report
   `2558 passed` in their logs — job `107047895863` completed at
-  `04:44:55Z`, job `107048114471` at `04:45:50Z` — **7 hours 59
-  minutes** before `merged_at`, the widest margin of the thirteen (the
+  `04:44:55Z`, job `107048114471` at `04:45:50Z`, the later of the two
+  **7 hours 59 minutes** before `merged_at`, the widest margin of the
+  thirteen (the
   others ran from #119's 22 seconds to #101's 36 minutes). Green is not
   reviewed: `pulls/121/reviews` is empty; no human or bot reviewed it.
   Codex's quota notice was created at `12:44:58Z`, **two seconds

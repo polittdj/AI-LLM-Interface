@@ -520,11 +520,15 @@ class WorkbookXmlProbe:
           undecidable, and a second element could otherwise hide the
           first's (the reasoning :meth:`calculation_distrust` records).
 
-        **Deliberately not here:** ``forceFullCalc``, which Microsoft
-        documents as the ``Workbook.ForceFullCalculation`` calculation
-        mode — dependencies ignored and every sheet recalculated in full
-        on each calculation — a setting on a workbook Excel *did*
-        calculate; ``calcMode="manual"`` and ``calcCompleted="0"``,
+        **Deliberately not here:** ``forceFullCalc`` — taken, from its
+        name and the Open XML SDK's ``CalculationProperties
+        .ForceFullCalculation``, to be what Excel's
+        ``Workbook.ForceFullCalculation`` persists (an inference,
+        ``HANDOFF.md §9``), which Microsoft documents as forced
+        calculation mode — dependencies ignored and every sheet
+        recalculated in full on each calculation — a setting on a
+        workbook Excel *did* calculate; ``calcMode="manual"`` and
+        ``calcCompleted="0"``,
         under which Excel stores the results it last computed, which may
         be stale but were produced. **Measured 2026-09-24, and left out
         knowingly:** ``XlsxWriter`` after ``set_calc_mode('manual')``

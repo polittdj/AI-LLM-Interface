@@ -16,9 +16,12 @@ from the arithmetic when, and only when, the workbook declares
 nothing keeps every zero — a blank template's ``=H15*I15`` over empty
 inputs is a real ``0``, and Excel writes no such flag.
 ``forceFullCalc``, ``calcMode="manual"`` and ``calcCompleted="0"`` are
-deliberately *not* grounds: Microsoft documents the first as a
-calculation mode on a workbook Excel did calculate, and under the other
-two Excel stores the results it last produced. ``HANDOFF.md §8.1ah``.
+deliberately *not* grounds: the first is taken (from its name; an
+inference, ``HANDOFF.md §9``) to be what Excel's
+``Workbook.ForceFullCalculation`` persists, which Microsoft documents as
+a calculation mode on a workbook Excel did calculate, and under the
+other two Excel stores the results it last produced.
+``HANDOFF.md §8.1ah``.
 
 Every fixture is forged over an ``openpyxl`` base by rewriting the
 named sheet part, as ``test_xlsx_cached_blank.py`` does and for the
@@ -111,14 +114,21 @@ def _labour_table(tmp_path: pathlib.Path, *, flag: bool) -> pathlib.Path:
     sheet = workbook.active
     sheet.title = "Labour"
     sheet.append(["Category", "Hours", "Rate", "Extended"])
-    for row, (label, hours, rate, _stored) in enumerate(_LABOUR, start=2):
+    # A blank spacer row, so the rendered-row index and the grid-row
+    # index diverge: a mutant that confused the two survived every
+    # fixture without one (review, 2026-09-24).
+    sheet.append([])
+    for row, (label, hours, rate, _stored) in enumerate(_LABOUR, start=3):
         sheet.append([label, hours, rate, f"=B{row}*C{row}"])
     raw = tmp_path / "raw.xlsx"
     workbook.save(raw)
     edits: dict[str, list] = {
         _SHEET1: [
-            (f"<f>B{row}*C{row}</f><v></v>", f"<f>B{row}*C{row}</f><v>{stored}</v>")
-            for row, (_label, _hours, _rate, stored) in enumerate(_LABOUR, start=2)
+            (
+                re.compile(rf"<f>B{row}\*C{row}</f>(?:<v\s*/>|<v></v>)"),
+                f"<f>B{row}*C{row}</f><v>{stored}</v>",
+            )
+            for row, (_label, _hours, _rate, stored) in enumerate(_LABOUR, start=3)
             if stored
         ]
         + [_ZERO]
@@ -174,8 +184,54 @@ class TestAPlaceholderZeroIsWithdrawn:
         assert "Sheet 'CostVol': D2, D3, B4, D4." in warning
         assert "The workbook declares fullCalcOnLoad" in warning
         assert UNRELIABLE_ZERO_MARKER in warning
-        assert "name the application that wrote it as" in warning
+        assert (
+            f"name the application that wrote it as "
+            f"'Microsoft Excel Compatible / Openpyxl {openpyxl.__version__}'." in warning
+        )
         assert "Ctrl+Alt+F9" in warning
+
+    def test_a_workbook_naming_no_application_gets_no_producer_sentence(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        path = _rewrite(
+            _cost_sheet(tmp_path / "raw.xlsx"),
+            tmp_path / "anon.xlsx",
+            {
+                _SHEET1: [_ZERO],
+                "docProps/app.xml": [(re.compile(r"<Application>[^<]*</Application>"), "")],
+            },
+        )
+        (warning,) = _zero_warnings(XlsxExtractor().extract(path))
+        assert "name the application" not in warning
+        assert "declares fullCalcOnLoad" in warning
+
+    def test_the_real_producer_matches_the_forged_shape(self, tmp_path: pathlib.Path) -> None:
+        """The forged fixtures imitate XlsxWriter's bytes; here are the bytes.
+
+        ``python-pptx`` in ``requirements.txt`` depends on XlsxWriter, so
+        CI has it (review corrected a note saying it did not).
+        """
+        xlsxwriter = pytest.importorskip("xlsxwriter")
+        path = tmp_path / "real.xlsx"
+        workbook = xlsxwriter.Workbook(str(path))
+        sheet = workbook.add_worksheet("CostVol")
+        sheet.write_row(0, 0, ["Category", "Hours", "Rate", "Extended"])
+        sheet.write_row(1, 0, ["Sr Engineer", 1200, 185.50])
+        sheet.write_formula("D2", "=B2*C2")
+        sheet.write_row(2, 0, ["Technician", 800, 92.25])
+        sheet.write_formula("D3", "=B3*C3")
+        sheet.write(3, 0, "TOTAL")
+        sheet.write_formula("B4", "=SUM(B2:B3)")
+        sheet.write_formula("D4", "=SUM(D2:D3)")
+        workbook.close()
+        doc = XlsxExtractor().extract(path)
+        assert _fields(doc, 2) == ["Sr Engineer", "1200", "185.5", UNRELIABLE_ZERO_MARKER]
+        assert _fields(doc, 4) == ["TOTAL", UNRELIABLE_ZERO_MARKER, "", UNRELIABLE_ZERO_MARKER]
+        assert _markers(doc) == 4
+        (warning,) = _zero_warnings(doc)
+        assert "Sheet 'CostVol': D2, D3, B4, D4." in warning
+        assert "declares fullCalcOnLoad" in warning
+        assert "wrote it as 'Microsoft Excel'." in warning
 
     def test_the_warning_count_and_the_markers_on_screen_are_one_fact(
         self, tmp_path: pathlib.Path
@@ -193,13 +249,13 @@ class TestAPlaceholderZeroIsWithdrawn:
         products rule says so.
         """
         doc = XlsxExtractor().extract(_labour_table(tmp_path, flag=True))
-        assert _fields(doc, 6) == ["Intern", "300", "40", UNRELIABLE_ZERO_MARKER]
-        assert _fields(doc, 2) == ["Sr Engineer", "1200", "185.5", "222600"]
+        assert _fields(doc, 7) == ["Intern", "300", "40", UNRELIABLE_ZERO_MARKER]
+        assert _fields(doc, 3) == ["Sr Engineer", "1200", "185.5", "222600"]
         assert _reconciliation(doc) == []
         control = XlsxExtractor().extract(_labour_table(tmp_path, flag=False))
-        assert _fields(control, 6) == ["Intern", "300", "40", "0"]
+        assert _fields(control, 7) == ["Intern", "300", "40", "0"]
         (findings,) = _reconciliation(control)
-        assert "D6" in findings
+        assert "D7" in findings
 
     def test_a_float_zero_is_a_zero(self, tmp_path: pathlib.Path) -> None:
         """The float spelling is a zero too — under the flag.
@@ -345,14 +401,19 @@ class TestAZeroTheWorkbookStandsBehindIsKept:
         assert _fields(doc, 1) == ["Spares", "0", UNRELIABLE_ZERO_MARKER]
         assert doc.metadata["formula_cells_zero_unreliable"] == "1"
 
+    @pytest.mark.parametrize("stored", ["222600", "-7", "0.5"])
     def test_a_non_zero_stored_result_is_shown_as_stored(
-        self, tmp_path: pathlib.Path
+        self, tmp_path: pathlib.Path, stored: str
     ) -> None:
-        """A producer given a result stores that result; only the zeros are in doubt."""
+        """A producer given a result stores that result; only the zeros are in doubt.
+
+        A negative and a fraction too: review found ``value <= 0``
+        surviving a suite whose only stored result was ``222600``.
+        """
         doc = XlsxExtractor().extract(
-            _xlsxwriter_shape(tmp_path, ("<f>B2*C2</f><v>0</v>", "<f>B2*C2</f><v>222600</v>"))
+            _xlsxwriter_shape(tmp_path, ("<f>B2*C2</f><v>0</v>", f"<f>B2*C2</f><v>{stored}</v>"))
         )
-        assert _fields(doc, 2) == ["Sr Engineer", "1200", "185.5", "222600"]
+        assert _fields(doc, 2) == ["Sr Engineer", "1200", "185.5", stored]
         assert _markers(doc) == 3
         (warning,) = _zero_warnings(doc)
         assert "Sheet 'CostVol': D3, B4, D4." in warning
@@ -618,7 +679,7 @@ class TestWhenTheFormulaPassStopsPartway:
         """Review: the warning named blanks only; placeholders past the stop were figures."""
         self._stopping_after(monkeypatch, 2)
         doc = XlsxExtractor().extract(_labour_table(tmp_path, flag=True))
-        assert _fields(doc, 6) == ["Intern", "300", "40", "0"]
+        assert _fields(doc, 7) == ["Intern", "300", "40", "0"]
         (stopped,) = [w for w in doc.warnings if "stopped partway" in w]
         assert "ValueError" in stopped
         assert "a 0 among them may be a formula nobody calculated" in stopped
@@ -643,8 +704,11 @@ class TestBesideTheUncachedRule:
         doc = XlsxExtractor().extract(
             _xlsxwriter_shape(tmp_path, ("<f>B2*C2</f><v>0</v>", "<f>B2*C2</f><v></v>"))
         )
+        assert UNCACHED_FORMULA_MARKER != UNRELIABLE_ZERO_MARKER
         assert _fields(doc, 2) == ["Sr Engineer", "1200", "185.5", UNCACHED_FORMULA_MARKER]
         assert _fields(doc, 3) == ["Technician", "800", "92.25", UNRELIABLE_ZERO_MARKER]
+        assert doc.sections[0].text.count(UNCACHED_FORMULA_MARKER) == 1
+        assert _markers(doc) == 3
         (uncached,) = [w for w in doc.warnings if "no cached result" in w]
         assert "1 formula cell(s) have no cached result" in uncached
         assert "D2" in uncached
@@ -684,7 +748,7 @@ class TestBesideTheUncachedRule:
             _labour_table(tmp_path, flag=False)
         )
         (findings,) = _reconciliation(control)
-        assert "D6" in findings
+        assert "D7" in findings
 
 
 class TestNeverCalculated:
@@ -707,6 +771,7 @@ class TestNeverCalculated:
                 id="two-first-flagged",
             ),
             pytest.param('<calcPr calcId="1" fullCalcOnLoad="0"/>', None, id="off"),
+            pytest.param('<calcPr calcId="1" FullCalcOnLoad="1"/>', None, id="wrong-case"),
             pytest.param('<calcPr calcId="1" forceFullCalc="1"/>', None, id="forceFullCalc"),
             pytest.param('<calcPr calcId="1" calcMode="manual"/>', None, id="manual"),
             pytest.param('<calcPr calcId="1" calcCompleted="0"/>', None, id="incomplete"),
@@ -805,7 +870,10 @@ class TestAPlaceholderInsideARun:
         workbook.save(raw)
         edits: dict[str, list] = {
             _SHEET1: [
-                (f"<f>B{row}*D{row}</f><v></v>", f"<f>B{row}*D{row}</f><v>{stored}</v>")
+                (
+                    re.compile(rf"<f>B{row}\*D{row}</f>(?:<v\s*/>|<v></v>)"),
+                    f"<f>B{row}*D{row}</f><v>{stored}</v>",
+                )
                 for row, (_l, _h, _t, _r, stored) in enumerate(rows, start=2)
                 if stored
             ]
@@ -835,6 +903,56 @@ class TestAPlaceholderInsideARun:
         assert "E6" in findings
 
 
+class TestTheUncachedWarningDoesNotContradictThisRule:
+    """One document must not say a flag means "not to be relied on" and then rely on it."""
+
+    def _both(self, tmp_path: pathlib.Path, calc: str):
+        path = _rewrite(
+            _cost_sheet(tmp_path / "raw.xlsx"),
+            tmp_path / "both.xlsx",
+            {
+                _SHEET1: [_ZERO, ("<f>B2*C2</f><v>0</v>", "<f>B2*C2</f><v></v>")],
+                _WORKBOOK: [(_CALC_PR, calc)],
+            },
+        )
+        doc = XlsxExtractor().extract(path)
+        (uncached,) = [w for w in doc.warnings if "no cached result" in w]
+        return doc, uncached
+
+    def test_under_never_calculated_the_verdict_is_stated_once_and_agrees(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        doc, uncached = self._both(tmp_path, '<calcPr calcId="1" fullCalcOnLoad="1"/>')
+        assert "declares fullCalcOnLoad, which says its stored formula results" in uncached
+        assert "no empty result in it is read as a calculated blank" in uncached
+        assert _markers(doc) == 3
+
+    @pytest.mark.parametrize(
+        "calc",
+        [
+            '<calcPr calcId="1" forceFullCalc="1"/>',
+            '<calcPr calcId="1" calcMode="manual"/>',
+            '<calcPr calcId="1" calcCompleted="0"/>',
+        ],
+    )
+    def test_under_a_weaker_flag_the_blank_is_withheld_without_a_verdict(
+        self, tmp_path: pathlib.Path, calc: str
+    ) -> None:
+        doc, uncached = self._both(tmp_path, calc)
+        assert "no empty result in it is read as a calculated blank" in uncached
+        assert "not to be relied on" not in uncached
+        assert _markers(doc) == 0
+        assert _fields(doc, 3)[3] == "0"
+
+    def test_a_duplicated_calcpr_is_carried_not_declared_here_too(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        doc, uncached = self._both(tmp_path, '<calcPr calcId="1"/><calcPr calcId="2"/>')
+        assert "carries more than one calcPr, so which calculation flags apply" in uncached
+        assert "declares more than one" not in uncached
+        assert _markers(doc) == 3
+
+
 class TestSheetCountCountsWorksheets:
     def test_a_reconciliation_section_is_not_a_sheet(self, tmp_path: pathlib.Path) -> None:
         """Pre-existing, found on the way: ``sheet_count`` counted every section.
@@ -848,3 +966,19 @@ class TestSheetCountCountsWorksheets:
         assert len(control.sections) == 2
         assert control.metadata["sheet_count"] == "1"
         assert control.metadata["sheet_names"] == "Labour"
+
+    def test_a_chart_sheet_is_listed_but_not_counted(self, tmp_path: pathlib.Path) -> None:
+        """It holds no cells and is not read; ``sheet_names`` still names it."""
+        from openpyxl.chart import BarChart, Reference
+
+        workbook = openpyxl.Workbook()
+        workbook.active.title = "Data"
+        workbook.active["A1"] = 5
+        chart = BarChart()
+        chart.add_data(Reference(workbook.active, min_col=1, min_row=1, max_row=1))
+        workbook.create_chartsheet("Chart").add_chart(chart)
+        path = tmp_path / "chart.xlsx"
+        workbook.save(path)
+        doc = XlsxExtractor().extract(path)
+        assert doc.metadata["sheet_count"] == "1"
+        assert doc.metadata["sheet_names"] == "Data, Chart"

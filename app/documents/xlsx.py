@@ -24,10 +24,11 @@ declared result type separates the two; :mod:`app.documents.xlsx_cache`
 reads it, only for cells that need it, and every failure there falls
 back to the old report rather than to silence.
 
-Both diagnoses ride on the second, formula-only read of the file
-(:meth:`XlsxExtractor._open_formula_pass`); ``detect_uncached_formulas=False``
-switches both off, and a workbook then renders exactly as ``openpyxl``
-reads it.
+All three diagnoses — the uncached formula, the calculated blank and
+the stored zero below — ride on the second, formula-only read of the
+file (:meth:`XlsxExtractor._open_formula_pass`);
+``detect_uncached_formulas=False`` switches all three off, and a
+workbook then renders exactly as ``openpyxl`` reads it.
 
 **A stored ``0`` can be the same lie with a number on it.** ``XlsxWriter``
 stores ``<v>0</v>`` for every formula it is given no result for, and
@@ -303,6 +304,27 @@ def _spilled_span(formula: object) -> tuple[int, int, int, int] | None:
     return first_row, first_column, last_row, last_column
 
 
+def _declaration(reason: str) -> tuple[str, str]:
+    """``(what the workbook did, what that means)`` for a warning sentence.
+
+    One phrasing for the three warnings that cite
+    :meth:`WorkbookXmlProbe.never_calculated`, so they cannot drift
+    (``§8.1o``). A second ``calcPr`` is a schema violation that makes
+    the flags undecidable, not a statement the workbook makes — review
+    found one warning saying it *declares* the duplication.
+    """
+    if reason == "more than one calcPr":
+        return (
+            "carries more than one calcPr",
+            "so which calculation flags apply cannot be decided and its "
+            "stored formula results are not relied on",
+        )
+    return (
+        f"declares {reason}",
+        "which says its stored formula results are not to be relied on",
+    )
+
+
 def _cell_to_text(value: object) -> str:
     if value is None:
         return ""
@@ -400,14 +422,16 @@ class XlsxExtractor(DocumentExtractor):
                     # produced a 0 past that point is shown as a figure
                     # nothing can now doubt (review, 2026-09-24).
                     reason = probe.never_calculated()
-                    also_zeros = (
-                        f" The workbook declares {reason}, so a 0 among them "
-                        f"may be a formula nobody calculated, shown as a "
-                        f"figure and used by the arithmetic checks because "
-                        f"the check that would have marked it stopped."
-                        if reason
-                        else ""
-                    )
+                    also_zeros = ""
+                    if reason:
+                        did, means = _declaration(reason)
+                        also_zeros = (
+                            f" The workbook {did}, {means}; a 0 among them "
+                            f"may be a formula nobody calculated, shown as a "
+                            f"figure and used by the arithmetic checks "
+                            f"because the check that would have marked it "
+                            f"stopped."
+                        )
                     warnings.append(
                         f"Sheet {name!r}: the check for formulas with no "
                         f"cached result stopped partway "
@@ -440,11 +464,21 @@ class XlsxExtractor(DocumentExtractor):
                         else ""
                     )
                     distrust = probe.calculation_distrust()
-                    if distrust:
+                    if distrust and probe.never_calculated():
+                        did, means = _declaration(distrust)
                         said_by += (
-                            f" The workbook declares {distrust}, which says its "
-                            f"stored results are not to be relied on, so no "
-                            f"empty result in it is read as a calculated blank."
+                            f" The workbook {did}, {means}, so no empty "
+                            f"result in it is read as a calculated blank."
+                        )
+                    elif distrust:
+                        # forceFullCalc, manual mode, an interrupted
+                        # calculation: grounds to withhold the blank
+                        # reading, not a verdict on the stored numbers —
+                        # which the stored-zero rule shows as figures, and
+                        # one document must not say both (review).
+                        said_by += (
+                            f" The workbook declares {distrust}, so no empty "
+                            f"result in it is read as a calculated blank."
                         )
                     warnings.append(
                         f"Sheet {name!r}: {len(uncached)} formula cell(s) "
@@ -508,6 +542,8 @@ class XlsxExtractor(DocumentExtractor):
                 # Worksheets read, not sections: a reconciliation section
                 # sits beside its sheet, and counting it reported a
                 # one-sheet workbook as two (found by a reader, 2026-09-24).
+                # A chart sheet holds no cells, is not read, and is not
+                # counted; it is still listed in sheet_names.
                 "sheet_count": str(worksheets_read),
                 "sheet_names": ", ".join(sheet_names),
                 "formula_values": "cached-only (openpyxl does not evaluate)",
@@ -543,21 +579,10 @@ class XlsxExtractor(DocumentExtractor):
         tail = f", and {more} more" if more else ""
 
         reason = probe.never_calculated()
-        if reason == "more than one calcPr":
-            # A schema violation, not a statement about results: which
-            # calculation flags apply cannot be decided (review).
-            declares = (
-                " The workbook carries more than one calcPr, so which "
-                "calculation flags apply cannot be decided and its stored "
-                "formula results are not relied on."
-            )
-        elif reason:
-            declares = (
-                f" The workbook declares {reason}, which says its stored "
-                f"formula results are not to be relied on."
-            )
-        else:
-            declares = ""
+        declares = ""
+        if reason:
+            did, means = _declaration(reason)
+            declares = f" The workbook {did}, {means}."
         producer = probe.producer()
         said_by = (
             f" The workbook's own properties name the application that "
@@ -567,9 +592,10 @@ class XlsxExtractor(DocumentExtractor):
         )
         return (
             f"Workbook: {total} formula cell(s) store a result of 0 — "
-            f"{'; '.join(shown)}{tail}.{declares} A producer that never "
-            f"calculated a formula commonly stores 0 in its place, so this "
-            f"tool does not read those zeros as values: each is marked in "
+            f"{'; '.join(shown)}{tail}.{declares} A producer that has not "
+            f"calculated a formula stores 0 in its place — XlsxWriter, "
+            f"Apache POI and LibreOffice were each measured doing so — so "
+            f"this tool does not read those zeros as values: each is marked in "
             f"position as {UNRELIABLE_ZERO_MARKER} and left out of the "
             f"arithmetic checks. Formula cells storing any other figure are "
             f"shown as stored.{said_by} Open a copy of the workbook in "
