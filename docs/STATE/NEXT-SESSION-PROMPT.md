@@ -9,7 +9,8 @@
 > against `main @ 04dc28a` (159), in the chat-copy commit; refreshed
 > again the same day against `main @ fab78eb` (160), in the incident-#14
 > commit; refreshed again the same day against `main @ 3550fee` (161),
-> in the cached-blank-formula commit.**
+> in the cached-blank-formula commit; refreshed 2026-09-24 against
+> `main @ 3174b6f` (162), in the stored-zero commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -27,8 +28,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 3550fee (161) or later
-git rev-list --count origin/main             # expect 161+
+git rev-parse origin/main                    # expect 3174b6f (162) or later
+git rev-list --count origin/main             # expect 162+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -80,12 +81,13 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 3550fee`**, 161 commits. Package root `app/`, version `0.1.0`.
-  PRs #95–#120 are all merged. #120 (the incident-#14 record) was
-  impulse-merge incident #15, five seconds on the API clock,
-  `CLAUDE.md §7`.
-- **Local baseline at `3550fee`: `2441 passed`, exit 0.** This branch
-  adds tests; see `HANDOFF.md §8.1ag` for the count after it.
+- **`main @ 3174b6f`**, 162 commits. Package root `app/`, version `0.1.0`.
+  PRs #95–#121 are all merged. #121 (the incident-#15 record) was
+  impulse-merge incident #16, six seconds on the API clock,
+  `CLAUDE.md §7` — the fourth time the record of one incident became
+  the next.
+- **Local baseline at `3174b6f`: `2558 passed`, exit 0.** This branch
+  adds tests; see `HANDOFF.md §8.1ah` for the count after it.
   Re-baseline on the tree you are handed; do not carry a number forward
   from this file.
 - **Two sessions were dispatched for one unit on 2026-09-22.** This
@@ -245,13 +247,19 @@ Nothing here is pre-authorised. Confirm with the operator first.
    model opinion, and the opinion layer gets no citation privileges**
    (operator ruling; not built, needs the authority text from the
    operator).
-0a. **Fake cached zeros** (M) — `§8.1ag` *Still open*. XlsxWriter,
-   POI SXSSF and LibreOffice in manual mode store `0` for formulas they
-   never computed, and this tool reads each as a real zero, silently —
-   the largest remaining hazard to cross-document analysis. The
-   `calculation_distrust` flags in `app/documents/xlsx_cache.py` would
-   identify most such workbooks; a workbook-level warning is the unit.
-   **Operator decision alongside it:** `pyproject.toml` says Python
+0a. ~~**Fake cached zeros**~~ — **done 2026-09-24, `HANDOFF.md
+   §8.1ah`.** A stored `0` in a formula cell is withdrawn from the text
+   and from the arithmetic, and named in one workbook-level warning,
+   only when the workbook declares `fullCalcOnLoad` or carries two
+   `calcPr` elements — the producer's own statement that it produced no
+   results. **Read `§8.1ah` before widening the grounds:**
+   `forceFullCalc` is `Workbook.ForceFullCalculation`, a calculation
+   mode on a workbook Excel *did* calculate; manual mode stores results
+   Excel produced; and the LibreOffice manual-mode-zeros claim is
+   survey testimony this container could not measure (it carries
+   LibreOffice without Calc). Still open there, and undetectable from
+   the file: a placeholder zero in a workbook that declares nothing.
+   **Operator decision still open:** `pyproject.toml` says Python
    `>=3.13`, which pins OCR to the older PP-OCRv3 engine; 3.12 gets v4.
 1. **The former queue item, now superseded in framing** (L) —
    in their order: (a) ~~remove "schedule" from the general
@@ -335,7 +343,11 @@ Nothing here is pre-authorised. Confirm with the operator first.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *Workbook blanks reported as missing, scratch file names in
+**Retired:** *Fake cached zeros* — done 2026-09-24, `§8.1ah`; read it
+before touching `_render_sheet`'s bookkeeping between the rendered rows
+and the numeric grid, and for the mutant that survived a three-row
+fixture because a misplaced hole silenced the finding it should have
+exposed. *Workbook blanks reported as missing, scratch file names in
 every diagnostic, and an OCR confidence nothing explained* — fixed
 2026-09-23, `§8.1ag`; **read it before touching
 `app/documents/xlsx_cache.py`**: its rule is the third draft, the first

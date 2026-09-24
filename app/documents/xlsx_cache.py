@@ -31,8 +31,9 @@ only when all four hold:**
    ``<v></v>`` alike; whitespace is not empty);
 3. there is no inline ``<is>`` element; and
 4. the workbook does not declare its stored results untrustworthy —
-   no ``fullCalcOnLoad`` or ``forceFullCalc``, and not
-   ``calcMode="manual"`` (:meth:`WorkbookXmlProbe.calculation_distrust`).
+   no ``fullCalcOnLoad`` or ``forceFullCalc``, not ``calcMode="manual"``,
+   not ``calcCompleted="0"``, and exactly one ``calcPr``
+   (:meth:`WorkbookXmlProbe.calculation_distrust`).
 
 Everything else that read empty stays reported as uncached.
 
@@ -479,13 +480,9 @@ class WorkbookXmlProbe:
         erase the first's flag (review). None when the workbook declares
         none of these.
         """
-        self.sheet_parts()
-        if len(self._calculation) > 1:
+        count, flags = self._calculation_flags()
+        if count > 1:
             return "more than one calcPr"
-        flags = {
-            key: value.strip().lower()
-            for key, value in (self._calculation[0] if self._calculation else {}).items()
-        }
         for flag in ("fullCalcOnLoad", "forceFullCalc"):
             if flags.get(flag) in ("1", "true"):
                 return flag
@@ -494,6 +491,64 @@ class WorkbookXmlProbe:
         if flags.get("calcCompleted") in ("0", "false"):
             return "calcCompleted=0"
         return None
+
+    def never_calculated(self) -> str | None:
+        """Why the workbook says the application that wrote it never calculated it.
+
+        A narrower question than :meth:`calculation_distrust`, asked
+        about a **stored number** rather than an empty result. A
+        formula cell that reads empty costs nothing to doubt, so every
+        flag above withholds the calculated-blank reading. A formula
+        cell that stores ``0`` is a figure the analyst will use, and
+        doubting it withdraws that figure from the text and from the
+        arithmetic — so only a declaration that the results were never
+        produced at all justifies it:
+
+        * ``fullCalcOnLoad``: the producer asks the consumer to
+          calculate everything on opening. ``XlsxWriter`` 3.2.9 writes
+          it by default and stores ``<v>0</v>`` for every formula it was
+          given no result for — measured in this repository's container
+          — and ``openpyxl`` writes it by default too. **It is the
+          producer's own statement that its stored results are not
+          results.**
+        * more than one direct ``calcPr``: which flags apply is
+          undecidable, and a second element could otherwise hide the
+          first's (the reasoning :meth:`calculation_distrust` records).
+
+        **Deliberately not here:** ``forceFullCalc``, which Microsoft
+        documents as the ``Workbook.ForceFullCalculation`` calculation
+        mode — dependencies ignored and every sheet recalculated in full
+        on each calculation — a setting on a workbook Excel *did*
+        calculate; ``calcMode="manual"`` and ``calcCompleted="0"``,
+        under which Excel stores the results it last computed, which may
+        be stale but were produced. A survey reported LibreOffice in
+        manual mode storing ``0`` for formulas it did not compute; that
+        is testimony this session could not measure (the container
+        carries LibreOffice without Calc), and reading every zero in a
+        manually calculated cost model as a placeholder would withdraw
+        real figures from the workbooks most likely to be set that way.
+        ``HANDOFF.md §8.1ah``.
+        """
+        count, flags = self._calculation_flags()
+        if count > 1:
+            return "more than one calcPr"
+        if flags.get("fullCalcOnLoad") in ("1", "true"):
+            return "fullCalcOnLoad"
+        return None
+
+    def _calculation_flags(self) -> tuple[int, dict[str, str]]:
+        """How many direct ``workbook/calcPr`` elements there are, and the first's attributes.
+
+        Values are stripped and lower-cased; attribute names are left
+        as written, because SpreadsheetML attribute names are
+        case-sensitive.
+        """
+        self.sheet_parts()
+        flags = {
+            key: value.strip().lower()
+            for key, value in (self._calculation[0] if self._calculation else {}).items()
+        }
+        return len(self._calculation), flags
 
     def producer(self) -> str | None:
         """The application ``docProps/app.xml`` names, if it names one.

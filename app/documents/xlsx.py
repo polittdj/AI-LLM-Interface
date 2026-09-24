@@ -24,6 +24,25 @@ declared result type separates the two; :mod:`app.documents.xlsx_cache`
 reads it, only for cells that need it, and every failure there falls
 back to the old report rather than to silence.
 
+Both diagnoses ride on the second, formula-only read of the file
+(:meth:`XlsxExtractor._open_formula_pass`); ``detect_uncached_formulas=False``
+switches both off, and a workbook then renders exactly as ``openpyxl``
+reads it.
+
+**A stored ``0`` can be the same lie with a number on it.** ``XlsxWriter``
+stores ``<v>0</v>`` for every formula it is given no result for, and
+declares ``fullCalcOnLoad`` so that Excel computes the real values on
+opening — measured, 3.2.9. ``openpyxl`` hands that ``0`` back as an
+ordinary integer, so until 2026-09-24 a total nobody had calculated
+read as a total of nothing, silently, and a cross-document check would
+have compared it. When the workbook itself declares that its results
+were never produced (:meth:`WorkbookXmlProbe.never_calculated`), every
+formula cell storing ``0`` is marked in position rather than shown as
+a figure, withdrawn from the arithmetic checks, and named in one
+workbook-level warning. A workbook that declares nothing keeps its
+zeros: a blank template's ``=H15*I15`` over empty inputs is a real
+``0``, and Excel writes no such flag.
+
 Per ``cui-compliance-constraints §2a`` extracted content inherits the
 workbook's classification; per §2d this module logs nothing.
 """
@@ -118,8 +137,32 @@ The marker is non-empty, so the trailing-blank trim below keeps it and
 the column alignment survives.
 """
 
+UNRELIABLE_ZERO_MARKER = "[=formula, stored 0, not to be relied on]"
+"""Rendered in a formula cell's position when its stored ``0`` is a placeholder.
+
+Only in a workbook that declares its own results were never produced
+(:meth:`WorkbookXmlProbe.never_calculated`): ``XlsxWriter`` stores
+``<v>0</v>`` for every formula it did not compute and declares
+``fullCalcOnLoad``, measured. In such a file a formula's ``0`` and a
+producer's placeholder are the same bytes, and the marker says so
+where the figure would have been — a bare ``0`` beside an extended
+cost reads as an extended cost of nothing, and a model asked whether
+two submissions agree will compare it.
+
+**The zero is withheld from the text and from the arithmetic, not
+reported as some other number.** Explicitly supplying ``0`` to
+``XlsxWriter`` writes bytes identical to supplying nothing, so a real
+zero in such a workbook is marked too; that costs the analyst one
+recalculation, where trusting a placeholder costs a finding built on
+it. Non-zero stored results in the same workbook are shown as stored —
+a producer given a result stores that result.
+"""
+
 FORMULA_COORDINATE_REPORT_LIMIT = 50
-"""Uncached-formula coordinates named individually in a warning.
+"""Formula coordinates named individually in a warning.
+
+Bounds the uncached-formula enumeration per sheet, and the stored-zero
+enumeration per workbook.
 
 Bounded because a workbook can hold hundreds of thousands of them and a
 multi-megabyte warning is not a warning. The *count* is always exact and
@@ -194,6 +237,19 @@ def _as_number(value: object) -> float | None:
     return None
 
 
+def _is_stored_zero(value: object) -> bool:
+    """Is this cached value the number zero — not ``False``, not ``"0"``?
+
+    ``bool`` is excluded for the reason :func:`_as_number` gives; a
+    formula whose result is ``FALSE`` stores ``t="b"`` ``<v>0</v>`` and
+    is a boolean, not a placeholder. A text ``"0"`` is a string result
+    somebody produced and is not a number this module would check.
+    """
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, (int, float)) and value == 0
+
+
 def _cell_to_text(value: object) -> str:
     if value is None:
         return ""
@@ -239,6 +295,8 @@ class XlsxExtractor(DocumentExtractor):
         sections: list[DocumentSection] = []
         warnings: list[str] = []
         cached_blank_total = 0
+        worksheets_read = 0
+        unreliable_zeros: list[tuple[str, list[str]]] = []
 
         try:
             sheet_names = list(workbook.sheetnames)
@@ -270,14 +328,18 @@ class XlsxExtractor(DocumentExtractor):
                     numeric,
                     cached_blank,
                     diagnosis_lost,
+                    unreliable,
                 ) = self._render_sheet(
                     sheet,
                     formula_sheet,
                     lambda cells, sheet_name=name: probe.result_types(
                         sheet_name, cells
                     ),
+                    probe.never_calculated,
                 )
                 cached_blank_total += len(cached_blank)
+                if unreliable:
+                    unreliable_zeros.append((name, unreliable))
 
                 if diagnosis_lost:
                     warnings.append(
@@ -347,6 +409,7 @@ class XlsxExtractor(DocumentExtractor):
                         row_count=row_count,
                     )
                 )
+                worksheets_read += 1
 
                 reconciliation = self._reconcile(numeric, name)
                 if reconciliation:
@@ -356,6 +419,14 @@ class XlsxExtractor(DocumentExtractor):
                             text=reconciliation,
                         )
                     )
+
+            if unreliable_zeros:
+                # One warning for the workbook, after every sheet: the
+                # declaration that withdraws these zeros is the
+                # workbook's, not any sheet's, and the operator loads
+                # ten files at a time — one line per sheet per file
+                # would bury the line that matters.
+                warnings.append(self._unreliable_zero_warning(unreliable_zeros, probe))
         finally:
             workbook.close()
             if formula_workbook is not None:
@@ -367,12 +438,67 @@ class XlsxExtractor(DocumentExtractor):
             kind=self.kind,
             sections=tuple(sections),
             metadata={
-                "sheet_count": str(len(sections)),
+                # Worksheets read, not sections: a reconciliation section
+                # sits beside its sheet, and counting it reported a
+                # one-sheet workbook as two (found by a reader, 2026-09-24).
+                "sheet_count": str(worksheets_read),
                 "sheet_names": ", ".join(sheet_names),
                 "formula_values": "cached-only (openpyxl does not evaluate)",
                 "formula_cells_cached_blank": str(cached_blank_total),
+                "formula_cells_zero_unreliable": str(
+                    sum(len(coordinates) for _name, coordinates in unreliable_zeros)
+                ),
             },
             warnings=tuple(warnings),
+        )
+
+    def _unreliable_zero_warning(
+        self, by_sheet: list[tuple[str, list[str]]], probe: _LazyProbe
+    ) -> str:
+        """The one workbook-level line naming every stored zero withdrawn.
+
+        ``by_sheet`` is ``(sheet name, coordinates)`` in workbook order,
+        only for sheets where something was marked. The enumeration is
+        cut at :data:`FORMULA_COORDINATE_REPORT_LIMIT` across the whole
+        workbook and the cut says so; the count is always exact.
+        """
+        total = sum(len(coordinates) for _name, coordinates in by_sheet)
+        shown: list[str] = []
+        listed = 0
+        for name, coordinates in by_sheet:
+            room = FORMULA_COORDINATE_REPORT_LIMIT - listed
+            if room <= 0:
+                break
+            take = coordinates[:room]
+            listed += len(take)
+            shown.append(f"Sheet {name!r}: {', '.join(take)}")
+        more = total - listed
+        tail = f", and {more} more" if more else ""
+
+        reason = probe.never_calculated()
+        declares = (
+            f" The workbook declares {reason}, which says its stored "
+            f"formula results are not to be relied on."
+            if reason
+            else ""
+        )
+        producer = probe.producer()
+        said_by = (
+            f" The workbook's own properties name the application that "
+            f"wrote it as {producer!r}."
+            if producer
+            else ""
+        )
+        return (
+            f"Workbook: {total} formula cell(s) store a result of 0 — "
+            f"{'; '.join(shown)}{tail}.{declares} A producer that never "
+            f"calculated a formula commonly stores 0 in its place, so this "
+            f"tool does not read those zeros as values: each is marked in "
+            f"position as {UNRELIABLE_ZERO_MARKER} and left out of the "
+            f"arithmetic checks. Formula cells storing any other figure are "
+            f"shown as stored.{said_by} Open a copy of the workbook in "
+            f"Excel, press Ctrl+Alt+F9 to force a full recalculation, "
+            f"re-save it, then re-upload, to recover them."
         )
 
     def _reconcile(
@@ -429,6 +555,7 @@ class XlsxExtractor(DocumentExtractor):
         formula_sheet: Any = None,
         result_types: Callable[[Iterable[str]], Mapping[str, StoredResult]]
         | None = None,
+        never_calculated: Callable[[], str | None] | None = None,
     ) -> tuple[
         str,
         int,
@@ -438,16 +565,21 @@ class XlsxExtractor(DocumentExtractor):
         tuple[tuple[float | None, ...], ...],
         list[str],
         list[str],
+        list[str],
     ]:
         """Render a worksheet as addressable text.
 
         Returns ``(text, rows_seen, rows_truncated, columns_lost,
-        uncached, numeric, cached_blank, diagnosis_lost)``. ``uncached``
-        holds the A1-style coordinates of formula cells with no cached
-        result, in reading order; ``cached_blank`` those whose cached
-        result is an empty string, which render blank exactly as Excel
-        shows them; ``diagnosis_lost`` names the error, if the formula
-        pass failed partway.
+        uncached, numeric, cached_blank, diagnosis_lost,
+        unreliable_zeros)``. ``uncached`` holds the A1-style coordinates
+        of formula cells with no cached result, in reading order;
+        ``cached_blank`` those whose cached result is an empty string,
+        which render blank exactly as Excel shows them;
+        ``diagnosis_lost`` names the error, if the formula pass failed
+        partway; ``unreliable_zeros`` the formula cells whose stored
+        ``0`` was withdrawn because ``never_calculated()`` — asked once,
+        and only if there is such a cell — said the workbook declares
+        its results were never produced.
 
         **Every rendered row carries its true worksheet row number**, so
         a figure in the output can be cited as ``Sheet!D14`` and checked
@@ -472,7 +604,8 @@ class XlsxExtractor(DocumentExtractor):
         diagnosis_lost: list[str] = []
         rows_seen = 0
         truncated = False
-        numeric: list[tuple[float | None, ...]] = []
+        numeric: list[list[float | None]] = []
+        zero_candidates: list[tuple[int, int, int, str]] = []
 
         _trust_no_dimension(sheet)
         value_rows = sheet.iter_rows(values_only=True)
@@ -508,11 +641,12 @@ class XlsxExtractor(DocumentExtractor):
             # still a row of the workbook, and a finding about it names a
             # cell the analyst opens in Excel — mirroring the cut here
             # would silently leave part of a cost volume unchecked.
-            numeric.append(tuple(_as_number(value) for value in visible))
+            numeric.append([_as_number(value) for value in visible])
             cells: list[str] = []
+            zero_here: list[tuple[int, str]] = []
             for position, value in enumerate(visible):
                 text = _cell_to_text(value)
-                if not text:
+                if not text or _is_stored_zero(value):
                     formula = (
                         formula_row[position]
                         if position < len(formula_row)
@@ -520,12 +654,21 @@ class XlsxExtractor(DocumentExtractor):
                     )
                     if _is_formula(formula):
                         coordinate = f"{_column_letter(position)}{number}"
-                        provisional[coordinate] = (len(rows), position, formula)
-                        text = UNCACHED_FORMULA_MARKER
+                        if not text:
+                            provisional[coordinate] = (len(rows), position, formula)
+                            text = UNCACHED_FORMULA_MARKER
+                        else:
+                            zero_here.append((position, coordinate))
                 cells.append(text)
 
             if any(cells) or lost_here:
                 rows.append((number, cells, lost_here))
+                # A stored zero renders as "0", which is non-empty, so a
+                # row holding one is always appended and is rows[-1].
+                for position, coordinate in zero_here:
+                    zero_candidates.append(
+                        (len(rows) - 1, len(numeric) - 1, position, coordinate)
+                    )
 
         cached_blank: list[str] = []
         if provisional and result_types is not None:
@@ -546,6 +689,24 @@ class XlsxExtractor(DocumentExtractor):
                 del provisional[coordinate]
                 rows[index][1][position] = ""
                 cached_blank.append(coordinate)
+
+        # A stored zero is doubted only on the workbook's own word, asked
+        # once per sheet and only when a formula cell stored one: a
+        # workbook whose formulas all carry non-zero results never opens
+        # the probe for this. Withdrawn from the text and from the grid
+        # together — the model must not see a figure the arithmetic was
+        # told not to use (§8.1o: two surfaces answering one question).
+        marked_zeros: list[tuple[int, str]] = []
+        if zero_candidates and never_calculated is not None:
+            try:
+                reason = never_calculated()
+            except Exception:  # noqa: BLE001 - diagnosis is best-effort
+                reason = None
+            if reason:
+                for index, grid_row, position, coordinate in zero_candidates:
+                    numeric[grid_row][position] = None
+                    rows[index][1][position] = UNRELIABLE_ZERO_MARKER
+                    marked_zeros.append((index, coordinate))
 
         # The row cap applies to rows as they finally render. Applied
         # during the read, as it once was, it counted a row whose only
@@ -585,6 +746,9 @@ class XlsxExtractor(DocumentExtractor):
             for coordinate, (index, _position, _formula) in provisional.items()
             if rows[index][0] in rendered
         ]
+        unreliable_zeros = [
+            coordinate for index, coordinate in marked_zeros if rows[index][0] in rendered
+        ]
 
         if truncated:
             lines.append(
@@ -607,9 +771,10 @@ class XlsxExtractor(DocumentExtractor):
             truncated,
             columns_lost,
             uncached,
-            tuple(numeric),
+            tuple(tuple(row) for row in numeric),
             cached_blank,
             diagnosis_lost,
+            unreliable_zeros,
         )
 
 
@@ -690,6 +855,21 @@ class _LazyProbe:
             return None
         try:
             return probe.calculation_distrust()
+        except Exception:  # noqa: BLE001 - diagnosis is best-effort
+            return None
+
+    def never_calculated(self) -> str | None:
+        """``None`` when the probe cannot open: a stored zero is then shown as stored.
+
+        That is the direction the extractor had before this question
+        existed, and the only one available — without the workbook's
+        own declaration there is nothing to doubt a number on.
+        """
+        probe = self._open()
+        if probe is None:
+            return None
+        try:
+            return probe.never_calculated()
         except Exception:  # noqa: BLE001 - diagnosis is best-effort
             return None
 
