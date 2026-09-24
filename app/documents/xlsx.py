@@ -24,10 +24,11 @@ declared result type separates the two; :mod:`app.documents.xlsx_cache`
 reads it, only for cells that need it, and every failure there falls
 back to the old report rather than to silence.
 
-Both diagnoses ride on the second, formula-only read of the file
-(:meth:`XlsxExtractor._open_formula_pass`); ``detect_uncached_formulas=False``
-switches both off, and a workbook then renders exactly as ``openpyxl``
-reads it.
+All three diagnoses — the uncached formula, the calculated blank and
+the stored zero below — ride on the second, formula-only read of the
+file (:meth:`XlsxExtractor._open_formula_pass`);
+``detect_uncached_formulas=False`` switches all three off, and a
+workbook then renders exactly as ``openpyxl`` reads it.
 
 **A stored ``0`` can be the same lie with a number on it.** ``XlsxWriter``
 stores ``<v>0</v>`` for every formula it is given no result for, and
@@ -49,6 +50,8 @@ workbook's classification; per §2d this module logs nothing.
 
 from __future__ import annotations
 
+import datetime
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from itertools import zip_longest
 from pathlib import Path
@@ -237,6 +240,10 @@ def _as_number(value: object) -> float | None:
     return None
 
 
+_ZERO_AS_TIME = datetime.time(0, 0)
+_ZERO_AS_DURATION = datetime.timedelta(0)
+
+
 def _is_stored_zero(value: object) -> bool:
     """Is this cached value the number zero — not ``False``, not ``"0"``?
 
@@ -244,10 +251,78 @@ def _is_stored_zero(value: object) -> bool:
     formula whose result is ``FALSE`` stores ``t="b"`` ``<v>0</v>`` and
     is a boolean, not a placeholder. A text ``"0"`` is a string result
     somebody produced and is not a number this module would check.
+
+    **A serial ``0`` under a date, time or duration style is still the
+    number zero**, and ``openpyxl`` hands it back as ``time(0, 0)``
+    (any date or time format — a serial below one is a time of day) or
+    ``timedelta(0)`` (an elapsed ``[h]:mm`` format). Review measured
+    XlsxWriter writing ``<v>0</v>`` under a date format for a finish
+    date it was given no result for, rendered ``00:00:00`` with no
+    marker — the column a schedule tool meets first. A real
+    ``datetime`` never comes from a stored zero.
     """
     if isinstance(value, bool):
         return False
-    return isinstance(value, (int, float)) and value == 0
+    if isinstance(value, (int, float)):
+        return value == 0
+    return value == _ZERO_AS_TIME or value == _ZERO_AS_DURATION
+
+
+_RANGE = re.compile(r"^\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$")
+
+
+def _column_index(letters: str) -> int:
+    """0-based column for A1-style letters; the inverse of ``column_letter``."""
+    index = 0
+    for letter in letters:
+        index = index * 26 + (ord(letter) - ord("A") + 1)
+    return index - 1
+
+
+def _spilled_span(formula: object) -> tuple[int, int, int, int] | None:
+    """``(first_row, first_column, last_row, last_column)`` of a range formula.
+
+    An array or data-table formula stores its formula on the anchor cell
+    alone and its ``ref`` names the cells it fills. XlsxWriter writes a
+    plain ``<v>0</v>`` — no ``<f>`` — into every other cell of the range
+    (``worksheet.py``, ``_write_array_formula``: ``_write_number(row,
+    col, 0)``), so those cells look like literal zeros to the formula
+    pass and were rendered as figures while the anchor was marked
+    (review, 2026-09-24). Rows are 1-based and columns 0-based, as the
+    renderer counts them. ``None`` for a single cell or no ``ref``.
+    """
+    ref = getattr(formula, "ref", None)
+    if not isinstance(ref, str):
+        return None
+    match = _RANGE.match(ref.strip().upper())
+    if match is None or match.group(3) is None:
+        return None
+    first_row, last_row = int(match.group(2)), int(match.group(4))
+    first_column, last_column = _column_index(match.group(1)), _column_index(match.group(3))
+    if last_row < first_row or last_column < first_column or first_row < 1:
+        return None
+    return first_row, first_column, last_row, last_column
+
+
+def _declaration(reason: str) -> tuple[str, str]:
+    """``(what the workbook did, what that means)`` for a warning sentence.
+
+    One phrasing for the three warnings that cite
+    :meth:`WorkbookXmlProbe.never_calculated`, so they cannot drift
+    (``§8.1o``). A second ``calcPr`` is a schema violation that makes
+    the flags undecidable, not a statement the workbook makes — review
+    found one warning saying it *declares* the duplication.
+    """
+    if reason == "more than one calcPr":
+        return (
+            "carries more than one calcPr",
+            "so which calculation flags apply cannot be decided and its "
+            "stored formula results are not relied on",
+        )
+    return (
+        f"declares {reason}",
+        "which says its stored formula results are not to be relied on",
+    )
 
 
 def _cell_to_text(value: object) -> str:
@@ -342,12 +417,28 @@ class XlsxExtractor(DocumentExtractor):
                     unreliable_zeros.append((name, unreliable))
 
                 if diagnosis_lost:
+                    # The same stop also ends the stored-zero check, and
+                    # in a workbook that declares its results were never
+                    # produced a 0 past that point is shown as a figure
+                    # nothing can now doubt (review, 2026-09-24).
+                    reason = probe.never_calculated()
+                    also_zeros = ""
+                    if reason:
+                        did, means = _declaration(reason)
+                        also_zeros = (
+                            f" The workbook {did}, {means}; a 0 among them "
+                            f"may be a formula nobody calculated, shown as a "
+                            f"figure and used by the arithmetic checks "
+                            f"because the check that would have marked it "
+                            f"stopped."
+                        )
                     warnings.append(
                         f"Sheet {name!r}: the check for formulas with no "
                         f"cached result stopped partway "
                         f"({diagnosis_lost[0]}). Cells after that point are "
                         f"shown as read, and a blank among them may be a "
                         f"formula whose value this tool does not know."
+                        f"{also_zeros}"
                     )
 
                 if truncated:
@@ -373,11 +464,21 @@ class XlsxExtractor(DocumentExtractor):
                         else ""
                     )
                     distrust = probe.calculation_distrust()
-                    if distrust:
+                    if distrust and probe.never_calculated():
+                        did, means = _declaration(distrust)
                         said_by += (
-                            f" The workbook declares {distrust}, which says its "
-                            f"stored results are not to be relied on, so no "
-                            f"empty result in it is read as a calculated blank."
+                            f" The workbook {did}, {means}, so no empty "
+                            f"result in it is read as a calculated blank."
+                        )
+                    elif distrust:
+                        # forceFullCalc, manual mode, an interrupted
+                        # calculation: grounds to withhold the blank
+                        # reading, not a verdict on the stored numbers —
+                        # which the stored-zero rule shows as figures, and
+                        # one document must not say both (review).
+                        said_by += (
+                            f" The workbook declares {distrust}, so no empty "
+                            f"result in it is read as a calculated blank."
                         )
                     warnings.append(
                         f"Sheet {name!r}: {len(uncached)} formula cell(s) "
@@ -441,6 +542,8 @@ class XlsxExtractor(DocumentExtractor):
                 # Worksheets read, not sections: a reconciliation section
                 # sits beside its sheet, and counting it reported a
                 # one-sheet workbook as two (found by a reader, 2026-09-24).
+                # A chart sheet holds no cells, is not read, and is not
+                # counted; it is still listed in sheet_names.
                 "sheet_count": str(worksheets_read),
                 "sheet_names": ", ".join(sheet_names),
                 "formula_values": "cached-only (openpyxl does not evaluate)",
@@ -476,12 +579,10 @@ class XlsxExtractor(DocumentExtractor):
         tail = f", and {more} more" if more else ""
 
         reason = probe.never_calculated()
-        declares = (
-            f" The workbook declares {reason}, which says its stored "
-            f"formula results are not to be relied on."
-            if reason
-            else ""
-        )
+        declares = ""
+        if reason:
+            did, means = _declaration(reason)
+            declares = f" The workbook {did}, {means}."
         producer = probe.producer()
         said_by = (
             f" The workbook's own properties name the application that "
@@ -491,9 +592,10 @@ class XlsxExtractor(DocumentExtractor):
         )
         return (
             f"Workbook: {total} formula cell(s) store a result of 0 — "
-            f"{'; '.join(shown)}{tail}.{declares} A producer that never "
-            f"calculated a formula commonly stores 0 in its place, so this "
-            f"tool does not read those zeros as values: each is marked in "
+            f"{'; '.join(shown)}{tail}.{declares} A producer that has not "
+            f"calculated a formula stores 0 in its place — XlsxWriter, "
+            f"Apache POI and LibreOffice were each measured doing so — so "
+            f"this tool does not read those zeros as values: each is marked in "
             f"position as {UNRELIABLE_ZERO_MARKER} and left out of the "
             f"arithmetic checks. Formula cells storing any other figure are "
             f"shown as stored.{said_by} Open a copy of the workbook in "
@@ -606,6 +708,7 @@ class XlsxExtractor(DocumentExtractor):
         truncated = False
         numeric: list[list[float | None]] = []
         zero_candidates: list[tuple[int, int, int, str]] = []
+        spans: list[tuple[int, int, int, int]] = []
 
         _trust_no_dimension(sheet)
         value_rows = sheet.iter_rows(values_only=True)
@@ -644,6 +747,8 @@ class XlsxExtractor(DocumentExtractor):
             numeric.append([_as_number(value) for value in visible])
             cells: list[str] = []
             zero_here: list[tuple[int, str]] = []
+            if spans:
+                spans = [span for span in spans if span[2] >= number]
             for position, value in enumerate(visible):
                 text = _cell_to_text(value)
                 if not text or _is_stored_zero(value):
@@ -654,11 +759,22 @@ class XlsxExtractor(DocumentExtractor):
                     )
                     if _is_formula(formula):
                         coordinate = f"{_column_letter(position)}{number}"
+                        span = _spilled_span(formula)
+                        if span is not None:
+                            spans.append(span)
                         if not text:
                             provisional[coordinate] = (len(rows), position, formula)
                             text = UNCACHED_FORMULA_MARKER
                         else:
                             zero_here.append((position, coordinate))
+                    elif text and any(
+                        first_row <= number <= last_row
+                        and first_column <= position <= last_column
+                        for first_row, first_column, last_row, last_column in spans
+                    ):
+                        # A stored zero inside a range formula's spill:
+                        # no <f> of its own, filled by the anchor's.
+                        zero_here.append((position, f"{_column_letter(position)}{number}"))
                 cells.append(text)
 
             if any(cells) or lost_here:

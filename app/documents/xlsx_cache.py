@@ -434,12 +434,13 @@ class WorkbookXmlProbe:
         links = self._relationships(workbook)
         path: list[str] = []
         named: list[tuple[str, str]] = []
+        calculation: list[dict[str, str]] = []
 
         def start(name: str, attrs: dict[str, str]) -> None:
             namespace, local = _split(name)
             path.append(local if namespace in _MAIN_NAMESPACES else "")
             if path == ["workbook", "calcPr"]:
-                self._calculation.append(dict(attrs))
+                calculation.append(dict(attrs))
             elif path == ["workbook", "sheets", "sheet"]:
                 identity = next(
                     (
@@ -457,6 +458,10 @@ class WorkbookXmlProbe:
             path.pop()
 
         if self._scan_small(workbook, SMALL_PART_LIMIT_BYTES, start, end):
+            # A flag read before the scan failed is a flag from a part
+            # this probe otherwise calls unreadable; believed only when
+            # the whole part parsed (review, 2026-09-24).
+            self._calculation = calculation
             counts: dict[str, int] = {}
             for sheet_name, _identity in named:
                 counts[sheet_name] = counts.get(sheet_name, 0) + 1
@@ -515,11 +520,15 @@ class WorkbookXmlProbe:
           undecidable, and a second element could otherwise hide the
           first's (the reasoning :meth:`calculation_distrust` records).
 
-        **Deliberately not here:** ``forceFullCalc``, which Microsoft
-        documents as the ``Workbook.ForceFullCalculation`` calculation
-        mode — dependencies ignored and every sheet recalculated in full
-        on each calculation — a setting on a workbook Excel *did*
-        calculate; ``calcMode="manual"`` and ``calcCompleted="0"``,
+        **Deliberately not here:** ``forceFullCalc`` — taken, from its
+        name and the Open XML SDK's ``CalculationProperties
+        .ForceFullCalculation``, to be what Excel's
+        ``Workbook.ForceFullCalculation`` persists (an inference,
+        ``HANDOFF.md §9``), which Microsoft documents as forced
+        calculation mode — dependencies ignored and every sheet
+        recalculated in full on each calculation — a setting on a
+        workbook Excel *did* calculate; ``calcMode="manual"`` and
+        ``calcCompleted="0"``,
         under which Excel stores the results it last computed, which may
         be stale but were produced. **Measured 2026-09-24, and left out
         knowingly:** ``XlsxWriter`` after ``set_calc_mode('manual')``
