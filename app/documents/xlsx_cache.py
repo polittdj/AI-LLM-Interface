@@ -434,12 +434,13 @@ class WorkbookXmlProbe:
         links = self._relationships(workbook)
         path: list[str] = []
         named: list[tuple[str, str]] = []
+        calculation: list[dict[str, str]] = []
 
         def start(name: str, attrs: dict[str, str]) -> None:
             namespace, local = _split(name)
             path.append(local if namespace in _MAIN_NAMESPACES else "")
             if path == ["workbook", "calcPr"]:
-                self._calculation.append(dict(attrs))
+                calculation.append(dict(attrs))
             elif path == ["workbook", "sheets", "sheet"]:
                 identity = next(
                     (
@@ -457,6 +458,10 @@ class WorkbookXmlProbe:
             path.pop()
 
         if self._scan_small(workbook, SMALL_PART_LIMIT_BYTES, start, end):
+            # A flag read before the scan failed is a flag from a part
+            # this probe otherwise calls unreadable; believed only when
+            # the whole part parsed (review, 2026-09-24).
+            self._calculation = calculation
             counts: dict[str, int] = {}
             for sheet_name, _identity in named:
                 counts[sheet_name] = counts.get(sheet_name, 0) + 1

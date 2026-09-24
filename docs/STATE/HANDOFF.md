@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 3174b6f
-git rev-list --count origin/main          # expect: 162
+git rev-parse origin/main                 # expect: 30ea578
+git rev-list --count origin/main          # expect: 163
 ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -3771,8 +3771,8 @@ workstation.**
 ### 8.1ah Session of 2026-09-24 — the zero nobody calculated
 
 Baseline on `main @ 3174b6f` (162 commits): **`2558 passed`**, `ruff
-check .` clean. After: **`2609 passed`** (`python3 -m pytest -q -p
-no:cacheprovider`; 51 new), `ruff check .` clean whole-tree. Branch
+check .` clean. After: **`2615 passed`** (`python3 -m pytest -q -p
+no:cacheprovider`; 57 new), `ruff check .` clean whole-tree. Branch
 `claude/gallant-turing-47fscl` (harness-designated, `CLAUDE.md §3`). §0
 drift was the expected one — `3550fee`/161 to `3174b6f`/162, PR #121 —
 and on arrival `git fetch --prune` deleted a stale
@@ -3944,7 +3944,8 @@ signatures, because it is now buildable and testable here.
 
 #### Verification and mutation record
 
-51 tests in `tests/test_xlsx_unreliable_zero.py`, forged over
+57 tests in `tests/test_xlsx_unreliable_zero.py` (51 before the review
+round below), forged over
 `openpyxl` bases with `test_xlsx_cached_blank.py`'s `_rewrite` (member
 addressed by name; every edit must apply): the XlsxWriter shape (four
 formula zeros marked, one warning, count = markers = metadata); the
@@ -4057,3 +4058,99 @@ fired* is the right reading of it.
 - `pypdf` header logging, carried from `§8.1ag`.
 - Python 3.12 vs 3.13 for OCR — operator decision, unchanged from
   `§8.1ag`.
+
+#### Incident #17, and the commit it orphaned
+
+PR #122 was marked ready at `05:55:04Z` and merged at `05:55:10Z`, six
+seconds on the API clock, squashed to `30ea578` (`main`, 163). Its body
+opened *DRAFT* and said in bold that one more commit was planned and
+not to mark it ready until that landed. The review-round commit below
+was committed at `05:55:30Z` — twenty seconds after the merge — and
+pushed onto the branch of a closed pull request, which is #7, #8 and
+#9 again. Recovered as those were: rebased onto `30ea578` (one commit,
+clean) and opened as a fresh draft. Every figure is in `CLAUDE.md §7`,
+read from the API; both `test` jobs on the merged head report `2609
+passed` in their logs. **The lesson is unchanged and was already
+written:** a draft is not protection, and a body that says *do not*
+is not either. Push a unit whole or hold it — this session held the
+first push until the unit was whole and still lost the follow-up,
+because a follow-up is a second unit and the merge does not wait for
+it.
+
+#### Review — round one, two of four lenses (the commit this note is in)
+
+The four-lens review runs two agents at a time on this box's four
+CPUs; the correctness and OOXML-producer lenses reported first, and
+their findings were reproduced by hand and acted on before the
+skeptics had voted — so what follows is the author's verdict on each,
+with the skeptics' record to come. Each fix has a test that was shown
+red against the mutant it exists to catch.
+
+- **Confirmed and fixed — a styled zero was not a zero.** `openpyxl`
+  returns a serial `0` under any date or time format as `time(0, 0)`
+  and under an elapsed `[h]:mm` format as `timedelta(0)`; the first
+  draft's `_is_stored_zero` accepted `int`/`float` only, so a
+  placeholder finish date rendered `00:00:00` with no marker — the
+  column a schedule tool meets first. Both forms now count, for a
+  formula cell; a literal time in a typed cell stays.
+- **Confirmed and fixed — the spill of a range formula.** XlsxWriter
+  writes the formula on the anchor alone and a plain `<v>0</v>` into
+  every other cell of an array or data-table `ref`
+  (`_write_array_formula` → `_write_number(row, col, 0)`), so those
+  cells looked like literal zeros to the formula pass and rendered as
+  figures while the anchor was marked. `_spilled_span` reads the
+  anchor's `ref`; a stored zero inside a span seen on this or an
+  earlier row is a candidate. Vertical and horizontal ranges are
+  pinned — the horizontal one because a mutant that excluded the
+  anchor's own row survived the vertical fixture.
+- **Confirmed and fixed — after a partial formula-pass failure.** The
+  stop that ends the uncached check ends this one too, and in a
+  workbook that declares `fullCalcOnLoad` every placeholder past the
+  stop was a figure again, while the *stopped partway* warning spoke
+  only of blanks. The warning now says so, naming the declaration;
+  nothing can mark what it no longer knows is a formula.
+- **Confirmed and fixed, pre-existing — a flag from a part that did
+  not parse.** `sheet_parts()` accumulated `calcPr` attributes into the
+  probe's state during the scan, so a `workbook.xml` that failed after
+  its `calcPr` answered `never_calculated()` (and
+  `calculation_distrust()`) from a part it otherwise called unreadable.
+  The flags are now believed only when the whole part parsed.
+  Inherited from `§8.1ag`; no `openpyxl`-openable file was found to
+  reach it.
+- **Nit, taken — the duplicated-`calcPr` sentence.** It said the
+  workbook *declares* the duplication, *which says* its results are
+  unreliable; a second `calcPr` is a schema violation that makes the
+  flags undecidable, not a statement. Branched.
+- **Nit, taken — the enumeration cut at exactly the limit** before a
+  further sheet was unpinned (`room < 0` would have emitted a nameless
+  `Sheet 'Beta':`). Pinned.
+- **Two findings already answered by the second commit** (the review
+  ran on the first): the LibreOffice sentence and XlsxWriter's manual
+  mode. The lens measured both independently through UNO and reached
+  the same shapes.
+- **Nit, declined — "name the application that wrote it as".** The
+  lens would say *claim*. The sentence is the sibling uncached
+  warning's, pinned by its tests, and the probe's docstring already
+  records that the name is what the file says; two wordings for one
+  fact would be the drift `§8.1o` warns of. Left as is.
+- **Nit, taken — the float-zero test's docstring** cited SXSSF as a
+  covered case; SXSSF declares nothing (measured above) and is a
+  pinned residual. Reworded.
+
+Mutation, this round: thirteen hand-written mutants against the new
+logic — eleven red on the first run; one survivor was dead code (a
+single-cell-range check a bare `D2` never reaches), removed; the other
+excluded the anchor's own row from a span and survived the vertical
+fixture, killed by the horizontal one. Four further boundary mutants
+red against a green copy baseline.
+
+What the two lenses tried and could not break, in their words: a
+fifteen-fixture differential against `main` differing only in the
+three flag-plus-zero fixtures; index bookkeeping under blank rows,
+ragged rows and a row whose only content is the zero; the column and
+row caps; twenty crafted `calcPr` packages (case, namespaces, padding,
+`extLst`, Strict namespace) on which `never_calculated()` and
+`calculation_distrust()` agreed every time; the stored-zero spellings
+`-0`, `0E0`, `1e-400`, `' 0 '`; shared-formula master and child; a
+DOCTYPE in `workbook.xml` refusing before any flag is read; `.xlsm`;
+a chart sheet beside a flagged data sheet.

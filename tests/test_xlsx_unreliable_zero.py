@@ -29,6 +29,7 @@ that plus removing the flag.
 
 from __future__ import annotations
 
+import datetime
 import pathlib
 import re
 
@@ -201,7 +202,13 @@ class TestAPlaceholderZeroIsWithdrawn:
         assert "D6" in findings
 
     def test_a_float_zero_is_a_zero(self, tmp_path: pathlib.Path) -> None:
-        """Apache POI SXSSF was reported storing ``<v>0.0</v>`` (survey, 2026-09-23)."""
+        """The float spelling is a zero too — under the flag.
+
+        Apache POI SXSSF writes ``<v>0.0</v>`` (measured, 5.3.0) but no
+        flag, so on its own output nothing fires; that negative shape is
+        pinned separately. Forced recalculation adds the flag, and then
+        this is the shape that is marked.
+        """
         path = _rewrite(
             _cost_sheet(tmp_path / "raw.xlsx"),
             tmp_path / "float.xlsx",
@@ -211,13 +218,96 @@ class TestAPlaceholderZeroIsWithdrawn:
         assert _markers(doc) == 4
         assert doc.metadata["formula_cells_zero_unreliable"] == "4"
 
+    def test_a_zero_under_a_date_or_duration_style_is_a_zero(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """``openpyxl`` returns a styled serial ``0`` as ``time(0, 0)`` or ``timedelta(0)``.
+
+        Review measured XlsxWriter writing ``<v>0</v>`` under a date
+        format for a finish date it was given no result for; the first
+        draft rendered it ``00:00:00`` with no marker. A literal time in
+        a typed cell is not a formula and stays.
+        """
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "Plan"
+        sheet.append(["Task", "Start", "Days", "Finish", "Hours", "Shift"])
+        sheet.append(
+            ["Pour", datetime.datetime(2026, 3, 1), 10, "=B2+C2", "=C2*8", datetime.time(0, 0)]
+        )
+        sheet["D2"].number_format = "yyyy-mm-dd"
+        sheet["E2"].number_format = "[h]:mm"
+        raw = tmp_path / "raw.xlsx"
+        workbook.save(raw)
+        doc = XlsxExtractor().extract(_rewrite(raw, tmp_path / "styled.xlsx", {_SHEET1: [_ZERO]}))
+        fields = _fields(doc, 2)
+        assert fields[3] == UNRELIABLE_ZERO_MARKER
+        assert fields[4] == UNRELIABLE_ZERO_MARKER
+        assert fields[5] == "00:00:00"
+        assert doc.metadata["formula_cells_zero_unreliable"] == "2"
+        control = XlsxExtractor().extract(
+            _rewrite(raw, tmp_path / "excel.xlsx", {_SHEET1: [_ZERO], _WORKBOOK: [_NO_FLAG]})
+        )
+        assert _fields(control, 2)[3:] == ["00:00:00", "0:00:00", "00:00:00"]
+
+    def test_the_spill_of_a_range_formula_is_marked_with_its_anchor(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """XlsxWriter fills every non-anchor cell of an array range with a plain ``0``.
+
+        No ``<f>`` of their own, so the formula pass sees literals. The
+        anchor's ``ref`` says which cells it fills; each stored zero in
+        it is a placeholder like the anchor's. A literal ``0`` outside
+        any range, and one under a single-cell formula, stays.
+        """
+        from openpyxl.worksheet.formula import ArrayFormula
+
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = "Arr"
+        sheet.append(["Category", "Hours", "Rate", "Extended", "Spares", "Q1", "Q2"])
+        sheet.append(
+            [
+                "Sr Engineer",
+                1200,
+                185.50,
+                ArrayFormula("D2:D4", "=B2:B4*C2:C4"),
+                0,
+                ArrayFormula("F2:G2", "=D2/2"),
+                0,
+            ]
+        )
+        sheet.append(["Technician", 800, 92.25, 0, 0, 11, 12])
+        sheet.append(["Analyst", 500, 110, 0, 0, 13, 14])
+        sheet.append(["Drafter", 400, 75, "=B5*C5", 0, 15, 16])
+        sheet.append(["Intern", 300, 40, 0, 0, 17, 18])
+        raw = tmp_path / "raw.xlsx"
+        workbook.save(raw)
+        doc = XlsxExtractor().extract(_rewrite(raw, tmp_path / "spill.xlsx", {_SHEET1: [_ZERO]}))
+        assert [_fields(doc, row)[3] for row in (2, 3, 4, 5, 6)] == [
+            UNRELIABLE_ZERO_MARKER,
+            UNRELIABLE_ZERO_MARKER,
+            UNRELIABLE_ZERO_MARKER,
+            UNRELIABLE_ZERO_MARKER,
+            "0",
+        ]
+        # The horizontal range: its spill sits on the anchor's own row.
+        assert _fields(doc, 2)[5:] == [UNRELIABLE_ZERO_MARKER, UNRELIABLE_ZERO_MARKER]
+        assert all(_fields(doc, row)[4] == "0" for row in (2, 3, 4, 5, 6))
+        assert _fields(doc, 3)[5:] == ["11", "12"]
+        (warning,) = _zero_warnings(doc)
+        assert "Sheet 'Arr': D2, F2, G2, D3, D4, D5." in warning
+        assert doc.metadata["formula_cells_zero_unreliable"] == "6"
+        assert _reconciliation(doc) == []
+
     def test_a_duplicated_calcpr_is_grounds_too(self, tmp_path: pathlib.Path) -> None:
         doc = XlsxExtractor().extract(
             _with_calc(tmp_path, '<calcPr calcId="1"/><calcPr calcId="2"/>')
         )
         assert _markers(doc) == 4
         (warning,) = _zero_warnings(doc)
-        assert "declares more than one calcPr" in warning
+        assert "carries more than one calcPr, so which calculation flags apply" in warning
+        assert "declares" not in warning.split("Ctrl")[0].split("carries")[0]
 
 
 class TestAZeroTheWorkbookStandsBehindIsKept:
@@ -402,6 +492,17 @@ class TestTheEnumerationIsBounded:
         assert _markers(doc) == total
         assert doc.metadata["formula_cells_zero_unreliable"] == str(total)
 
+    def test_an_exactly_full_enumeration_names_no_further_sheet(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """Review: ``room < 0`` would emit a nameless ``Sheet 'Beta':`` entry."""
+        first, second = FORMULA_COORDINATE_REPORT_LIMIT, 5
+        doc = XlsxExtractor().extract(self._two_sheets(tmp_path, first, second))
+        (warning,) = _zero_warnings(doc)
+        assert warning.startswith(f"Workbook: {first + second} formula cell(s)")
+        assert f"B{first}, and {second} more." in warning
+        assert "Beta" not in warning
+
     def test_a_sheet_without_zeros_is_not_named(self, tmp_path: pathlib.Path) -> None:
         doc = XlsxExtractor().extract(self._two_sheets(tmp_path, 3, 0))
         (warning,) = _zero_warnings(doc)
@@ -473,6 +574,65 @@ class TestTheProbeIsAskedOnceAndNeverFatally:
         doc = XlsxExtractor().extract(_xlsxwriter_shape(tmp_path))
         assert _fields(doc, 2) == ["Sr Engineer", "1200", "185.5", "0"]
         assert _zero_warnings(doc) == []
+
+
+class TestWhenTheFormulaPassStopsPartway:
+    def _stopping_after(self, monkeypatch: pytest.MonkeyPatch, rows: int) -> None:
+        """Make the formula pass raise after ``rows`` rows of every sheet."""
+
+        class Sheet:
+            def __init__(self, real):
+                self._real = real
+
+            def reset_dimensions(self):
+                self._real.reset_dimensions()
+
+            def iter_rows(self, values_only=True):
+                for index, row in enumerate(self._real.iter_rows(values_only=values_only)):
+                    if index >= rows:
+                        raise ValueError("translator gave up")
+                    yield row
+
+        class Workbook:
+            def __init__(self, real):
+                self._real = real
+                self.sheetnames = real.sheetnames
+
+            def __getitem__(self, name):
+                return Sheet(self._real[name])
+
+            def close(self):
+                self._real.close()
+
+        original = XlsxExtractor._open_formula_pass
+
+        def wrapped(self, openpyxl_module, path):
+            real = original(self, openpyxl_module, path)
+            return None if real is None else Workbook(real)
+
+        monkeypatch.setattr(XlsxExtractor, "_open_formula_pass", wrapped)
+
+    def test_zeros_past_the_stop_are_shown_and_the_warning_says_so(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Review: the warning named blanks only; placeholders past the stop were figures."""
+        self._stopping_after(monkeypatch, 2)
+        doc = XlsxExtractor().extract(_labour_table(tmp_path, flag=True))
+        assert _fields(doc, 6) == ["Intern", "300", "40", "0"]
+        (stopped,) = [w for w in doc.warnings if "stopped partway" in w]
+        assert "ValueError" in stopped
+        assert "a 0 among them may be a formula nobody calculated" in stopped
+        assert "declares fullCalcOnLoad" in stopped
+        assert _zero_warnings(doc) == []
+        assert doc.metadata["formula_cells_zero_unreliable"] == "0"
+
+    def test_without_the_flag_the_warning_speaks_of_blanks_only(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._stopping_after(monkeypatch, 2)
+        doc = XlsxExtractor().extract(_labour_table(tmp_path, flag=False))
+        (stopped,) = [w for w in doc.warnings if "stopped partway" in w]
+        assert "nobody calculated" not in stopped
 
 
 class TestBesideTheUncachedRule:
@@ -582,6 +742,20 @@ class TestNeverCalculated:
             assert narrow is None or wide is not None
             if narrow == "fullCalcOnLoad":
                 assert wide == "fullCalcOnLoad"
+
+    def test_a_flag_read_before_the_part_failed_to_parse_is_not_believed(
+        self, tmp_path: pathlib.Path
+    ) -> None:
+        """Review: the accumulator kept a flag from a part the probe calls unreadable."""
+        path = _rewrite(
+            _cost_sheet(tmp_path / "raw.xlsx"),
+            tmp_path / "truncated.xlsx",
+            {_WORKBOOK: [("</workbook>", "")]},
+        )
+        with WorkbookXmlProbe(path) as probe:
+            assert probe.sheet_parts() == {}
+            assert probe.never_calculated() is None
+            assert probe.calculation_distrust() is None
 
     def test_a_calcpr_inside_an_extension_is_not_the_workbooks(
         self, tmp_path: pathlib.Path

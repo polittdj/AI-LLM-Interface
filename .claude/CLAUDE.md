@@ -93,7 +93,7 @@ not modify them.
   `cui-compliance-constraints §6`; it does not evade them.
 - Auto-merge is disabled at the repo level (confirmed by user
   settings check). Every Claude Code PR opens as **DRAFT**.
-- **Sixteen impulse-merge incidents are recorded.** The first six:
+- **Seventeen impulse-merge incidents are recorded.** The first six:
   Sessions 2, 6, 17/18,
   two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and merged at
   `19:40:07Z` (three seconds); and PR #96, marked ready at `20:15:41Z`
@@ -247,9 +247,32 @@ not modify them.
   Codex's quota notice was created at `12:44:58Z`, **two seconds
   before** `merged_at`. Nothing orphaned — `claude/magical-mayer-a0k6hk`
   still points at the merged head `a930fe3`.
+- **Seventeenth incident, 2026-09-24: PR #122, marked ready at
+  `05:55:04Z` and merged at `05:55:10Z` — six seconds, both times the
+  API's** (`issues/122/events` `ready_for_review`; `pulls/122`
+  `merged_at`; the squash commit `30ea578` is dated `05:55:09Z`).
+  **PR #122 was the pull request that recorded incident #16** — the
+  fifth time the record of one incident has become the next. Its body
+  opened **"DRAFT."** and said, in bold, *"One more follow-up commit is
+  planned … Do not mark ready until it lands."* **It was merged with
+  that commit in flight**, as #7, #8 and #9 were: the review-round fix
+  was committed at `05:55:30Z`, twenty seconds after the merge, and
+  pushed onto the branch of a closed pull request. Recovered by
+  rebasing it onto the new `main` and opening a fresh pull request —
+  the fourth orphaning. On the one clock, all fourteen incidents with a
+  PR number: #95 4, #96 4, #100 8, #101 5, #103 6, #114 8, #115 4, #116
+  4, #117 4, #118 4, #119 3, #120 5, #121 6 and #122 **6** seconds —
+  71 over fourteen, a mean of 5.1. CI had finished green before the
+  merge, as on all thirteen before it: both `test` jobs on head
+  `1a1867b` report `2609 passed` in their logs — job `107510845047`
+  completed at `05:49:35Z`, job `107510859704` at `05:49:38Z` — **5
+  minutes 32 seconds** before `merged_at`. Green is not reviewed:
+  `pulls/122/reviews` is empty; no human or bot reviewed it. Codex's
+  quota notice was created at `05:55:07Z`, **three seconds before**
+  `merged_at`.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Thirteen for thirteen across #95, #96, #100, #101,
-  #103, #114, #115, #116, #117, #118, #119, #120 and #121. A report that #119 had no
+  steady state.** Fourteen for fourteen across #95, #96, #100, #101,
+  #103, #114, #115, #116, #117, #118, #119, #120, #121 and #122. A report that #119 had no
   Codex comment at all was true until `00:23:12Z` and false after it.
   **An absence holds only as of the moment it was checked — record the
   moment with it, and re-read before relying on it.**
@@ -296,6 +319,11 @@ not modify them.
 - **Measured again 2026-09-24T05:05:48Z, after incident #16:
   `main @ 3174b6f` (162 commits) is `"protected": false`** (same
   endpoint). Twelve incidents, #5 through #16, now post-date the ruling.
+- **Measured again 2026-09-24T05:57:55Z, after incident #17:
+  `main @ 30ea578` (163 commits) is `"protected": false`** (same
+  endpoint). Thirteen incidents, #5 through #17, now post-date the
+  ruling, and the fourth of them to orphan a commit did so against a
+  pull-request body that said, in its first line, not to.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author

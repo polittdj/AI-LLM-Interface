@@ -10,7 +10,9 @@
 > again the same day against `main @ fab78eb` (160), in the incident-#14
 > commit; refreshed again the same day against `main @ 3550fee` (161),
 > in the cached-blank-formula commit; refreshed 2026-09-24 against
-> `main @ 3174b6f` (162), in the stored-zero commit.**
+> `main @ 3174b6f` (162), in the stored-zero commit, and again the same
+> day against `main @ 30ea578` (163), in the review-round commit that
+> incident #17 orphaned.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -28,8 +30,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 3174b6f (162) or later
-git rev-list --count origin/main             # expect 162+
+git rev-parse origin/main                    # expect 30ea578 (163) or later
+git rev-list --count origin/main             # expect 163+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -81,13 +83,16 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 3174b6f`**, 162 commits. Package root `app/`, version `0.1.0`.
-  PRs #95–#121 are all merged. #121 (the incident-#15 record) was
-  impulse-merge incident #16, six seconds on the API clock,
-  `CLAUDE.md §7` — the fourth time the record of one incident became
-  the next.
-- **Local baseline at `3174b6f`: `2558 passed`, exit 0.** This branch
-  adds tests; see `HANDOFF.md §8.1ah` for the count after it.
+- **`main @ 30ea578`**, 163 commits. Package root `app/`, version `0.1.0`.
+  PRs #95–#122 are all merged. #122 (the stored-zero unit, and the
+  incident-#16 record) was impulse-merge incident #17, six seconds on
+  the API clock, `CLAUDE.md §7` — the fifth time the record of one
+  incident became the next, and **the fourth merge to orphan a commit
+  in flight**: its review-round fix was rebased onto `main` and opened
+  as a fresh draft. **If your kickoff names that draft, check whether
+  it merged before you touch the files it changes.**
+- **Local baseline at `30ea578`: `2609 passed`** (both CI jobs' logs).
+  The review-round branch adds six; see `HANDOFF.md §8.1ah`.
   Re-baseline on the tree you are handed; do not carry a number forward
   from this file.
 - **Two sessions were dispatched for one unit on 2026-09-22.** This
