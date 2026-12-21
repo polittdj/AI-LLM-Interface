@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 961c9f0
-git rev-list --count origin/main          # expect: 164
+git rev-parse origin/main                 # expect: 6a12a85
+git rev-list --count origin/main          # expect: 165
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -4263,8 +4263,11 @@ promise below ride along, as the rule intends.
 - Ran the baseline itself: **`2625 passed, 1 failed`**, `ruff check .`
   clean, and pinned the failure to Werkzeug 3.1.9 by running 3.1.4
   through 3.1.9 side by side in a clean venv. The fix is a one-line test
-  change, verified on 3.1.8 and 3.1.9, and **was not applied here**: a
-  red check that is not this change's is described, not widened into.
+  change, verified on 3.1.8 and 3.1.9, and was at first left out, as a failure
+  that was not this change's. It was then applied in a second commit of
+  the same pull request, when the operator ruled the same day that
+  sessions do the merging: with merge timing in the session's hands, a
+  second commit cannot be orphaned, and `main` should not stay red.
 - Verified first-hand the three headline claims of the one slice that
   had no skeptic: the launch failure without `FLASK_SECRET_KEY`, the
   ignored `-Port`, and that stemming is built.
@@ -4307,16 +4310,20 @@ file, since removed. A fresh container has none of it.
 
 ### 8.1aj Session of 2026-12-21 — native .mpp in chat, and a parser that asked for properties nobody has
 
-Head on arrival: `main @ 961c9f0` (164 commits). **The audit commit had
-never reached GitHub**: no pull request, no branch. The operator attached
-it as a patch, and it is the first commit of this branch, unchanged.
-Branch `claude/blissful-carson-m1mjb1` (harness-designated, `CLAUDE.md
-§3`). There is no incident #19: nothing was merged between.
+Head on arrival: `main @ 961c9f0` (164 commits). The operator attached
+the audit commit as a patch, because at that moment it was not on GitHub.
+**The audit session was still running**: it opened #124, added the
+Werkzeug fix and merged it at `21:50:31Z`, during this session, which had
+applied the patch and made the same fix. Found on the fetch before the
+pull request was opened; `main` was merged in and its wording kept. Two
+sessions on one base again (`§1` of the kickoff): **fetch before you
+push, not only before you start.** Branch
+`claude/blissful-carson-m1mjb1` (harness-designated, `CLAUDE.md §3`).
 
 #### What landed
 
-- **The first-commit fixes** of `AUDIT §1.2`, items 1 to 3 and the MPXJ
-  half of item 4. The launcher block was executed in PowerShell 7.5.5
+- **The first-commit fixes** of `AUDIT §1.2`, items 2 and 3 and the MPXJ
+  half of item 4. Item 1 landed with #124. The launcher block was executed in PowerShell 7.5.5
   taken from `packages.microsoft.com` into the scratchpad: a key when
   none is set, an existing key kept, the server answering on 5057. That
   is not Windows PowerShell 5.1, which is what the shortcut runs.
@@ -4399,7 +4406,7 @@ ones worth remembering:
   it to survive.
 
 Fifty-nine mutants over three rounds, all red against a green copy.
-Suite: `2625 passed, 1 failed` before, **`2760 passed`** after, `ruff`
+Suite: `2626 passed` on `main`, **`2760 passed`** here, `ruff`
 clean.
 
 #### What is NOT verified

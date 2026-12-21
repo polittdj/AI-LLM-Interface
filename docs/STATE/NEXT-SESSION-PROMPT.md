@@ -14,7 +14,7 @@
 > day against `main @ 30ea578` (163), in the review-round commit that
 > incident #17 orphaned; refreshed 2026-12-21 against `main @ 961c9f0`
 > (164), in the audit commit, and again the same day in the native-`.mpp`
-> commits.**
+> commits, against `main @ 6a12a85` (165).**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -32,8 +32,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 961c9f0 (164) or later
-git rev-list --count origin/main             # expect 164+
+git rev-parse origin/main                    # expect 6a12a85 (165) or later
+git rev-list --count origin/main             # expect 165+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -86,15 +86,13 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 961c9f0`**, 164 commits, and nothing was pushed between
-  2026-09-24 and 2026-12-21. Package root `app/`, version `0.1.0`. PRs
-  #95–#123 are all merged; #123 was impulse-merge incident #18, eight
-  seconds on the API clock, `CLAUDE.md §7`. **If the pull request that
-  carried this file was merged within seconds of being marked ready,
-  that is incident #19: record it from the API in your first work
-  commit.**
-- **The baseline is green again**: `2760 passed`
-  (2026-12-21, Python 3.13.18, Werkzeug 3.1.9). `HANDOFF.md §8.1aj`.
+- **`main @ 6a12a85`**, 165 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#124 are all merged; #123 was impulse-merge incident #18, eight
+  seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
+  by a session under the operator's ruling of 2026-12-21.
+- **Baseline at the head that carries this file: `2760 passed`**, `ruff
+  check .` clean (2026-12-21, Python 3.13.18, Werkzeug 3.1.9).
+  `HANDOFF.md §8.1aj`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -213,7 +211,8 @@ lists what is still open around it.
 
 **Settled rulings — do not re-open:** harness branch name wins; the
 #88–#93 stream folds under M15; merge control is branch protection —
-**measured `"protected": false`, so it is written but not applied.**
+**applied 2026-12-21: the `test` check is required on `main`, for admins
+too; no review is required** (`CLAUDE.md §7`).
 
 **Webhooks are dead** — the Claude GitHub App is not installed, so PR
 events never arrive. Poll directly and keep a check-in armed.
@@ -493,8 +492,12 @@ section.
 
 **Shipping**
 
-- Every Claude PR opens as **DRAFT**. Never mark ready, never merge,
-  never approve. Auto-merge is disabled at the repo level.
+- Every Claude PR opens as **DRAFT**. **Operator ruling 2026-12-21: the
+  session marks it ready and squash-merges it itself**, under the gate
+  in `CLAUDE.md §7`: unit whole, `test` green on the exact head with the
+  count read from the job log, no question open that is the operator's,
+  then a comment saying a session merged it. Never merge on red. Never
+  approve: a session cannot review itself.
 - **One workflow, one job.** `ci.yml` → `test`. Not eight checks, not
   six. Read the verdict from the job, not from a status summary.
 - **No path filters:** a docs-only PR still runs lint + pytest +

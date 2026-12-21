@@ -93,6 +93,23 @@ not modify them.
   `cui-compliance-constraints §6`; it does not evade them.
 - Auto-merge is disabled at the repo level (confirmed by user
   settings check). Every Claude Code PR opens as **DRAFT**.
+- **Operator ruling, 2026-12-21: Claude sessions do all merging.** In
+  the operator's words: *"I want you to do all merging from now on."*
+  This supersedes *never mark ready, never merge* wherever this
+  repository says it. The gate, all of it, every time: (1) the unit on
+  the branch is whole and nothing further is planned for it; (2) the
+  `test` check is green on the exact head, the pytest count read from
+  the job log and not from the badge; (3) no question is open that is
+  the operator's to decide; (4) squash merge, then one comment on the
+  pull request saying a session merged it under this ruling — **the
+  API records the operator's account as the merger either way**, so
+  that comment is the only trail. Never merge on red, never bypass a
+  protection, never approve. **A session merging its own work is not
+  review.** The remedy the 2026-09-21 ruling prescribed is still
+  unapplied, and one part of it now conflicts with this ruling: a
+  required approving review would leave nobody able to merge.
+  Requiring the `test` check on `main` would not, and would make
+  clause (2) GitHub's rule instead of a session's promise.
 - **Eighteen impulse-merge incidents are recorded.** The first six:
   Sessions 2, 6, 17/18,
   two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and merged at
@@ -359,6 +376,10 @@ not modify them.
   `main @ 961c9f0` (164 commits) is `"protected": false`** (same
   endpoint). Fourteen incidents, #5 through #18, now post-date the
   ruling. Nothing was pushed to `main` in the 88 days between.
+- **Measured 2026-12-21T22:05:31Z: `main @ 6a12a85` (165 commits) is
+  `"protected": true`**, for the first time. The API reports the `test`
+  check required, administrators bound by it, force pushes refused, and
+  no review required. Red can no longer be merged; unreviewed still can.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author
