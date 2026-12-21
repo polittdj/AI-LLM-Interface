@@ -135,19 +135,61 @@ def test_launcher_opens_the_chat_interface() -> None:
     )
 
 
-def test_missing_java_is_a_warning_not_a_failure() -> None:
-    """Java is needed only by the .mpp fallback.
+def test_the_launcher_does_not_advertise_a_java_reader() -> None:
+    """No Java code reads anything here, so its absence means nothing.
 
-    Excel, PDF, XER and XML need none of it, and neither does chat.
-    Refusing to start over a dependency the session may never touch
-    would block the workflows this launcher exists to reach.
+    The launcher used to report "Java present (.mpp fallback available)"
+    for a fallback that was never built.
     """
-    text = _text(LAUNCHER)
-    java_at = text.index("java -version")
-    venv_at = text.index("Creating virtual environment")
-    java_block = text[java_at:venv_at]
-    assert "exit 1" not in java_block, "a missing JRE must not stop startup"
-    assert "Excel, PDF, XER and XML are unaffected" in java_block
+    text = _text(LAUNCHER).lower()
+    assert "java" not in text
+    assert "mpxj" not in text
+
+
+def test_the_launcher_supplies_a_session_key_before_starting() -> None:
+    """Without one the app refuses to start; an operator's own is kept.
+
+    The key must not be shown or saved either: it signs the session
+    cookie that carries the data marking.
+    """
+    code = _code(LAUNCHER)
+    guard = code.index("IsNullOrWhiteSpace($env:FLASK_SECRET_KEY)")
+    assigned = code.index("$env:FLASK_SECRET_KEY =")
+    assert guard < assigned < code.index("$server = Start-Process")
+    assert "RandomNumberGenerator" in code
+    for line in code.splitlines():
+        if "FLASK_SECRET_KEY" in line or "$keyBytes" in line:
+            assert not any(
+                sink in line for sink in ("Write-", "Out-File", "Set-Content", ">")
+            )
+
+
+def test_the_server_binds_the_port_the_launcher_probes(monkeypatch) -> None:
+    """``-Port 5001`` used to probe 5001 while the server bound 5000."""
+    from app import main as entry
+
+    bound: dict[str, object] = {}
+
+    class _App:
+        def run(self, **kwargs):
+            bound.update(kwargs)
+
+    assert '$env:FLASK_RUN_PORT = "$Port"' in _code(LAUNCHER)
+    monkeypatch.setattr(entry, "create_app", _App)
+    monkeypatch.setenv("FLASK_RUN_PORT", "5001")
+    entry.main()
+    assert bound == {"host": "127.0.0.1", "port": 5001, "debug": False}
+
+
+def test_the_port_defaults_and_a_bad_one_stops_the_start(monkeypatch) -> None:
+    from app.main import DEFAULT_PORT, resolve_port
+
+    monkeypatch.delenv("FLASK_RUN_PORT", raising=False)
+    assert resolve_port() == DEFAULT_PORT == 5000
+    for bad in ("0", "65536", "-1", "http", "5000.0", "٥٠٠٠"):
+        monkeypatch.setenv("FLASK_RUN_PORT", bad)
+        with pytest.raises(SystemExit, match="not a port number"):
+            resolve_port()
 
 
 def test_launcher_reports_a_busy_port_rather_than_crashing() -> None:

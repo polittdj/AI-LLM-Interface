@@ -63,26 +63,7 @@ if (-not $pythonCmd) {
 }
 
 # ---------------------------------------------------------------- #
-# 2. Java — a warning, deliberately not an error
-# ---------------------------------------------------------------- #
-# Java is needed only by the MPXJ fallback that reads .mpp files.
-# Excel, PDF, XER and schedule XML need none of it, and neither does
-# the chat interface. Refusing to start over a missing dependency the
-# session may never touch would be wrong.
-try {
-    $javaOut = & cmd /c "java -version 2>&1"
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "  Java present (.mpp fallback available)" -ForegroundColor Green
-    } else {
-        throw "java exited non-zero"
-    }
-} catch {
-    Write-Host "  Java not on PATH - .mpp fallback unavailable." -ForegroundColor Yellow
-    Write-Host "  Excel, PDF, XER and XML are unaffected." -ForegroundColor Yellow
-}
-
-# ---------------------------------------------------------------- #
-# 3. Virtual environment and dependencies
+# 2. Virtual environment and dependencies
 # ---------------------------------------------------------------- #
 $venvPath   = Join-Path $repoRoot ".venv"
 $venvPython = Join-Path $venvPath "Scripts\python.exe"
@@ -107,7 +88,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # ---------------------------------------------------------------- #
-# 4. Port check
+# 3. Port check
 # ---------------------------------------------------------------- #
 # A busy port is common on a managed workstation. Saying so beats a
 # stack trace, and beats opening a browser onto somebody else's server.
@@ -121,9 +102,23 @@ if ($inUse) {
 }
 
 # ---------------------------------------------------------------- #
-# 5. Start the server
+# 4. Start the server
 # ---------------------------------------------------------------- #
 $env:FLASK_RUN_PORT = "$Port"
+
+# The app refuses to start without a session-signing key. One you have
+# set yourself is used as it is. Otherwise a random one is made for this
+# run only: it is passed to the server through its environment, and it
+# is not written to disk or printed. A restart therefore starts a fresh
+# browser session, and any data marking chosen in the old one is set
+# again. Conversations are held in memory and end with the server anyway.
+if ([string]::IsNullOrWhiteSpace($env:FLASK_SECRET_KEY)) {
+    $keyBytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($keyBytes)
+    $rng.Dispose()
+    $env:FLASK_SECRET_KEY = [System.BitConverter]::ToString($keyBytes) -replace "-", ""
+}
 
 Write-Host ""
 Write-Host "Starting on http://127.0.0.1:$Port  (this machine only)" -ForegroundColor Cyan
@@ -136,7 +131,7 @@ $server = Start-Process -FilePath $venvPython `
     -NoNewWindow
 
 # ---------------------------------------------------------------- #
-# 6. Wait for it to answer before opening a browser
+# 5. Wait for it to answer before opening a browser
 # ---------------------------------------------------------------- #
 # Opening the browser immediately races the server and shows the
 # analyst a connection error on a tool that started correctly.

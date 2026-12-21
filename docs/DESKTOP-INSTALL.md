@@ -21,9 +21,9 @@ nothing is reachable from the network.
 - **Python 3.11 or newer** on `PATH`. If you run the portable Python
   tree, start the shortcut from a shell where that PATH is set.
 - **No administrator rights.**
-- **Java** is optional. It is used only by the `.mpp` fallback reader.
-  Excel, PDF, XER and schedule XML do not need it, and neither does
-  chat — the launcher warns and continues.
+- **Microsoft Project** is optional, and only `.mpp` files need it. The
+  README section *Microsoft Project files* says how to switch that on.
+  Nothing here uses Java.
 
 ## Install
 
@@ -109,12 +109,14 @@ place a remote endpoint can become eligible to receive CUI or
 ITAR-controlled content — the settings UI selects from it and can never
 create an entry at runtime.
 
-An entry stays **inert** until `ato_reference`, `approving_authority`
-and `accreditation_expires` carry real values. Shipping an entry does
-not accredit it; only your own ATO does. Until those fields are filled
-in, the registry refuses to route controlled content to it and states
-why. Fill them from your actual authorization — not from anything this
-tool or its documentation suggests.
+Shipping an entry does not accredit it; only your own ATO does. What
+opens an endpoint is your attestation in the Settings drawer.
+`ato_reference` and `approving_authority` are for your audit record and
+do not gate it. An entry that does not claim the classification you are
+sending, or whose `accreditation_expires` has lapsed or cannot be read,
+is refused whatever you attest. Fill the fields from your actual
+authorization, not from anything this tool or its documentation
+suggests.
 
 Your API key is entered in the Settings drawer. It is written to the
 server and never read back; the UI shows only a fingerprint.
