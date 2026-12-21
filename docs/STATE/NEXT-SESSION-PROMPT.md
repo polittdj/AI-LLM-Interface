@@ -12,7 +12,8 @@
 > in the cached-blank-formula commit; refreshed 2026-09-24 against
 > `main @ 3174b6f` (162), in the stored-zero commit, and again the same
 > day against `main @ 30ea578` (163), in the review-round commit that
-> incident #17 orphaned.**
+> incident #17 orphaned; refreshed 2026-12-21 against `main @ 961c9f0`
+> (164), in the audit commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -30,8 +31,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 30ea578 (163) or later
-git rev-list --count origin/main             # expect 163+
+git rev-parse origin/main                    # expect 961c9f0 (164) or later
+git rev-list --count origin/main             # expect 164+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -83,18 +84,28 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 30ea578`**, 163 commits. Package root `app/`, version `0.1.0`.
-  PRs #95–#122 are all merged. #122 (the stored-zero unit, and the
-  incident-#16 record) was impulse-merge incident #17, six seconds on
-  the API clock, `CLAUDE.md §7` — the fifth time the record of one
-  incident became the next, and **the fourth merge to orphan a commit
-  in flight**: its review-round fix was rebased onto `main` and opened
-  as a fresh draft. **If your kickoff names that draft, check whether
-  it merged before you touch the files it changes.**
-- **Local baseline at `30ea578`: `2609 passed`** (both CI jobs' logs).
-  The review-round branch adds six; see `HANDOFF.md §8.1ah`.
-  Re-baseline on the tree you are handed; do not carry a number forward
-  from this file.
+- **`main @ 961c9f0`**, 164 commits, and nothing was pushed between
+  2026-09-24 and 2026-12-21. Package root `app/`, version `0.1.0`. PRs
+  #95–#123 are all merged; #123 was impulse-merge incident #18, eight
+  seconds on the API clock, `CLAUDE.md §7`. **Operator ruling 2026-12-21: sessions now do the
+  merging, under the gate in `CLAUDE.md §7`.** The pull request that
+  carried this file was the first merged that way.
+- **Baseline at the head that carries this file: `2626 passed`**, `ruff
+  check .` clean (2026-12-21, Python 3.13.18). It was red that morning:
+  Werkzeug 3.1.9 unescapes a backslash in an upload filename where 3.1.8
+  did not, and one test in `tests/test_upload_routes.py` sent one. The
+  test now sends the escaped form, verified on both versions
+  (`AUDIT-2026-12-21.md §1.2`). **Re-baseline; do not carry the number.**
+- **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
+  the criterion-by-criterion record of done versus left at this head,
+  with skeptics' corrections. It found 61 statements in this file,
+  `HANDOFF.md`, the README and the build plan that the tree contradicts;
+  where they disagree with it, the audit was measured later.
+- **The repository is public**, measured 2026-12-21; it read private on
+  2026-09-24. Write nothing into it you would not publish. Whether it
+  stays public is the operator's call, `AUDIT §1.5`.
+- **`pip list` can misreport in the cloud container**, and the checkout
+  can arrive empty. `HANDOFF.md §8.1ai` has both traps and the way out.
 - **Two sessions were dispatched for one unit on 2026-09-22.** This
   session was handed the project workspace UI, which `ut12x9` had
   merged two hours earlier as #100. §0 caught it in under a minute.
@@ -212,6 +223,38 @@ events never arrive. Poll directly and keep a check-in armed.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
+**→ THE UNIT FOR THE NEXT SESSION. The operator, 2026-12-21: *"I want
+to be able to load native .mpp files."*** This one **is** authorised as
+a goal; its design is not settled. Read `AUDIT-2026-12-21.md §2` in full
+before anything else. In short:
+
+- Today `.mpp` loads only on the schedule dashboard, only through COM
+  automation of an installed Microsoft Project, and only when
+  `SCHEDULE_PARSER_ENABLED` is set, which nothing sets. Chat and project
+  workspaces refuse it on purpose. **No MPXJ code exists**, whatever the
+  README and the launcher say, and `BUILD-PLAN.md §2.3` locks MPXJ out.
+- **The missing piece is the bridge**: nothing renders an
+  `app.models.Schedule` as prompt text. That is back-end independent and
+  can be built before any question is answered.
+- MPXJ was measured reading two real `.mpp` files in the cloud container.
+  It still needs the operator's ruling, a plan amendment, and a Java the
+  workstation actually has.
+- **Order of work:** (1) the first-commit fixes below; (2) put the seven
+  questions in `AUDIT §2.3` to the operator in **one** message; (3)
+  without waiting, build the renderer, the extractor with an injectable
+  back end, its fake-backed tests, and change the three tests that pin
+  today's refusal; (4) back ends as the answers allow; (5) validate on
+  the operator's non-CUI dummy file before calling anything correct.
+- **Do not add `mpxj` to `requirements.txt`**: the launcher installs
+  that file on every start and exits on failure. **Do not commit an
+  `.mpp`** without the operator's ruling; `.gitignore` excludes them.
+
+**First-commit fixes — small, verified, none needs a decision**
+(`AUDIT §1.2`): the launcher never setting
+`FLASK_SECRET_KEY` while the README says it does; `-Port` ignored by
+`app/main.py:18`; the documents advertising an MPXJ fallback that does
+not exist. The Werkzeug test input already landed, with the audit.
+
 0. **THE OPERATOR'S REAL REQUIREMENT, stated 2026-09-22 — read
    `HANDOFF.md §8.1aa` before anything else in this list.** Load many
    `.xlsx` and `.pdf` and answer five questions: internal
@@ -279,7 +322,9 @@ Nothing here is pre-authorised. Confirm with the operator first.
    **unverifiable from the container**, and some OpenAI-compatible
    endpoints 400 on unknown fields, so it must omit the field unless
    explicitly chosen and fail legibly like `_looks_oversized`. (c)
-   export to Excel / Word / PDF with download — **no export layer
+   export to Excel / Word / PDF with download — (**stale, struck
+   2026-12-21:** `app/export/` landed 2026-09-22 and exports
+   conversations) **no export layer
    exists in `app/` at all**, measured; the archived build had one and
    this one never did.
 1. **Whole-document analysis that is not retrieval** (L) — `§8.1x`,
@@ -303,7 +348,10 @@ Nothing here is pre-authorised. Confirm with the operator first.
    failure, so adding `keyring` there can brick startup for an operator
    who never opted in. Any wiring must make the dependency optional at
    startup. Do not ship this without the operator saying so.
-3. **Stemming, or some morphological matching, in workspace retrieval**
+3. ~~**Stemming, or some morphological matching, in workspace retrieval**~~
+   — **DONE, measured 2026-12-21** (`app/knowledge/bm25.py`, `_stem`;
+   `AUDIT §4.2` and `§4.3`). The text below is stale and kept for the record.
+   Original entry: stemming
    (M) — `§8.1o`, and **now load-bearing rather than a quality nit**.
    Every extraction cap and both prompt budgets were uncapped on
    2026-09-22 (`§8.1r`), so the whole document is stored — and for a
@@ -444,8 +492,12 @@ section.
 
 **Shipping**
 
-- Every Claude PR opens as **DRAFT**. Never mark ready, never merge,
-  never approve. Auto-merge is disabled at the repo level.
+- Every Claude PR opens as **DRAFT**. **Operator ruling 2026-12-21: the
+  session marks it ready and squash-merges it itself**, under the gate
+  in `CLAUDE.md §7`: unit whole, `test` green on the exact head with the
+  count read from the job log, no question open that is the operator's,
+  then a comment saying a session merged it. Never merge on red. Never
+  approve: a session cannot review itself.
 - **One workflow, one job.** `ci.yml` → `test`. Not eight checks, not
   six. Read the verdict from the job, not from a status summary.
 - **No path filters:** a docs-only PR still runs lint + pytest +

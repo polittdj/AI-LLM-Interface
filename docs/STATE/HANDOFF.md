@@ -20,9 +20,9 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 30ea578
-git rev-list --count origin/main          # expect: 163
-ls docs/STATE/                            # expect: HANDOFF.md, NEXT-SESSION-PROMPT.md
+git rev-parse origin/main                 # expect: 961c9f0
+git rev-list --count origin/main          # expect: 164
+ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
 ls app/reconcile/                         # expect: engine, model, products, totals, tolerance
@@ -214,9 +214,14 @@ commit claiming completion exists and the corresponding code is present*.
 | 13 | Web UI + drill-down | **IN PROGRESS** | Blocks 1, 1b, 2, 3, 4A–4C done through 2026-05-13; M13b Block 1a 2026-05-21. **No closure commit.** |
 | 14 | Integration tests, regression, CI | **IN PROGRESS** | Block 1 (AC #3) only, 2026-05-22. **No closure commit.** |
 | 15 | Inference-backend abstraction | **SPEC ONLY — but now the filing home for the #88–#93 stream** | introduced by AM15 (doc-only) 2026-05-13. **AM23 (§2.31, 2026-09-21) assigns PRs #88–#93 to it per operator ruling, and states in terms that this discharges none of its acceptance criteria.** Measured at that time: `InferenceBackend` **0 occurrences** in the tree, `Protocol`/`@runtime_checkable`/`backend_id` **0** in `app/ai/`, `llamacpp_client.py` absent. The stream extended `AIClient`, an ABC introduced by `962f89c` that predates M15 entirely. **Do not read "the stream folds under M15" as "M15 is done."** |
-| M-Export | DOCX / XLSX / PDF exports | SPEC ONLY | introduced AM16 2026-05-19; 27 mentions in BUILD-PLAN; **no `app/export/` in the live tree** |
+| M-Export | DOCX / XLSX / PDF exports | SPEC ONLY | introduced AM16 2026-05-19; 27 mentions in BUILD-PLAN; ~~no `app/export/` in the live tree~~ **Corrected 2026-12-21:** `app/export/` has existed since #113 and exports chat conversations; the forensic report this row specifies is unbuilt, 24 of 31 criteria not done (`AUDIT-2026-12-21.md §3.4`) |
 
 **The two open milestones are M13 and M14.** Neither has a closure commit.
+
+**Audited criterion by criterion on 2026-12-21: `AUDIT-2026-12-21.md §3`.**
+This map calls M1, M4, M5, M8, M11 and M12 complete without their open
+criteria, and M15 and M-Export are further from done than one row can
+say. Where this map and the audit disagree, the audit was measured later.
 
 ---
 
@@ -1609,7 +1614,8 @@ and `.mpp` / `.xer` wanted later.
   and CUI egress — **there is no export layer in this tree**. And
   `.mpp` is *not* readable as a chat attachment or project document:
   the registry's supported set is `.pdf .pmxml .pptx .xer .xlsm .xlsx
-  .xml`, and `.mpp` reaches only the `/` dashboard, via COM or MPXJ.
+  .xml`, and `.mpp` reaches only the `/` dashboard, via COM or MPXJ. (**Corrected 2026-12-21:** COM only. No
+  MPXJ code exists in the live tree; `AUDIT-2026-12-21.md §2`.)
   The new README says both plainly.
 * **The DCMA checks are in `app/metrics/`, not `app/engine/`** — one
   module per check, fourteen of them. The old README implied one engine
@@ -3991,7 +3997,8 @@ producer semantics, test theatre with its own mutants, claims/CUI/voice
 — with three skeptics per finding was **still running when this commit
 was pushed**, because the stop hook asked for the push and the unit was
 whole. Its record is appended in the follow-up commit; if it confirms
-nothing, that commit says so.
+nothing, that commit says so. **Struck 2026-12-21: no such record was
+ever produced; `§8.1ai`.**
 
 #### What the model sees, and what the analyst sees — they differ
 
@@ -4087,7 +4094,8 @@ The four-lens review runs two agents at a time on this box's four
 CPUs; the correctness and OOXML-producer lenses reported first, and
 their findings were reproduced by hand and acted on before the
 skeptics had voted — so what follows is the author's verdict on each,
-with the skeptics' record to come. Each fix has a test that was shown
+with the skeptics' record to come (**it never came:** the review was
+stopped after #123 merged; struck 2026-12-21, `§8.1ai`). Each fix has a test that was shown
 red against the mutant it exists to catch.
 
 - **Confirmed and fixed — a styled zero was not a zero.** `openpyxl`
@@ -4226,3 +4234,75 @@ uncached-verdict branch both ways, the duplicate wording, the producer
 clause both ways, the case-sensitive lookup and the chart-sheet count.
 **Eleven of eleven red** against a green copy baseline, the lens's five
 survivors included — which is what the widened fixtures were for.
+
+### 8.1ai Session of 2026-12-21 — the audit, a red baseline, and native .mpp
+
+The same session as `§8.1ah`, resumed 88 days later in a new container.
+Head on arrival: `main @ 961c9f0` (164 commits), nothing pushed since
+2026-09-24. Branch `claude/gallant-turing-47fscl` (harness-designated,
+`CLAUDE.md §3`), restarted from `main` because its pull request, #123,
+had merged.
+
+**The full record is `docs/STATE/AUDIT-2026-12-21.md`. Read it before
+choosing work.** This section says only what that file does not.
+
+#### Why this is a documentation-only pull request, against the rule
+
+`NEXT-SESSION-PROMPT.md §3` says not to open one to record a merge or a
+CI run. This one records neither: the operator asked for an audit and a
+handoff, and the first draft of that handoff was lost because it lived
+only in a container that was replaced. A handoff nobody can find is the
+failure being fixed, so it is committed. Incident #18 and the struck
+promise below ride along, as the rule intends.
+
+#### What the session did
+
+- Ran the audit: nine auditors, four skeptics, 13 agents, no errors,
+  under twelve minutes. 109 entries re-derived, 15 overturned.
+- Ran the baseline itself: **`2625 passed, 1 failed`**, `ruff check .`
+  clean, and pinned the failure to Werkzeug 3.1.9 by running 3.1.4
+  through 3.1.9 side by side in a clean venv. The fix is a one-line test
+  change, verified on 3.1.8 and 3.1.9, and was at first left out, as a failure
+  that was not this change's. It was then applied in a second commit of
+  the same pull request, when the operator ruled the same day that
+  sessions do the merging: with merge timing in the session's hands, a
+  second commit cannot be orphaned, and `main` should not stay red.
+- Verified first-hand the three headline claims of the one slice that
+  had no skeptic: the launch failure without `FLASK_SECRET_KEY`, the
+  ignored `-Port`, and that stemming is built.
+- Read incident #18 and all three job logs from the API; `CLAUDE.md §7`.
+- Measured the repository public and `main` unprotected, with times.
+
+#### Struck: the skeptics' record that `§8.1ah` promised
+
+`§8.1ah` says twice that a record of the adversarial review's skeptic
+phase would follow. It did not. PR #123 was merged while that phase ran
+(incident #18), and the session then stopped the review when the
+operator asked whether it was stuck in a loop: every finding the
+skeptics were judging had already been reproduced or refuted by hand and
+shipped. Both promises are struck in this commit. Nothing was lost but
+the tally.
+
+#### Three traps the container taught, beyond `§5`
+
+- **The checkout can arrive empty**, holding only `.git` on an unborn
+  `master`. The SessionStart hook then cannot run, because it lives in
+  the tree that is missing. `git fetch origin`, check out from
+  `origin/main`, run the hook by hand with `CLAUDE_CODE_REMOTE=true`.
+- **`pip list` can lie.** The hook's `--ignore-installed` applies to the
+  whole command, not to `blinker` alone, so every package the image
+  preinstalls at another version ends with two `dist-info` records.
+  Measured: `pip list` reported pdfplumber 0.11.10, pytest 9.1.1 and
+  pypdfium2 5.14.0 while the code imported was 0.11.9, 8.4.2 and 4.30.0,
+  the versions `requirements.txt` asks for.
+- **GitHub is reached with `gh api` REST calls now**; the MCP tools this
+  file's older sections name are gone. Job logs are at
+  `actions/jobs/<id>/logs`.
+
+#### An auditor changed the container, again
+
+The `.mpp` skeptic downloaded a 169 MB public test archive from Maven
+Central to obtain two real `.mpp` files, and auditors created virtual
+environments under the scratchpad. Nothing was installed system-wide and
+nothing was written to the repository except a git-ignored `.coverage`
+file, since removed. A fresh container has none of it.
