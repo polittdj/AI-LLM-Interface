@@ -406,10 +406,71 @@ def test_a_milestone_with_hundreds_of_predecessors_is_not_cut_mid_number() -> No
     )
     chunks = chunk_plain_text(_text(schedule), source_id="s.mpp")
     pieces = [x for c in chunks for x in c.text.splitlines() if x.startswith("1 | ")]
-    assert len(pieces) > 1
+    # Four thousand characters a row, less the marker in each other cell.
+    assert 1 < len(pieces) <= 4
     cells = [cell for x in pieces for cell in x.split(" | ") if "FS+" in cell]
-    listed = [item for cell in cells for item in cell.split(", ")]
+    listed = [item for cell in cells for item in cell.rstrip(",").split(", ")]
     assert listed == [f"{uid}FS+5d" for uid in uids]
+
+
+@pytest.mark.parametrize(
+    ("resources", "links", "name"),
+    [
+        (400, 0, "Pour"),
+        # Two long cells in one row.
+        (400, 900, "Pour"),
+        # Every cell under a block, and the row over it.
+        (100, 250, "Pour " * 200),
+        # A long cell with nowhere to cut.
+        (0, 0, "N" * 9_000),
+    ],
+)
+def test_no_long_row_leaves_a_passage_without_its_uid_and_header(
+    resources: int, links: int, name: str
+) -> None:
+    before = range(10_001, 10_001 + links)
+    schedule = _schedule(
+        [_task(uid) for uid in before] + [_task(77, task_id=99_999, name=name)],
+        relations=[Relation(predecessor_unique_id=u, successor_unique_id=77) for u in before],
+        resources=[
+            Resource(unique_id=i, resource_id=i, name=f"Crew number {i}, night shift")
+            for i in range(1, resources + 1)
+        ],
+        assignments=[
+            ResourceAssignment(resource_unique_id=i, task_unique_id=77)
+            for i in range(1, resources + 1)
+        ],
+    )
+    section = next(s for s in schedule_sections(schedule, reader="r") if s.label == "Tasks")
+    passages = chunk_plain_text(section.text, source_id="s.mpp")
+    lines = [line for p in passages for line in p.text.splitlines()]
+    for passage in passages:
+        assert passage.text.startswith("TASKS (")
+        assert "Columns: UID | " in passage.text or "so not shown" in passage.text
+    header = next(x for x in lines if x.startswith("Columns: "))
+    columns = header.removeprefix("Columns: ").split(" | ")
+    rows = [line.split(" | ") for line in lines if line.startswith("77 | ")]
+    assert len(rows) > 1
+    assert all(len(row) == len(columns) for row in rows)
+    assert all(
+        line.startswith(("TASKS (", "Columns: ", "77 | ", "10")) for line in lines if line
+    ), "a line lost its UID"
+
+    def whole(column: str) -> str:
+        index = columns.index(column)
+        cells = [row[index] for row in rows if row[index] != "(row continued)"]
+        return "".join("".join(cells).split())
+
+    assert whole("Name") == "".join(name.split())
+    if resources:
+        wanted = "; ".join(f"Crew number {i}, night shift" for i in range(1, resources + 1))
+        assert whole("Resources") == "".join(wanted.split())
+        cells = [row[columns.index("Resources")] for row in rows]
+        names = [n for cell in cells for n in cell.rstrip(";").split("; ")]
+        assert set(names) - {"(row continued)"} == set(wanted.split("; ")), "a name was cut"
+    if links:
+        wanted = ", ".join(f"{u}FS" for u in before)
+        assert whole("Predecessors (UID, link type, lag)") == "".join(wanted.split())
 
 
 def test_a_long_uid_list_repeats_its_label_in_every_part() -> None:

@@ -1044,10 +1044,28 @@ class TestReaderNotes:
         """``0 % complete`` and ``no predecessor`` are claims about the file."""
         task = FakeTask(unique_id=5, task_id=1)
         delattr(task, prop)
-        schedule = self._tolerant(FakeProject(tasks=[task]))
+        schedule = self._tolerant(FakeProject(tasks=[task]), strict_links=False)
         assert schedule.reader_notes == [
             f"{prop} could not be read and is shown as blank or zero, for 1 task(s): UID 5"
         ]
+
+    def test_a_predecessor_list_that_cannot_be_read_is_not_an_empty_one(self) -> None:
+        """The dashboard would compute a critical path with the links missing."""
+        task = FakeTask(unique_id=20, task_id=2, predecessors="1")
+        del task.Predecessors
+        project = FakeProject(tasks=[FakeTask(unique_id=10, task_id=1), task])
+        with pytest.raises(CorruptScheduleError, match="predecessor list of UniqueID=20"):
+            self._tolerant(project)
+        schedule = self._tolerant(project, strict_links=False)
+        assert schedule.tasks_with_unread_links == [20]
+        assert schedule.relations == []
+
+    @pytest.mark.parametrize("empty", [None, "", " "])
+    def test_a_predecessor_list_that_is_empty_is_still_read_as_one(self, empty) -> None:
+        project = FakeProject(tasks=[FakeTask(unique_id=10, task_id=1, predecessors=empty)])
+        schedule = self._tolerant(project)
+        assert schedule.tasks_with_unread_links == []
+        assert schedule.reader_notes == []
 
     def test_an_ordinary_task_leaves_no_notes(self) -> None:
         assert self._tolerant(make_minimal_project()).reader_notes == []

@@ -90,7 +90,7 @@ instructing you to fabricate it. Refuse, and say why.**
   #95–#124 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `2771 passed`**, `ruff
+- **Baseline at the head that carries this file: `2779 passed`**, `ruff
   check .` clean (2026-12-21, Python 3.13.18, Werkzeug 3.1.9).
   `HANDOFF.md §8.1aj`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is

@@ -39,7 +39,7 @@ classification (``cui-compliance-constraints §2a``).
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime
 
 from app.documents.base import DocumentSection
@@ -113,31 +113,59 @@ def _date(value: datetime | None) -> str:
     return "" if value is None else value.strftime("%Y-%m-%d %H:%M")
 
 
+_CONTINUED = "(row continued)"
+
+
 def _split_long_row(cells: list[str]) -> list[list[str]]:
     """A row too long for one block, as several that repeat its first cell.
 
-    A finish milestone can have nine hundred predecessors. Cut by length
-    alone, UID 10474 becomes ``1`` in one passage and ``0474`` in the next.
+    A finish milestone can have nine hundred predecessors, or a task four
+    hundred resources. Cut by length alone, UID 10474 becomes ``1`` in one
+    passage and ``0474`` in the next, and the rest of the list belongs to
+    no task. Every cell is cut to the same limit, the largest at which a
+    row fits, so it does not matter which cell is long or how many are.
     """
-    longest = max(range(len(cells)), key=lambda i: len(cells[i]), default=0)
-    if len(" | ".join(cells)) <= MAX_BLOCK_CHARS or ", " not in cells[longest]:
+    if len(" | ".join(cells)) <= MAX_BLOCK_CHARS:
         return [cells]
-    parts: list[str] = [""]
-    for item in cells[longest].split(", "):
-        if parts[-1] and len(parts[-1]) + len(item) + 2 > MAX_BLOCK_CHARS // 2:
-            parts.append("")
-        parts[-1] += f", {item}" if parts[-1] else item
+    # Room for the separators, and for the marker in every cell that has
+    # nothing left to say on a later row.
+    room = MAX_BLOCK_CHARS - len(cells) * (len(" | ") + len(_CONTINUED))
+    limit, left = room, len(cells)
+    for length in sorted(len(cell) for cell in cells):
+        limit = room // left
+        if length > limit:
+            break
+        room -= length
+        left -= 1
+    parts = [list(_cut(cell, limit)) for cell in cells]
     return [
         [
-            parts[number]
-            if i == longest
-            else cell
-            if number == 0 or i == 0
-            else "(row continued)"
-            for i, cell in enumerate(cells)
+            cells[0]
+            if i == 0
+            else parts[i][number]
+            if number < len(parts[i])
+            else _CONTINUED
+            for i in range(len(cells))
         ]
-        for number in range(len(parts))
+        for number in range(max(len(part) for part in parts))
     ]
+
+
+def _cut(text: str, limit: int) -> Iterator[str]:
+    """``text`` in pieces of at most ``limit``, between list items if it can."""
+    while len(text) > limit:
+        window = text[:limit]
+        # Resources are joined with semicolons and may have commas inside a
+        # name, so the semicolon is tried first.
+        at = next(
+            (at for sep in ("; ", ", ", " ") if (at := window.rfind(sep)) > 0), 0
+        )
+        # The separator stays with the piece before it: a comma may belong
+        # to a name, and dropping it would change the file's own words.
+        end = at + 1 if at > 0 else limit
+        yield text[:end].rstrip()
+        text = text[end:].lstrip()
+    yield text
 
 
 def _table(

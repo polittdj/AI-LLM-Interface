@@ -4406,7 +4406,7 @@ ones worth remembering:
   it to survive.
 
 Fifty-nine mutants over three rounds, all red against a green copy.
-Suite: `2626 passed` on `main`, **`2771 passed`** here, `ruff`
+Suite: `2626 passed` on `main`, **`2779 passed`** here, `ruff`
 clean.
 
 #### What Codex found after the push
@@ -4423,6 +4423,22 @@ first.
   also left a last passage unnamed at some lengths. Every block is named
   now, and one longer than a passage is divided first.
 - **A scratch copy left behind was reported only when the read worked.**
+
+A second pass, on `c1c266a`, found four more. Two fixed here:
+
+- **A predecessor list Project would not give was read as an empty one**,
+  so the strict parse succeeded and the dashboard computed a critical
+  path without those links. Strict refuses it now; the text path lists
+  the task as having links that were not read.
+- **Only one kind of long row was divided.** Four hundred resources, or
+  two long cells, still left passages with no UID and no header. Every
+  cell of a long row is now cut to one limit.
+
+Two left, with the reasons on their threads: inactive tasks in
+`compute_cpm`, which is real, older than this change, changes metric
+results and is the operator's to schedule; and a lock that does not span
+server processes, which `BUILD-PLAN.md §2.1` rules out by allowing one
+worker only.
 
 A second session, on `claude/youthful-galileo-15rrv5` (#126), had built
 the same unit at the same time and relayed these. **That is three times

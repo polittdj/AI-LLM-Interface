@@ -474,6 +474,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         tasks: list[Task] = []
         id_map: dict[int, int] = {}
         raw_predecessors: list[tuple[int, str | None]] = []
+        unread_links: list[int] = []
 
         for raw_task in self._iter_tasks_indexed(project):
             # Gotcha 4 / P12 — null / deleted rows
@@ -497,18 +498,25 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 
             tasks.append(task)
             id_map[task.task_id] = task.unique_id
-            raw_predecessors.append(
-                (
-                    task.unique_id,
-                    self._read(raw_task, task.unique_id, "Predecessors"),
-                )
+            predecessors = self._read(
+                raw_task, task.unique_id, "Predecessors", _UNREADABLE
             )
+            if predecessors is _UNREADABLE:
+                # Not the same as having none. Which links are missing is
+                # unknown, so nothing may be computed from the rest.
+                if self._strict_links:
+                    raise CorruptScheduleError(
+                        f"MS Project would not give the predecessor list of "
+                        f"UniqueID={task.unique_id}"
+                    )
+                unread_links.append(task.unique_id)
+                predecessors = None
+            raw_predecessors.append((task.unique_id, predecessors))
 
         # ------------------------------------------------------------
         # Pass 2 — relations (via Predecessors string + id_map)
         # ------------------------------------------------------------
         relations: list[Relation] = []
-        unread_links: list[int] = []
         for successor_uid, pred_string in raw_predecessors:
             unread: list[str] = []
             relations.extend(
