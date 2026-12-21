@@ -205,8 +205,9 @@ The defaults assume your documents are sensitive.
   library. Building an embedding index by calling a hosted embedding API
   would itself be an export, so nothing here does that.
 
-On a stock install, `CUI_SAFE_MODE` is on and blocks the Anthropic path
-until you mark a session unclassified.
+On a stock install, `CUI_SAFE_MODE` is on. It blocks the Anthropic path,
+and it also refuses to mark a session unclassified. Turning it off is a
+change to `app/config.py`; no setting in the interface does it.
 
 ---
 

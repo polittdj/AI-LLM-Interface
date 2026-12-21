@@ -32,8 +32,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 6a12a85 (165) or later
-git rev-list --count origin/main             # expect 165+
+git rev-parse origin/main                    # expect f6a460f (166) or later
+git rev-list --count origin/main             # expect 166+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -86,8 +86,8 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 6a12a85`**, 165 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#124 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ f6a460f`**, 166 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#125 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
 - **Baseline at the head that carries this file: `2779 passed`**, `ruff
@@ -214,8 +214,11 @@ lists what is still open around it.
 **applied 2026-12-21: the `test` check is required on `main`, for admins
 too; no review is required** (`CLAUDE.md §7`).
 
-**Webhooks are dead** — the Claude GitHub App is not installed, so PR
-events never arrive. Poll directly and keep a check-in armed.
+**Webhooks work again**: the operator reconnected the Claude GitHub App
+on 2026-12-21, and events for #126 arrived that day. Subscribe to the
+pull request. Codex writes its verdict by editing its own comment, which
+may send no event, so read that comment before merging. A push does not
+start a Codex review; marking a draft ready does.
 
 ## 2. Pick up one of these
 
@@ -236,9 +239,13 @@ read it first. **It has never run on Windows.** In order:
    rolling wave and schedule margin? Until it is known, the parser
    reports none of them and every metric that excludes them is wrong on a
    real file.
-4. **Inactive tasks** are recorded, and neither the CPM engine nor any
-   metric excludes them. The dashboard's finish date and critical path
-   are wrong on a file that has some.
+4. **Inactive tasks: the next code change.** They are recorded, and
+   neither the CPM engine nor any metric excludes them. Measured: a
+   one-day project with an inactive hundred-day successor finishes
+   2026-09-08 instead of 2026-04-21. Codex raised it on #125 as P1; the
+   thread is open. It changes metric results, so it is its own unit.
+   Until then the dashboard's finish date and critical path are wrong on
+   a file that has some.
 5. The questions still open from `AUDIT §2.3`: 3 (MPXJ, which reverses
    `BUILD-PLAN.md §2.3`), 5 (a dummy file as a fixture), 7 (the dashboard
    parser on by default). Question 1 is half answered: Project was there
@@ -496,6 +503,7 @@ section.
   session marks it ready and squash-merges it itself**, under the gate
   in `CLAUDE.md §7`: unit whole, `test` green on the exact head with the
   count read from the job log, no question open that is the operator's,
+  no bot review still running on that head,
   then a comment saying a session merged it. Never merge on red. Never
   approve: a session cannot review itself.
 - **One workflow, one job.** `ci.yml` → `test`. Not eight checks, not

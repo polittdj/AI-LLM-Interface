@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 6a12a85
-git rev-list --count origin/main          # expect: 165
+git rev-parse origin/main                 # expect: f6a460f
+git rev-list --count origin/main          # expect: 166
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -4469,3 +4469,32 @@ now that two sessions were given one unit.**
   do not reach the model (`AUDIT §1.2` item 6, older than this).
 - A workspace runs the cost-element check over task names, as it already
   did for `.xer`: a task called "Travel to site" marks travel as found.
+
+### 8.1ak Session of 2026-12-21 — two sessions, one unit
+
+`§8.1aj` was built twice at the same time. #125 carried it; #126, from
+`claude/youthful-galileo-15rrv5`, did the same job without knowing. The
+operator chose #125, which became `main @ f6a460f` (166 commits). #126 was
+cut down to what #125 did not carry: the merge gate's clause about a
+running bot review, the end of Codex's exhausted quota, and two false
+sentences in the user documents (`AUDIT §1.2` item 4). Its own reader is
+in the branch history at `eba23f9` and nowhere else.
+
+**This is the third time**, by `§8.1aj`'s count.
+Fetching at the start did not catch it: #125 was opened nine minutes
+after that session started. **List the open pull requests and the
+branches ahead of `main` before starting a unit, and again before
+opening a pull request.**
+
+#125 was merged at `2026-12-21T23:36:40Z` by the session that built #126.
+Codex read `5b52700` and `c1c266a` first and raised seven findings: five
+fixed, one that does not apply, and the inactive-task defect left for its
+own change. **The first wait under the new clause found code that would have
+opened a stranger's file with macros on.** The last head, `d55ee77`, was checked by the
+merging session and not by Codex.
+
+Three things the discarded version had and `main` does not, for whoever
+picks up the reader next: a check listing tasks that finish later than
+their baseline or after their deadline, early and late dates on each
+task, and each finding written with the task's name and not its UID
+alone. None was asked for.
