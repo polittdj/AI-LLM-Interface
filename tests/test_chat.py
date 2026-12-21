@@ -347,15 +347,18 @@ def test_an_unsupported_extension_is_refused_with_415(client: FlaskClient):
     assert response.get_json()["error"] == "unsupported_format"
 
 
-def test_an_mpp_is_redirected_to_the_forensic_parser(client: FlaskClient):
+def test_bytes_that_are_not_a_project_file_are_422_in_plain_words(client: FlaskClient):
+    """``.mpp`` was a 415 naming a Python function until 2026-12-21."""
     cid = _create(client)
     response = client.post(
         f"/chat/conversations/{cid}/attachments",
         data={"file": (io.BytesIO(b"x"), "schedule.mpp")},
         content_type="multipart/form-data",
     )
-    assert response.status_code == 415
-    assert "app.parsers.parse_mpp" in response.get_json()["message"]
+    assert response.status_code == 422
+    message = response.get_json()["message"]
+    assert "schedule.mpp is not a Microsoft Project file" in message
+    assert "parse_mpp" not in message
 
 
 def test_a_corrupt_file_of_a_supported_type_is_422_not_500(client: FlaskClient):

@@ -35,6 +35,7 @@ from app.ai import CLAUDE_API_ENDPOINT, CLAUDE_MODEL_ID
 from app.config import Config
 from app.contracts.dashboard_metrics import DashboardMetrics
 from app.metrics.dashboard.provider import get_active_provider
+from app.parsers.exceptions import ReadRefusedError
 from app.sessions.upload_session import get_session_id, get_uploaded_file_ids
 from app.storage.file_store import FileStore
 from app.web.dashboard_render import (
@@ -78,10 +79,15 @@ def dashboard(file_id: str) -> Response | tuple[Response, int] | tuple[str, int]
         return ("file not found in session", 404)
 
     provider = get_active_provider()
-    metrics: DashboardMetrics = provider.metrics_for(
-        file_id=file_id,
-        original_filename=record_for_file.original_filename,
-    )
+    try:
+        metrics: DashboardMetrics = provider.metrics_for(
+            file_id=file_id,
+            original_filename=record_for_file.original_filename,
+        )
+    except ReadRefusedError as exc:
+        # Having Project open is ordinary on an analyst's machine. The
+        # message is a fixed sentence saying what to do about it.
+        return (str(exc), 503)
 
     sparkline_points = {
         sl.slug: _sparkline_points_string(sl) for sl in metrics.sparklines

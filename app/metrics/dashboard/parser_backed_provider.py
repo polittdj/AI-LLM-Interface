@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING
 
 from app.contracts.dashboard_metrics import DashboardMetrics
 from app.contracts.dashboard_series import DashboardSeries, ScheduleSnapshot
+from app.parsers.exceptions import ReadRefusedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -84,14 +85,19 @@ _MAX_PARSE_CACHE_ENTRIES = 64
 def _safe_error(exc: Exception) -> str:
     """Render an exception as a neutral, CUI-safe failure reason.
 
-    NEVER interpolates ``str(exc)`` or any filesystem path into the
-    analyst-surfaced ``ScheduleSnapshot.error``: the COM parser is handed
-    the absolute ``.mpp`` path, so its exception text — and a
-    ``FileNotFoundError``'s — can carry that path (and potentially other
-    local detail). Only the exception *category* (never its message)
-    reaches ``error`` (cui-compliance-constraints §§2a, 2b; CLAUDE.md §8).
+    Except for a :class:`ReadRefusedError`, NEVER interpolates ``str(exc)``
+    or any filesystem path into the analyst-surfaced
+    ``ScheduleSnapshot.error``: the COM parser is handed the absolute
+    ``.mpp`` path, so its exception text — and a ``FileNotFoundError``'s —
+    can carry that path (and potentially other local detail). Only the
+    exception *category* (never its message) reaches ``error``
+    (cui-compliance-constraints §§2a, 2b; CLAUDE.md §8).
     Full detail, if ever needed, is the parser's own local-only concern.
     """
+    if isinstance(exc, ReadRefusedError):
+        # Fixed sentences written for the analyst: they say what to do,
+        # and carry no path and no file content.
+        return str(exc)
     if isinstance(exc, FileNotFoundError):
         return "The uploaded file could not be located in local storage."
     if isinstance(exc, ValueError):

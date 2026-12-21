@@ -95,6 +95,19 @@ class Schedule(BaseModel):
     """All calendars defined on the project, including ``Standard``
     and any base / task calendars."""
 
+    reader_notes: list[str] = Field(default_factory=list)
+    """What the reader met and could not carry into this model.
+
+    A link in a form it does not read, a constraint whose date was
+    unreadable, a value replaced by a default. Without them a substituted
+    zero looks like a zero the file states. The document path prints
+    them; the dashboard does not yet (``HANDOFF.md §8.1aj``). CUI-bearing,
+    like the fields they describe."""
+
+    tasks_with_unread_links: list[int] = Field(default_factory=list)
+    """UniqueIDs whose predecessor list had a link the reader left out.
+    Such a task may look like an open end and not be one."""
+
     @field_validator("status_date", "project_start", "project_finish")
     @classmethod
     def _tz_aware(cls, v: datetime | None) -> datetime | None:

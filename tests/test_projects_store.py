@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import io
 import pathlib
+import zipfile
 
 import pytest
 from openpyxl import Workbook
 
-from app.projects.store import ProjectStore, project_root
+from app.documents.base import DocumentSection
+from app.knowledge.corpus import chunk_plain_text
+from app.projects.store import ProjectStore, _name_the_member, project_root
 
 
 def _xlsx_bytes(cell_text: str = "float consumed on task 1200") -> bytes:
@@ -222,3 +225,58 @@ def test_rename_updates_the_record(store: ProjectStore) -> None:
 def test_names_are_validated(store: ProjectStore, bad_name: str) -> None:
     with pytest.raises(ValueError):
         store.create(bad_name)
+
+
+# ---------------------------------------------------------------------------
+# Archives: every retrieved passage says which member it came from
+# ---------------------------------------------------------------------------
+
+
+def _zip_of(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, payload in members.items():
+            archive.writestr(name, payload)
+    return buffer.getvalue()
+
+
+def test_every_passage_of_a_long_sheet_in_an_archive_names_its_file(
+    store: ProjectStore,
+) -> None:
+    """A sheet is one block, and the index cuts a long block by length."""
+    workbook = Workbook()
+    for row in range(1, 601):
+        workbook.active.append([f"Labour category {row}", row, 185.5 + row])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    project = store.create("Claim")
+    document = store.add_document(
+        project.project_id, "two.zip", _zip_of({"rev2/cost.xlsx": buffer.getvalue()})
+    )
+    chunks = chunk_plain_text(document.text, source_id="two.zip")
+    assert len(chunks) > 2
+    for chunk in chunks:
+        assert "[rev2/cost.xlsx › " in chunk.text, chunk.text[:120]
+    for row in (1, 300, 600):
+        assert document.text.count(f"Labour category {row} ") <= 1
+        assert any(f"Labour category {row}" in chunk.text for chunk in chunks)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Short paragraphs that spill a few into a last passage of their own.
+        # Naming one paragraph in ten left that passage unnamed.
+        "\n\n".join(["x" * 100] * 60),
+        # One line longer than a passage: no line to cut at.
+        "y" * 15_000,
+        "\n".join(f"row {n} of the table" for n in range(2_000)),
+        "short",
+    ],
+)
+def test_no_shape_of_text_yields_an_unnamed_passage(text: str) -> None:
+    named = _name_the_member(DocumentSection(label="a.txt › Page 1", text=text))
+    chunks = chunk_plain_text(named, source_id="s.zip")
+    assert all("[a.txt › Page 1]" in chunk.text for chunk in chunks)
+    kept = "".join(named.replace("[a.txt › Page 1]\n", "").split())
+    assert kept == "".join(text.split()), "naming the member changed the text"

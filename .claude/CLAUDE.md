@@ -376,6 +376,10 @@ not modify them.
   `main @ 961c9f0` (164 commits) is `"protected": false`** (same
   endpoint). Fourteen incidents, #5 through #18, now post-date the
   ruling. Nothing was pushed to `main` in the 88 days between.
+- **Measured 2026-12-21T22:05:31Z: `main @ 6a12a85` (165 commits) is
+  `"protected": true`**, for the first time. The API reports the `test`
+  check required, administrators bound by it, force pushes refused, and
+  no review required. Red can no longer be merged; unreviewed still can.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author

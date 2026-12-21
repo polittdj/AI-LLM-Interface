@@ -73,3 +73,38 @@ class UnsupportedVersionError(ParserError):
     treats this as fail-fast — the parser does not attempt a
     "best-effort" parse on unsupported vintages.
     """
+
+
+class ReadRefusedError(ParserError):
+    """Root of the refusals whose text is written for the analyst.
+
+    Every other parser error can carry a path or file content, so its
+    text stays off the screen. These are fixed sentences that say what to
+    do, and a surface may show them as they are.
+    """
+
+
+class ProjectBusyError(ReadRefusedError):
+    """Raised when Microsoft Project is not free to be driven.
+
+    The analyst has it open, another read is still running, or neither
+    could be ruled out. The message is a fixed sentence written for the
+    analyst; it carries no path and no file content.
+    """
+
+
+class ProjectTimeoutError(ReadRefusedError):
+    """Raised when Microsoft Project does not finish before the deadline.
+
+    Usually a prompt on a window nobody can see. The message is a fixed
+    sentence written for the analyst; it carries no path and no file
+    content.
+    """
+
+
+class MacroSecurityError(ReadRefusedError):
+    """Raised when Microsoft Project would not turn macros off.
+
+    The file is not opened. A project can carry code that runs when it is
+    opened, and the file came from someone else.
+    """

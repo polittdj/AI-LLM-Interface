@@ -199,7 +199,7 @@ def test_the_accepted_upload_types_match_the_document_registry(client: FlaskClie
     assert offered == set(DocumentRegistry().supported_extensions), (
         "the file picker and the registry disagree about what can be uploaded"
     )
-    assert ".mpp" not in offered, "mpp belongs to the forensic parser, not here"
+    assert ".mpp" in offered
 
 
 # ---------------------------------------------------------------------------

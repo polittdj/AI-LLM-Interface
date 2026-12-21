@@ -66,6 +66,7 @@ from app.documents.base import (
     ExtractedDocument,
     MalformedDocumentError,
 )
+from app.documents.scratch import read_and_discard
 
 MAX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
 """Total uncompressed bytes an archive may yield. Refused beyond this.
@@ -332,13 +333,16 @@ class ZipExtractor(DocumentExtractor):
         only use it has: the archive still chooses nothing but the
         extension.
         """
-        with tempfile.TemporaryDirectory(prefix="asas_zip_") as scratch:
+        with tempfile.TemporaryDirectory(
+            prefix="asas_zip_", ignore_cleanup_errors=True
+        ) as scratch:
             target = Path(scratch) / f"{uuid.uuid4().hex}{suffix}"
             target.write_bytes(payload)
-            try:
-                return registry.extract(target, display_name=display_name)
-            finally:
-                target.unlink(missing_ok=True)
+            return read_and_discard(
+                target,
+                display_name,
+                lambda: registry.extract(target, display_name=display_name),
+            )
 
     @staticmethod
     def _is_junk(name: str) -> bool:

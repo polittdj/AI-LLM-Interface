@@ -21,9 +21,9 @@ nothing is reachable from the network.
 - **Python 3.11 or newer** on `PATH`. If you run the portable Python
   tree, start the shortcut from a shell where that PATH is set.
 - **No administrator rights.**
-- **Java** is optional. It is used only by the `.mpp` fallback reader.
-  Excel, PDF, XER and schedule XML do not need it, and neither does
-  chat — the launcher warns and continues.
+- **Microsoft Project** is optional. It is needed only to read `.mpp`
+  files. Close it before adding one; the tool will not read a schedule
+  while Project is open.
 
 ## Install
 
@@ -45,6 +45,12 @@ If port 5000 is already taken:
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\Install-DesktopShortcut.ps1 -Port 5001
 ```
+
+The launcher makes a new session key each time it starts, unless
+`FLASK_SECRET_KEY` is already set on your account. It is not written to
+disk. If you use the schedule dashboard, click **End Session** there
+before you stop the tool: files uploaded to the dashboard stay on disk
+until you do, and a later run cannot see them.
 
 ## Stopping it
 

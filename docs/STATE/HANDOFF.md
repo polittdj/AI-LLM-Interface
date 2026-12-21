@@ -20,14 +20,15 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 961c9f0
-git rev-list --count origin/main          # expect: 164
+git rev-parse origin/main                 # expect: 6a12a85
+git rev-list --count origin/main          # expect: 165
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
 ls app/reconcile/                         # expect: engine, model, products, totals, tolerance
 ls app/documents/xlsx_cache.py            # expect: present; absent means the cached-blank commit has not merged
 ls tests/test_xlsx_unreliable_zero.py     # expect: present; absent means the stored-zero commit has not merged
+ls app/documents/mpp.py                   # expect: present; absent means the native-.mpp commits have not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -4306,3 +4307,165 @@ Central to obtain two real `.mpp` files, and auditors created virtual
 environments under the scratchpad. Nothing was installed system-wide and
 nothing was written to the repository except a git-ignored `.coverage`
 file, since removed. A fresh container has none of it.
+
+### 8.1aj Session of 2026-12-21 — native .mpp in chat, and a parser that asked for properties nobody has
+
+Head on arrival: `main @ 961c9f0` (164 commits). The operator attached
+the audit commit as a patch, because at that moment it was not on GitHub.
+**The audit session was still running**: it opened #124, added the
+Werkzeug fix and merged it at `21:50:31Z`, during this session, which had
+applied the patch and made the same fix. Found on the fetch before the
+pull request was opened; `main` was merged in and its wording kept. Two
+sessions on one base again (`§1` of the kickoff): **fetch before you
+push, not only before you start.** Branch
+`claude/blissful-carson-m1mjb1` (harness-designated, `CLAUDE.md §3`).
+
+#### What landed
+
+- **The first-commit fixes** of `AUDIT §1.2`, items 2 and 3 and the MPXJ
+  half of item 4. Item 1 landed with #124. The launcher block was executed in PowerShell 7.5.5
+  taken from `packages.microsoft.com` into the scratchpad: a key when
+  none is set, an existing key kept, the server answering on 5057. That
+  is not Windows PowerShell 5.1, which is what the shortcut runs.
+- **`.mpp` in chat, project workspaces and zip archives.**
+  `app/documents/schedule_text.py` renders a `Schedule`;
+  `app/documents/mpp.py` is the extractor, its reader injectable, its
+  default the COM parser. **No MPXJ**: `BUILD-PLAN.md §2.3` stands.
+- **`app/parsers/msproject_session.py`.** One read at a time, never
+  beside a Project the analyst has open, with a five-minute deadline.
+  `parse_mpp` goes through it, so the dashboard does too.
+
+#### The parser asked Project for things Project does not have
+
+`safe_get` returns a default when a property does not exist, so a wrong
+name is not an error. It is the same plausible value for every file.
+Checked against Microsoft's object-model reference:
+
+| Read | Exists | What every real file reported |
+|---|---|---|
+| `Project.MinutesPerWeek` | no; `HoursPerWeek` | a 40-hour week, and lags in weeks converted with it |
+| `Project.DefaultCalendarName` | no; `Calendar.Name` | "Standard" |
+| `Project.Calendars` | no; `BaseCalendars` | one invented calendar |
+| `Calendar.HoursPerDay` | no | task calendars never applied |
+| `Task.Calendar` as an object | it is a string, `"None"` when unset | a warning for every task, with the calendar's name in the log |
+| `Task.IsLevelOfEffort`, `IsRollingWave`, `IsScheduleMargin` | no | `False` for every task |
+
+The first three and the fifth are fixed. **The fakes supplied every one
+of them**, which is `§6.6` again: the double was more capable than the
+thing. `FakeProject` now carries only documented members.
+
+**Still open, and it reaches the dashboard's numbers:** the three flags
+are never true, so no DCMA exclusion and no NASA margin rule that depends
+on them has ever fired on a parsed file. They need the operator to say
+which custom field carries them. `Task.is_active` is now recorded, and
+**neither `compute_cpm` nor any metric excludes inactive tasks**: a
+one-day project with an inactive hundred-day successor gets a finish
+months late and a critical path through work that is out of the plan. The
+chat text leaves them out, so the two surfaces disagree on such a file.
+A task's own calendar hours are still not read; the text says so for each
+task that has one. `Schedule.reader_notes`, which lists what the reader
+could not read, is printed in chat and **not on the dashboard**.
+
+#### Do not correct the image name in `zombie_cleanup.py`
+
+It looks for `MSPROJECT.EXE`; Project is `WINPROJ.EXE`, so it has never
+matched. With the right name, `taskkill /F /IM` would force-close the
+window the analyst has open on every parse. The parsing skill's §3.8 and
+§6 prescribe that sweep and are read-only, so the deviation is recorded
+here: `parse_mpp` refuses instead, and on a timeout ends one process, by
+id, that it started, and only if it is showing no window. Removing the
+module is a decision for the operator.
+
+#### What the review found in the first draft
+
+Four lenses, each with a second agent trying to refute it: 22 findings,
+21 reproduced, one unproven (whether Project lists placeholder rows for
+other projects' tasks; noted in the text if it does). The tests lens was
+stopped before it reported; the mutants it had already shown surviving
+were read from its log, and tests now catch those that mattered. The
+ones worth remembering:
+
+- **`FileClose` takes no file.** It closes the *active* project and
+  discards its changes, so a file the analyst opened during a read would
+  have been the one closed. It now checks which file is active.
+- **An unreadable `UserControl` was taken for "ours".** Only a plain
+  `False` is now. The same mistake `running_project_pids` had already
+  been written to avoid, one function away.
+- **`def f[T]()` is a syntax error on Python 3.11**, which the launcher
+  accepts. `requires-python` says 3.13 and the test suite runs on 3.13,
+  so nothing noticed. A test now parses `app/` for it.
+- **A real property can break what an invented one hid.** Reading the
+  true `HoursPerWeek` made a 60-hour week at 8 hours a day work out to
+  7.5 days, which the model refuses.
+- **"7FS+1,5 days" was read as a one-day lag** once links were read
+  tolerantly. Strict mode had been raising on it.
+
+- **A mutant "killed" by a test that already fails proves nothing.** One
+  new test was red on clean code and turned a whole round into false
+  kills. The harness now runs a mutant that changes nothing and expects
+  it to survive.
+
+Fifty-nine mutants over three rounds, all red against a green copy.
+Suite: `2626 passed` on `main`, **`2779 passed`** here, `ruff`
+clean.
+
+#### What Codex found after the push
+
+The first working Codex review here in sixteen pull requests: three
+findings on `5b52700`, all three real, each now with a test that failed
+first.
+
+- **Macros failing open.** When Project refused `AutomationSecurity`, the
+  file was opened anyway, and a test asserted that. The read is now
+  refused, also when the setting is accepted and does not take.
+- **A long sheet in a zip lost its file name** after the first passage.
+  While fixing it: naming one paragraph in several, the second attempt,
+  also left a last passage unnamed at some lengths. Every block is named
+  now, and one longer than a passage is divided first.
+- **A scratch copy left behind was reported only when the read worked.**
+
+A second pass, on `c1c266a`, found four more. Two fixed here:
+
+- **A predecessor list Project would not give was read as an empty one**,
+  so the strict parse succeeded and the dashboard computed a critical
+  path without those links. Strict refuses it now; the text path lists
+  the task as having links that were not read.
+- **Only one kind of long row was divided.** Four hundred resources, or
+  two long cells, still left passages with no UID and no header. Every
+  cell of a long row is now cut to one limit.
+
+Two left, with the reasons on their threads: inactive tasks in
+`compute_cpm`, which is real, older than this change, changes metric
+results and is the operator's to schedule; and a lock that does not span
+server processes, which `BUILD-PLAN.md §2.1` rules out by allowing one
+worker only.
+
+A second session, on `claude/youthful-galileo-15rrv5` (#126), had built
+the same unit at the same time and relayed these. **That is three times
+now that two sessions were given one unit.**
+
+#### What is NOT verified
+
+- **Nothing here has run on Windows.** The May and June probes used
+  `FileOpen(path, ReadOnly=True)` and `Quit()`. This adds `NoAuto`,
+  `openPool`, `IgnoreReadOnlyRecommended`, `AutomationSecurity` and
+  `Quit(SaveChanges=0)`, all documented by name and none exercised.
+- Whether `UserControl` is false on an instance automation starts, and
+  whether `Dispatch` attaches to a running one, are not documented.
+- The renderer was run on two real files, Project 2003 and 2007, from
+  Apache Tika's public test archive, read with MPXJ in the scratchpad.
+  Three tasks each. That checks the text, not the COM reader.
+- `shows_a_window` calls Windows through `ctypes` and has never run.
+- That Windows refuses to delete the scratch copy while Project holds it
+  is simulated in the tests, not observed.
+- The five-minute limit and the twenty-second wait are chosen, not
+  measured.
+
+#### Known and left
+
+- `/series` reads a file that failed twice in one request, so a file that
+  hangs costs two deadlines.
+- In a zip, a member that could not be read is a warning, and warnings
+  do not reach the model (`AUDIT §1.2` item 6, older than this).
+- A workspace runs the cost-element check over task names, as it already
+  did for `.xer`: a task called "Travel to site" marks travel as found.

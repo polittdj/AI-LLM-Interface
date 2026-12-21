@@ -43,8 +43,13 @@ from app.chat.conversation import (
     default_store,
     digest_bytes,
 )
-from app.documents.base import DocumentError, UnsupportedDocumentError
+from app.documents.base import (
+    DocumentError,
+    ExtractedDocument,
+    UnsupportedDocumentError,
+)
 from app.documents.registry import default_registry
+from app.documents.scratch import read_and_discard
 from app.export import (
     SUPPORTED_FORMATS,
     ConversationExport,
@@ -80,6 +85,7 @@ SYSTEM_PROMPT = (
     "The absence of such a section means no rule fired, not that the "
     "figures are correct. Every other figure is your reading of the text, "
     "not a computed result, so never describe it as computed or verified. "
+    "Where a section says what produced its figures, attribute them to that. "
     "Do not recompute or override a value the analyst supplies."
 )
 """Sent first on every conversation, whatever is attached.
@@ -313,8 +319,8 @@ def clear_conversations() -> tuple[Response, int]:
 def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment, None]:
     """Write, extract, then delete. Returns the attachment.
 
-    The temporary file is removed in a ``finally`` so a failed
-    extraction cannot leave a CUI file behind on disk.
+    The temporary file is removed whether or not extraction works, so a
+    failed one cannot quietly leave a CUI file behind on disk.
     """
     payload = upload.read()
     # ``or "upload"`` twice: a part named "." or "/" is truthy but has an
@@ -324,11 +330,11 @@ def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment,
     scratch_dir.mkdir(parents=True, exist_ok=True)
     scratch = scratch_dir / f"{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
 
-    try:
+    def read() -> ExtractedDocument:
         scratch.write_bytes(payload)
-        document = default_registry().extract(scratch, display_name=filename)
-    finally:
-        scratch.unlink(missing_ok=True)
+        return default_registry().extract(scratch, display_name=filename)
+
+    document = read_and_discard(scratch, filename, read)
 
     return (
         Attachment(

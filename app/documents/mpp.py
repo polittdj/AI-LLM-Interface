@@ -1,0 +1,164 @@
+"""Native Microsoft Project ``.mpp`` reader for chat and workspaces.
+
+``.mpp`` is a closed binary format, so this extractor reads nothing
+itself. It asks a *reader* for an :class:`app.models.Schedule` and
+renders that as text (:mod:`app.documents.schedule_text`). The reader is
+injectable for the reason the dashboard provider's is: the only one built
+drives Microsoft Project, which no test machine has.
+
+**The default reader is Microsoft Project itself**, through
+:func:`app.parsers.parse_mpp`: the locked parser decision
+(``BUILD-PLAN.md §2.3``), and the only reader whose dates and slack are
+the scheduling engine's own. MPXJ is not used; that decision excludes it.
+
+Links are read tolerantly here and strictly on the dashboard. The
+dashboard computes a critical path, which one missing link makes wrong,
+so it refuses. This path shows the schedule, so one link to another
+project's file must not cost the analyst the other four thousand tasks;
+what was left out is listed at the top of the text.
+
+Failure messages are fixed sentences chosen by exception class. Parser
+exceptions carry the scratch path, with the Windows user name in it, and
+fragments of file content.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from app.documents.base import (
+    DocumentExtractor,
+    ExtractedDocument,
+    ExtractorUnavailableError,
+    MalformedDocumentError,
+)
+from app.documents.schedule_text import schedule_sections
+from app.models import Schedule
+
+_OLE_SIGNATURE = bytes.fromhex("D0CF11E0A1B11AE1")
+"""First eight bytes of an OLE compound file, the container ``.mpp`` uses.
+
+Checked before Microsoft Project is started. Given a text file, Project
+opens an import wizard, on a window nobody can see.
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleReader:
+    """Something that turns an ``.mpp`` into a :class:`Schedule`.
+
+    ``name`` is printed at the top of the extracted text, so a figure can
+    always be traced to what read it.
+    """
+
+    name: str
+    read: Callable[[Path], Schedule]
+
+
+def _read_with_microsoft_project(path: Path) -> Schedule:
+    from app.parsers import parse_mpp
+
+    return parse_mpp(path, strict_links=False)
+
+
+MICROSOFT_PROJECT = ScheduleReader(
+    name="Microsoft Project on this computer, through its automation interface",
+    read=_read_with_microsoft_project,
+)
+
+
+class MppExtractor(DocumentExtractor):
+    """Reads ``.mpp`` into labelled text through a :class:`ScheduleReader`."""
+
+    extensions = (".mpp",)
+    kind = "ms-project"
+
+    def __init__(self, reader: ScheduleReader = MICROSOFT_PROJECT) -> None:
+        self._reader = reader
+
+    def extract(self, path: Path) -> ExtractedDocument:
+        name = path.name
+        _require_ole_container(path)
+        schedule = self._read(path)
+
+        warnings: list[str] = []
+        if not schedule.tasks:
+            warnings.append(f"{name} opened, and contains no tasks.")
+        if schedule.status_date is None:
+            warnings.append(
+                f"{name} has no status date set. Progress and lateness cannot "
+                f"be judged against one."
+            )
+        if schedule.reader_notes:
+            warnings.append(
+                f"{name}: {len(schedule.reader_notes)} item(s) could not be "
+                f"read and are listed at the top of the extracted text. First: "
+                f"{schedule.reader_notes[0]}."
+            )
+
+        return ExtractedDocument(
+            source_name=name,
+            kind=self.kind,
+            sections=schedule_sections(schedule, reader=self._reader.name),
+            metadata={
+                "reader": self._reader.name,
+                "tasks": str(len(schedule.tasks)),
+                "links": str(len(schedule.relations)),
+                "resources": str(len(schedule.resources)),
+            },
+            warnings=tuple(warnings),
+        )
+
+    def _read(self, path: Path) -> Schedule:
+        from app.parsers.exceptions import (
+            COMUnavailableError,
+            MPOpenError,
+            ReadRefusedError,
+        )
+
+        name = path.name
+        try:
+            return self._reader.read(path)
+        except ReadRefusedError as exc:
+            # The ones whose text is written for the analyst and is constant.
+            raise ExtractorUnavailableError(f"{name} was not read. {exc}") from exc
+        except COMUnavailableError as exc:
+            raise ExtractorUnavailableError(
+                f"{name} was not read. A .mpp file can only be read where "
+                f"Microsoft Project is installed, and this tool could not "
+                f"start it on this computer. If you can open the file in "
+                f"Microsoft Project elsewhere, use File > Save As > XML Format "
+                f"and add the .xml file instead."
+            ) from exc
+        except MPOpenError as exc:
+            raise MalformedDocumentError(
+                f"{name} was not read. Microsoft Project would not open it. "
+                f"It may be damaged, protected by a password, or saved by a "
+                f"newer version than the one installed here."
+            ) from exc
+        except Exception as exc:  # noqa: BLE001 — COM raises its own types
+            raise MalformedDocumentError(
+                f"{name} was not read. Microsoft Project opened it, but its "
+                f"contents could not be read completely "
+                f"({type(exc).__name__}), so nothing from it is shown."
+            ) from exc
+
+
+def _require_ole_container(path: Path) -> None:
+    try:
+        with path.open("rb") as handle:
+            signature = handle.read(len(_OLE_SIGNATURE))
+    except OSError as exc:
+        raise MalformedDocumentError(
+            f"Could not read {path.name}: {type(exc).__name__}."
+        ) from exc
+    if signature != _OLE_SIGNATURE:
+        raise MalformedDocumentError(
+            f"{path.name} is not a Microsoft Project file. Its extension is "
+            f".mpp but its contents are something else, so it was not opened."
+        )
+
+
+__all__ = ["MICROSOFT_PROJECT", "MppExtractor", "ScheduleReader"]
