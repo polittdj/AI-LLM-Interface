@@ -1,67 +1,81 @@
-"""Orphan ``MSPROJECT.EXE`` startup sweep.
+"""The check made before a parse: is Microsoft Project already running?
 
-Skill §6 ordering invariant #1 (``mpp-parsing-com-automation``):
-the parser must sweep orphan ``MSPROJECT.EXE`` processes **before**
-``CoInitialize`` on every parse attempt. A Python crash between
-``FileOpen`` and ``app.Quit()`` in a prior run can leave an
-invisible ``MSPROJECT.EXE`` holding a file lock on the ``.mpp``;
-the next parse attempt then hits Lessons Learned §10 item 6 ("Not
-handling file locking") and gets an RPC failure or a read-only
-copy.
+Skill §6 ordering invariant #1 (``mpp-parsing-com-automation``) asks for
+a sweep of leftover Project processes before every parse, because a
+Python crash between ``FileOpen`` and ``app.Quit()`` can leave a hidden
+one holding a lock on the file. That sweep was
+``taskkill /F /IM MSPROJECT.EXE``, and it never ended anything:
+Microsoft Project's executable is ``WINPROJ.EXE``.
 
-The mandatory defense for this gotcha (``finally: app.Quit()``)
-is implemented in :meth:`app.parsers.com_parser.MPProjectParser.close`.
-This module is the secondary defense per skill §3.8: "consider a
-startup check that kills orphaned processes."
+Correcting the name would have been worse than leaving it wrong. The
+sweep ends **every** copy of Project, and it cannot tell a leftover from
+the schedule the analyst has open with an hour of unsaved work in it.
+Nor can the parser: if COM hands it the analyst's own session, the
+``Quit`` that ends a parse ends that session. So this module asks, and
+never kills. A leftover is reported the same way as an open session,
+with how to end it by hand.
 
-Platform
---------
-
-``taskkill`` is Windows-only. On any other platform this module's
-sweep is a no-op — there is no ``MSPROJECT.EXE`` to kill and the
-parser will fail downstream with :class:`COMUnavailableError`
-anyway.
-
-CUI note
---------
-
-The sweep is process-scoped and does not read or touch ``.mpp``
-files. No CUI data flows through this module.
+``taskkill`` and ``tasklist`` are Windows-only. On any other platform
+the check is a no-op; the parser then fails with
+:class:`~app.parsers.exceptions.COMUnavailableError` anyway. It reads
+process names only, so no CUI flows through this module.
 """
 
 from __future__ import annotations
 
-import logging
 import subprocess
 import sys
+import time
 
-_logger = logging.getLogger(__name__)
+from app.parsers.exceptions import ProjectInUseError
 
-# Windows process image name for MS Project.
-_MSPROJECT_IMAGE_NAME = "MSPROJECT.EXE"
+#: Microsoft Project's process image name. Not ``MSPROJECT.EXE``.
+PROJECT_IMAGE_NAME = "WINPROJ.EXE"
+
+#: How long a running copy is given to go away before it is reported.
+#: ``Quit`` returns before the process has ended, so the second of two
+#: files read in a row would otherwise meet the first one's process.
+EXIT_GRACE_SECONDS = 10.0
+
+_POLL_SECONDS = 0.5
 
 
-def sweep_orphan_msproject() -> None:
-    """Kill any orphan ``MSPROJECT.EXE`` processes on Windows.
+def _is_running() -> bool:
+    try:
+        result = subprocess.run(
+            ["tasklist", "/FI", f"IMAGENAME eq {PROJECT_IMAGE_NAME}", "/FO", "CSV", "/NH"],
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ProjectInUseError(
+            "Could not check whether Microsoft Project is running, so the "
+            "file was not opened: reading it could close a schedule you "
+            "have open."
+        ) from exc
+    return PROJECT_IMAGE_NAME.lower().encode("ascii") in result.stdout.lower()
 
-    Non-Windows platforms: no-op. On Windows, invokes
-    ``taskkill /F /IM MSPROJECT.EXE`` with ``check=False`` so the
-    common case (no orphans running) does not raise. The call
-    output is suppressed so a long-running parse does not leak
-    ``taskkill`` status lines into the analyst's log.
 
-    Any unexpected exception from ``subprocess.run`` is logged at
-    DEBUG and swallowed — the startup sweep is the *secondary*
-    defense, and letting its failure abort a parse would defeat
-    the purpose.
+def require_project_closed() -> None:
+    """Raise :class:`ProjectInUseError` unless Project is not running.
+
+    A check that fails counts as "may be running", because the loss it
+    guards against cannot be undone.
     """
     if sys.platform != "win32":
         return
-    try:
-        subprocess.run(
-            ["taskkill", "/F", "/IM", _MSPROJECT_IMAGE_NAME],
-            check=False,
-            capture_output=True,
-        )
-    except Exception:  # noqa: BLE001 — secondary defense must not raise
-        _logger.debug("taskkill sweep raised; suppressed", exc_info=True)
+    deadline = time.monotonic() + EXIT_GRACE_SECONDS
+    while _is_running():
+        if time.monotonic() >= deadline:
+            raise ProjectInUseError(
+                "Microsoft Project is running. Save your work, close Project "
+                "and try again: reading a file uses Project, and could close "
+                "the schedule you have open. If no Project window is open, a "
+                f"hidden copy was left behind; end {PROJECT_IMAGE_NAME} in "
+                "Task Manager."
+            )
+        time.sleep(_POLL_SECONDS)
+
+
+__all__ = ["EXIT_GRACE_SECONDS", "PROJECT_IMAGE_NAME", "require_project_closed"]

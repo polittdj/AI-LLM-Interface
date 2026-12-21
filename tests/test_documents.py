@@ -21,6 +21,7 @@ from app.documents import (
     DocumentSection,
     ExtractedDocument,
     MalformedDocumentError,
+    MppExtractor,
     PdfExtractor,
     PptxExtractor,
     ScheduleXmlExtractor,
@@ -735,6 +736,7 @@ def test_pptx_rejects_a_non_deck(tmp_path: pathlib.Path):
         (".xer", XerExtractor),
         (".xml", ScheduleXmlExtractor),
         (".pmxml", ScheduleXmlExtractor),
+        (".mpp", MppExtractor),
     ],
 )
 def test_registry_dispatches_every_supported_extension(extension, expected):
@@ -743,14 +745,6 @@ def test_registry_dispatches_every_supported_extension(extension, expected):
 
 def test_registry_is_case_insensitive():
     assert isinstance(DocumentRegistry().extractor_for("REPORT.PDF"), PdfExtractor)
-
-
-def test_registry_refuses_mpp_and_names_the_right_subsystem():
-    with pytest.raises(UnsupportedDocumentError) as excinfo:
-        DocumentRegistry().extractor_for("schedule.mpp")
-    message = str(excinfo.value)
-    assert "app.parsers.parse_mpp" in message
-    assert "forensic parser" in message
 
 
 def test_registry_refuses_mpx_with_an_alternative():
@@ -784,7 +778,6 @@ def test_registry_never_sniffs_content_to_rescue_an_unknown_extension(
 def test_registry_supported_extensions_are_sorted_for_display():
     extensions = DocumentRegistry().supported_extensions
     assert list(extensions) == sorted(extensions)
-    assert ".mpp" not in extensions
 
 
 def test_later_registration_overrides_a_contested_extension():

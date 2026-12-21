@@ -161,7 +161,12 @@ class FakeResource(_ComObject):
 
 
 class FakeCalendar(_ComObject):
-    """Stand-in for an MS Project ``Calendar`` COM object."""
+    """Stand-in for an MS Project ``Calendar`` COM object.
+
+    ``HoursPerDay`` is **not** in the documented Calendar object. It is
+    here for the task-calendar tests alone, which show what the parser
+    does with an override it can resolve; on a real file it cannot.
+    """
 
     def __init__(
         self,
@@ -173,7 +178,13 @@ class FakeCalendar(_ComObject):
 
 
 class FakeProject(_ComObject):
-    """Stand-in for an MS Project ``Project`` COM object."""
+    """Stand-in for an MS Project ``Project`` COM object.
+
+    Property names are the documented ones (Project VBA reference,
+    checked 2026-12-21). This class used to offer ``Calendars``,
+    ``MinutesPerWeek`` and ``DefaultCalendarName``, which do not exist;
+    the parser asked for the same three, and every test passed.
+    """
 
     def __init__(
         self,
@@ -186,7 +197,7 @@ class FakeProject(_ComObject):
         resources: list[FakeResource] | None = None,
         calendars: list[FakeCalendar] | None = None,
         hours_per_day: float = 8.0,
-        minutes_per_week: int = 5 * 8 * 60,
+        hours_per_week: float = 40.0,
         default_calendar_name: str = "Standard",
     ) -> None:
         super().__init__(
@@ -196,11 +207,11 @@ class FakeProject(_ComObject):
             ProjectFinish=project_finish,
             Tasks=tasks or [],
             Resources=resources or [],
-            Calendars=calendars
+            BaseCalendars=calendars
             or [FakeCalendar(name=default_calendar_name)],
             HoursPerDay=hours_per_day,
-            MinutesPerWeek=minutes_per_week,
-            DefaultCalendarName=default_calendar_name,
+            HoursPerWeek=hours_per_week,
+            Calendar=FakeCalendar(name=default_calendar_name),
         )
 
 

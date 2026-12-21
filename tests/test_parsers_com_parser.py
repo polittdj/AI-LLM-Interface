@@ -599,7 +599,7 @@ class TestResourcesAndCalendars:
         """A 10h day / 4d week project propagates into the calendar."""
         project = make_minimal_project()
         project.HoursPerDay = 10.0
-        project.MinutesPerWeek = 4 * 10 * 60
+        project.HoursPerWeek = 40.0
         app = FakeMSProjectApp(project)
         with _parser_with(app) as parser:
             schedule = _parse_with(parser, project)
@@ -863,9 +863,9 @@ class TestRareBranches:
         assert schedule.tasks == []
 
     def test_project_with_no_calendars_synthesizes_default(self, tmp_path) -> None:
-        """Defensive: project.Calendars is None → synthesized default."""
+        """Defensive: project.BaseCalendars is None → synthesized default."""
         project = make_minimal_project()
-        project.Calendars = None  # type: ignore[assignment]
+        project.BaseCalendars = None  # type: ignore[assignment]
         app = FakeMSProjectApp(project)
         with _parser_with(app) as parser:
             schedule = _parse_with(parser, project)
@@ -873,9 +873,9 @@ class TestRareBranches:
         assert schedule.calendars[0].name == "Standard"
 
     def test_project_with_empty_calendars_synthesizes_default(self, tmp_path) -> None:
-        """Defensive: project.Calendars is an empty iterable → default."""
+        """Defensive: project.BaseCalendars is an empty iterable → default."""
         project = make_minimal_project()
-        project.Calendars = []  # type: ignore[assignment]
+        project.BaseCalendars = []  # type: ignore[assignment]
         app = FakeMSProjectApp(project)
         with _parser_with(app) as parser:
             schedule = _parse_with(parser, project)
@@ -926,3 +926,98 @@ class TestRareBranches:
         with _parser_with(app) as parser:
             schedule = _parse_with(parser, project)
         assert schedule.resources == []
+
+
+# ---------------------------------------------------------------------------
+# Property names that exist, and files that did not open (2026-12-21)
+# ---------------------------------------------------------------------------
+
+
+class TestDocumentedNames:
+    """Each value here used to be a default that no file could change."""
+
+    def _schedule(self, project):
+        with _parser_with(FakeMSProjectApp(project)) as parser:
+            return _parse_with(parser, project)
+
+    def test_the_default_calendar_is_the_projects_own(self) -> None:
+        project = FakeProject(default_calendar_name="Ten Hour Days")
+        schedule = self._schedule(project)
+        assert schedule.default_calendar_name == "Ten Hour Days"
+        assert [c.name for c in schedule.calendars] == ["Ten Hour Days"]
+
+    def test_every_base_calendar_is_listed(self) -> None:
+        project = FakeProject(
+            calendars=[FakeCalendar(name="Standard"), FakeCalendar(name="Night Shift")]
+        )
+        names = [c.name for c in self._schedule(project).calendars]
+        assert names == ["Standard", "Night Shift"]
+
+    def test_a_week_of_lag_uses_the_projects_week(self) -> None:
+        """8-hour days, 48-hour week: one week is 2880 minutes, not 2400."""
+        project = make_minimal_project()
+        project.HoursPerWeek = 48.0
+        project.Tasks[1].Predecessors = "1FS+1 wk"
+        assert self._schedule(project).relations[0].lag_minutes == 2880
+
+    def test_the_word_none_is_not_a_calendar(self, caplog) -> None:
+        project = make_minimal_project()
+        project.Tasks[0].Calendar = "None"
+        schedule = self._schedule(project)
+        assert schedule.tasks[0].calendar_hours_per_day is None
+        assert "did not resolve" not in caplog.text
+
+    def test_an_inactive_task_is_marked(self) -> None:
+        project = make_minimal_project()
+        project.Tasks[1].Active = False
+        assert [t.is_active for t in self._schedule(project).tasks] == [True, False]
+
+    def test_zero_units_stay_zero(self) -> None:
+        project = make_minimal_project()
+        project.Resources = [FakeResource(unique_id=5, max_units=0.0)]
+        project.Tasks[0].Assignments = [
+            FakeAssignment(resource_unique_id=5, task_unique_id=10, units=0.0)
+        ]
+        schedule = self._schedule(project)
+        assert schedule.resources[0].max_units == 0.0
+        assert schedule.assignments[0].units == 0.0
+
+
+class TestTheRightFileIsRead:
+    def test_macros_are_disabled_before_the_file_opens(self, tmp_path) -> None:
+        app = FakeMSProjectApp()
+        at_open: list[object] = []
+        original = app.FileOpen
+
+        def file_open(path, ReadOnly=False):
+            at_open.append(getattr(app, "AutomationSecurity", None))
+            return original(path, ReadOnly=ReadOnly)
+
+        app.FileOpen = file_open  # type: ignore[method-assign]
+        with _parser_with(app) as parser:
+            parser.parse(tmp_path / "x.mpp")
+        assert at_open == [3]
+
+    def test_a_false_return_is_a_failure_to_open(self, tmp_path) -> None:
+        app = FakeMSProjectApp()
+        app.ActiveProject = make_minimal_project()
+        app.FileOpen = lambda path, ReadOnly=False: False  # type: ignore[method-assign]
+        with _parser_with(app) as parser, pytest.raises(MPOpenError):
+            parser.parse(tmp_path / "x.mpp")
+        assert not app.closed
+
+    def test_another_active_project_is_neither_read_nor_closed(self, tmp_path) -> None:
+        project = make_minimal_project()
+        project.FullName = r"C:\Work\somebody else.mpp"
+        app = FakeMSProjectApp(project)
+        with _parser_with(app) as parser, pytest.raises(
+            CorruptScheduleError, match="not the file"
+        ):
+            parser.parse(tmp_path / "x.mpp")
+        assert not app.closed
+
+    def test_the_same_file_under_another_spelling_is_accepted(self, tmp_path) -> None:
+        project = make_minimal_project()
+        project.FullName = r"C:\Users\LONGNA~1\X.MPP"
+        with _parser_with(FakeMSProjectApp(project)) as parser:
+            assert len(parser.parse(tmp_path / "x.mpp").tasks) == 2

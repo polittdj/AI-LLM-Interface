@@ -5,13 +5,11 @@ than guessed at by sniffing content: treating an unknown file as text
 and handing the result to a model is how binary noise becomes a
 confident answer.
 
-``.mpp`` is deliberately absent. Microsoft Project files go through
-:mod:`app.parsers`, which reads them via COM into a computable
-:class:`app.models.Schedule` for the CPM and manipulation engines.
-Routing a ``.mpp`` through a text extractor would produce a strictly
-worse result than the forensic pipeline already gives, so the registry
-refuses it with a message naming the right path instead of silently
-offering the inferior one.
+``.mpp`` is claimed like any other format, by
+:class:`app.documents.mpp.MppExtractor`, whether or not this
+installation can read one. The bytes need Microsoft Project, so the
+extractor refuses with what to do instead where that is not switched on;
+the refusal belongs to the format that knows why, not to this table.
 """
 
 from __future__ import annotations
@@ -25,6 +23,7 @@ from app.documents.base import (
     ExtractedDocument,
     UnsupportedDocumentError,
 )
+from app.documents.mpp import MppExtractor
 from app.documents.pdf import PdfExtractor
 from app.documents.pptx import PptxExtractor
 from app.documents.schedule_xml import ScheduleXmlExtractor
@@ -32,13 +31,8 @@ from app.documents.xer import XerExtractor
 from app.documents.xlsx import XlsxExtractor
 from app.documents.zip_archive import ZipExtractor
 
-#: Extensions handled by a different subsystem, with where to go instead.
+#: Extensions refused with a better answer than "not supported".
 HANDLED_ELSEWHERE: dict[str, str] = {
-    ".mpp": (
-        "Microsoft Project files are read by app.parsers.parse_mpp, which "
-        "extracts a computable schedule via COM rather than plain text. "
-        "Route .mpp through the forensic parser, not the document extractor."
-    ),
     ".mpx": (
         "MPX is a legacy Microsoft Project interchange format. It is not "
         "supported; export the schedule as .xml or .xer instead."
@@ -54,6 +48,7 @@ def default_extractors() -> tuple[DocumentExtractor, ...]:
         PptxExtractor(),
         XerExtractor(),
         ScheduleXmlExtractor(),
+        MppExtractor(),
         # Last, and a container rather than a format: it dispatches its
         # members back through this same registry. Registration order
         # does not matter for dispatch (one extension, one extractor)
@@ -88,8 +83,8 @@ class DocumentRegistry:
         """Return the extractor for this path, or raise.
 
         Raises :class:`UnsupportedDocumentError` when nothing claims the
-        extension, with a message naming the correct subsystem where one
-        exists.
+        extension, with a message naming the alternative where there is
+        one.
         """
         suffix = Path(path).suffix.lower()
 

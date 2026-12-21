@@ -33,7 +33,8 @@ python -m app.main        # http://127.0.0.1:5000
 ```
 
 `create_app()` refuses to start without `FLASK_SECRET_KEY` set. The
-launcher sets one for you; set your own if you start the app by hand.
+launcher makes one for each run unless you have set your own; set one
+yourself if you start the app by hand. `FLASK_RUN_PORT` changes the port.
 
 | Where | What |
 |---|---|
@@ -123,15 +124,41 @@ what bears on the question — not a bigger prompt.
 
 ### Not yet, and honestly labelled
 
-**`.mpp` (Microsoft Project) is not accepted as a chat attachment or a
-project document.** It is readable only by the separate schedule
-dashboard described below, and only where Microsoft Project is
-installed (COM automation) or Java is on `PATH` for the MPXJ fallback.
-Bringing `.mpp` into the chat and project surfaces — so you can drop one
-in and ask about it like any other file — is roadmapped, not built.
+**`.mpp` works only where Microsoft Project is installed, and is off
+until you switch it on.** See [below](#microsoft-project-files).
 
 `.docx`, `.txt`, `.md` and `.csv` are not readable at all yet. They are
 next.
+
+---
+
+## Microsoft Project files
+
+An `.mpp` can be attached to a chat, added to a project workspace, or
+sent inside a zip, like any other document. Reading one takes Microsoft
+Project itself, so it needs all of these:
+
+- Windows, with Microsoft Project installed on the same computer.
+- `SCHEDULE_PARSER_ENABLED` set to `1` before the tool starts.
+- Microsoft Project **closed** while a file is being read. The tool
+  drives Project to read the file, and refuses rather than risk closing
+  a schedule you have open.
+
+Without those, the file is refused with instructions. The way round it
+is **File, Save As, XML Format (`*.xml`)** in Microsoft Project; the
+`.xml` file is read on any computer.
+
+What the model receives is a summary, a set of checks (negative slack,
+constraints, missing links, slips against baseline, and others), and one
+line per task. The text says what read the file and what that reader does
+not see. Dates, critical flags and slack are Microsoft Project's own
+results, not recalculated here.
+
+**How far this has been checked:** a critical path computed from this
+reader's output matched Microsoft Project on two real schedules in
+mid-2026 (`docs/BUILD-PLAN.md` §2.29 and §2.30). Attaching an `.mpp` in
+chat has not been run on a computer with Microsoft Project since it was
+built, so compare a few dates before relying on it.
 
 ---
 
@@ -184,8 +211,9 @@ The defaults assume your documents are sensitive.
   library. Building an embedding index by calling a hosted embedding API
   would itself be an export, so nothing here does that.
 
-On a stock install, `CUI_SAFE_MODE` is on and blocks the Anthropic path
-until you mark a session unclassified.
+On a stock install, `CUI_SAFE_MODE` is on. It blocks the Anthropic path,
+and it also refuses to mark a session unclassified. Turning it off is a
+change to `app/config.py`; no setting in the interface does it.
 
 ---
 
@@ -221,9 +249,8 @@ pip install -r requirements.txt
 **Optional, for a local model:** install [Ollama](https://ollama.com)
 and start the daemon.
 
-**Optional, for the `.mpp` path on the schedule dashboard:** Microsoft
-Project (COM automation) or a JRE on `PATH` for the MPXJ fallback.
-Nothing else in the application needs Java.
+**Optional, for `.mpp` files:** Microsoft Project on the same Windows
+computer. Nothing in the application needs Java.
 
 ---
 
@@ -233,7 +260,8 @@ Nothing else in the application needs Java.
 |---|---|
 | `FLASK_SECRET_KEY` | **Required.** `create_app()` refuses to start without it. |
 | `PROJECT_ROOT` | Where project workspaces are stored. |
-| `SCHEDULE_PARSER_ENABLED` | Opt in to the real `.mpp` parser on the dashboard. Off by default. |
+| `FLASK_RUN_PORT` | Port to bind, 5000 by default. The launcher sets it from `-Port`. |
+| `SCHEDULE_PARSER_ENABLED` | Read `.mpp` files through Microsoft Project, in chat, workspaces and the dashboard. Off by default; without it the dashboard shows sample data. |
 
 Model endpoints are configured in the settings drawer, not in
 environment variables. Keys are never read from the repository tree.
@@ -265,7 +293,7 @@ app/
   ai/           model backends, approved-gateway registry,
                 credential store, egress log
   chat/         conversations and the prompt budget
-  documents/    format extractors (xlsx, pdf, pptx, xer, schedule xml)
+  documents/    format extractors (xlsx, pdf, pptx, xer, schedule xml, mpp)
   knowledge/    BM25 index and corpus chunking
   projects/     project workspaces: storage and retrieval
   routes/       HTTP surface

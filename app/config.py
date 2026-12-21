@@ -62,7 +62,8 @@ class Config:
         """Return True iff the opt-in real .mpp parser pipeline is enabled.
 
         Mirrors :meth:`is_cui_safe_mode` as a boolean predicate. Default
-        OFF: the dashboard stays on the mock provider unless
+        OFF: the dashboard stays on the mock provider, and chat and
+        workspaces refuse ``.mpp`` with instructions, unless
         ``SCHEDULE_PARSER_ENABLED`` is set to a truthy value (``1`` /
         ``true`` / ``yes`` / ``on``, case-insensitive). Opt-in so existing
         behavior and tests are unchanged when the flag is unset."""

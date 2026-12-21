@@ -40,6 +40,16 @@ class COMUnavailableError(ParserError):
     """
 
 
+class ProjectInUseError(ParserError):
+    """Raised instead of parsing while Microsoft Project may be in use.
+
+    Raised by :func:`app.parsers.zombie_cleanup.require_project_closed`
+    when a copy of Project is running, or when that cannot be ruled out.
+    Starting a parse then could close the analyst's own session and lose
+    unsaved work.
+    """
+
+
 class MPOpenError(ParserError):
     """Raised when ``app.FileOpen`` rejects the path.
 

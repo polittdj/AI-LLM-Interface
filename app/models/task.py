@@ -153,6 +153,12 @@ class Task(BaseModel):
     critical flag, captured as MSP's own answer for the M4 validation
     step (``driving-slack-and-paths §4`` MSP-validation requirement)."""
 
+    is_active: bool = True
+    """COM property: ``Task.Active``. ``False`` for a task the scheduler
+    has inactivated: it stays in the file and no longer drives anything.
+    Recorded for the reader of the schedule; the CPM engine and the
+    metrics do not consult it yet."""
+
     is_loe: bool = False
     """Level-of-Effort flag (typically a custom MS Project field).
     Excluded from ``Total Tasks`` per DCMA §3."""

@@ -59,6 +59,7 @@ prompt is built.
 from __future__ import annotations
 
 import logging
+import ntpath
 import os
 import time
 from contextlib import AbstractContextManager
@@ -92,7 +93,7 @@ from app.parsers.exceptions import (
     MPOpenError,
     ParserError,
 )
-from app.parsers.zombie_cleanup import sweep_orphan_msproject
+from app.parsers.zombie_cleanup import require_project_closed
 
 _logger = logging.getLogger(__name__)
 
@@ -143,6 +144,21 @@ def _default_co_uninitialize() -> None:
     pythoncom.CoUninitialize()
 
 
+# MsoAutomationSecurity.msoAutomationSecurityForceDisable
+_MACROS_FORCE_DISABLED = 3
+
+
+def _units(value: Any) -> float:
+    """Units as a fraction; 1.0 only when absent. Zero is a real value."""
+    return 1.0 if value is None else float(value)
+
+
+def _file_name(path: str) -> str:
+    """The last component, for comparison. Folders are left out: Windows
+    can give one folder two spellings, a short one and a long one."""
+    return ntpath.basename(path.replace("/", "\\")).casefold()
+
+
 # ---------------------------------------------------------------------------
 # Parser
 # ---------------------------------------------------------------------------
@@ -159,14 +175,15 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 
     The context manager guarantees that :meth:`close` runs even if
     :meth:`parse` raises, satisfying parser gotcha P14 (no orphaned
-    MSPROJECT.EXE processes).
+    Microsoft Project processes).
 
     Dependency injection
     --------------------
 
     The three ``_default_*`` callables above are overridable via
-    constructor keyword arguments for tests. Production code leaves
-    them at their defaults.
+    constructor keyword arguments for tests, and so is ``sweep``, the
+    check made before COM starts. Production code leaves all four at
+    their defaults.
     """
 
     def __init__(
@@ -180,7 +197,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         self._dispatch = dispatch or _default_dispatch
         self._co_initialize = co_initialize or _default_co_initialize
         self._co_uninitialize = co_uninitialize or _default_co_uninitialize
-        self._sweep = sweep or sweep_orphan_msproject
+        self._sweep = sweep or require_project_closed
         self._app: Any = None
         self._co_initialized: bool = False
 
@@ -203,7 +220,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         """Release COM resources.
 
         Parser gotcha P14: ``Quit()`` inside a ``finally`` block is
-        the only defense against a stray MSPROJECT.EXE holding a
+        the only defense against a stray Project process holding a
         file lock on the ``.mpp`` after a crash. This method is
         idempotent; tests may call it multiple times safely.
         """
@@ -237,6 +254,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 
         Raises
         ------
+        ProjectInUseError
+            Microsoft Project is already running, or that could not be
+            ruled out. Nothing was started.
         COMUnavailableError
             ``win32com`` cannot be imported or MS Project is not
             registered with the host OS (parser gotcha P1).
@@ -252,9 +272,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         started_at = time.monotonic()
         _logger.info("mpp.parse.begin path=%s", abs_path)
 
-        # Skill §6 ordering invariant #1: orphan MSPROJECT.EXE sweep
-        # runs BEFORE CoInitialize. No-op on non-Windows; secondary
-        # defense to the mandatory finally-Quit() in close().
+        # Skill §6 ordering invariant #1: runs BEFORE CoInitialize.
+        # No-op on non-Windows. Refuses while Project is open, rather
+        # than ending it (app.parsers.zombie_cleanup).
         self._sweep()
 
         # ------------------------------------------------------------
@@ -284,11 +304,19 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 "Failed to configure MS Project headless mode"
             ) from exc
 
+        # A schedule can carry macros, and a file opened by a program
+        # follows the Trust Center setting unless told otherwise. Best
+        # effort: a version without the property still opens the file.
+        try:
+            self._app.AutomationSecurity = _MACROS_FORCE_DISABLED
+        except Exception:  # noqa: BLE001
+            _logger.debug("AutomationSecurity not settable", exc_info=True)
+
         # ------------------------------------------------------------
         # P2 / P3 — FileOpen
         # ------------------------------------------------------------
         try:
-            self._app.FileOpen(abs_path, ReadOnly=True)
+            opened = self._app.FileOpen(abs_path, ReadOnly=True)
         except Exception as exc:
             if not os.path.exists(abs_path):
                 raise MPOpenError(
@@ -298,8 +326,22 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 f"MS Project refused to open {abs_path}: {exc}"
             ) from exc
 
+        # FileOpen can report failure by its return value alone. Reading
+        # on would describe, and then close, whatever else was active.
+        if opened is False:
+            raise MPOpenError(f"MS Project did not open {abs_path}")
+
+        project = safe_get(self._app, "ActiveProject")
+        # Checked before the block whose ``finally`` closes the active
+        # project without saving: that must only ever be this file.
+        active = safe_get(project, "FullName")
+        if active and _file_name(active) != _file_name(abs_path):
+            raise CorruptScheduleError(
+                f"MS Project's active project is not the file that was "
+                f"opened, {abs_path}"
+            )
+
         try:
-            project = safe_get(self._app, "ActiveProject")
             if project is None:
                 raise CorruptScheduleError(
                     f"MS Project reported no active project after opening {abs_path}"
@@ -346,8 +388,10 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         """
         # Calendar conversion factors for the predecessor-lag parser.
         hours_per_day = float(safe_get(project, "HoursPerDay", 8.0) or 8.0)
+        # Project has HoursPerWeek and no MinutesPerWeek. Asking for the
+        # latter used to return the 40-hour default for every file.
         minutes_per_week = int(
-            safe_get(project, "MinutesPerWeek", 5 * 8 * 60) or (5 * 8 * 60)
+            round(float(safe_get(project, "HoursPerWeek", 40.0) or 40.0) * 60)
         )
         working_days_per_week = max(
             1, int(round(minutes_per_week / (hours_per_day * 60.0)))
@@ -434,10 +478,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 project_finish=coerce_datetime_to_utc(
                     safe_get(project, "ProjectFinish")
                 ),
-                default_calendar_name=safe_get(
-                    project, "DefaultCalendarName", "Standard"
-                )
-                or "Standard",
+                default_calendar_name=self._default_calendar_name(project),
                 project_calendar_hours_per_day=hours_per_day,
                 tasks=tasks,
                 relations=relations,
@@ -449,6 +490,11 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             raise CorruptScheduleError(
                 f"Schedule failed cross-model validation: {exc}"
             ) from exc
+
+    @staticmethod
+    def _default_calendar_name(project: Any) -> str:
+        """``Project.Calendar.Name``. There is no ``DefaultCalendarName``."""
+        return safe_get(safe_get(project, "Calendar"), "Name") or "Standard"
 
     # -- task iteration (P15) --------------------------------------------
 
@@ -570,17 +616,21 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         is_summary = bool(safe_get(raw, "Summary", False))
         is_critical = bool(safe_get(raw, "Critical", False))
         # Inactive tasks (parser gotcha P13): flag preserved, still parsed.
-        _active = safe_get(raw, "Active", True)
+        is_active = bool(safe_get(raw, "Active", True))
         # ``is_loe`` / ``is_rolling_wave`` / ``is_schedule_margin`` are
-        # custom MSP fields with no uniform COM surface. Default False.
+        # custom MSP fields with no uniform COM surface. These three
+        # names are not in the documented Task object, so on a real file
+        # they are always False until a custom field is mapped to them.
         is_loe = bool(safe_get(raw, "IsLevelOfEffort", False))
         is_rolling_wave = bool(safe_get(raw, "IsRollingWave", False))
         is_schedule_margin = bool(safe_get(raw, "IsScheduleMargin", False))
 
-        # Task-specific calendar override — COM typically exposes
-        # ``Calendar`` (a Calendar COM object) or ``CalendarName``
-        # (a string). If neither is present, the task inherits the
-        # project default and we leave calendar_hours_per_day=None.
+        # Task-specific calendar override. ``Task.Calendar`` is a string,
+        # and it is the word "None" when the task has no calendar of its
+        # own; the task then inherits the project default and
+        # calendar_hours_per_day stays None. A real override does not
+        # resolve either, because a Calendar has no hours-per-day
+        # property to look up (see _build_calendar_hours_map).
         task_calendar_hours_per_day: float | None = None
         task_calendar_name: str | None = None
         cal_obj = safe_get(raw, "Calendar")
@@ -588,7 +638,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             # Calendar may be a COM object with a Name property, or a
             # string in fixture tests.
             if isinstance(cal_obj, str):
-                task_calendar_name = cal_obj or None
+                task_calendar_name = cal_obj if cal_obj != "None" else None
             else:
                 task_calendar_name = safe_get(cal_obj, "Name")
         if task_calendar_name is None:
@@ -649,6 +699,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             is_milestone=is_milestone,
             is_summary=is_summary,
             is_critical_from_msp=is_critical,
+            is_active=is_active,
             is_loe=is_loe,
             is_rolling_wave=is_rolling_wave,
             is_schedule_margin=is_schedule_margin,
@@ -688,9 +739,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                             ),
                             initials=safe_get(raw, "Initials", "") or "",
                             group=safe_get(raw, "Group", "") or "",
-                            max_units=float(
-                                safe_get(raw, "MaxUnits", 1.0) or 1.0
-                            ),
+                            max_units=_units(safe_get(raw, "MaxUnits")),
                         )
                     )
                 except ValueError as exc:
@@ -725,9 +774,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                             ResourceAssignment(
                                 resource_unique_id=int(ruid),
                                 task_unique_id=int(tuid),
-                                units=float(
-                                    safe_get(raw_a, "Units", 1.0) or 1.0
-                                ),
+                                units=_units(safe_get(raw_a, "Units")),
                                 work_minutes=cast_minutes(
                                     safe_get(raw_a, "Work")
                                 ),
@@ -744,7 +791,13 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
     # -- calendar hours map (task-level override lookup) -----------------
 
     def _build_calendar_hours_map(self, project: Any) -> dict[str, float]:
-        """Return a name→hours_per_day map from ``project.Calendars``.
+        """Return a name→hours_per_day map from ``Project.BaseCalendars``.
+
+        **Empty for every real file.** The documented Calendar object has
+        no ``HoursPerDay``; the hours would have to be added up from its
+        ``WeekDays`` shifts, which nobody has checked against a real
+        file. Until then a task with its own calendar is converted with
+        the project's hours per day, and a warning is logged.
 
         Used by :meth:`_build_task` to resolve a task-specific calendar
         assignment into a concrete ``calendar_hours_per_day`` value
@@ -754,7 +807,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         project default per Block 2 §4.2(3).
         """
         out: dict[str, float] = {}
-        raw_calendars = safe_get(project, "Calendars")
+        raw_calendars = safe_get(project, "BaseCalendars")
         if raw_calendars is None:
             return out
         for raw in self._iter_collection(raw_calendars):
@@ -793,14 +846,13 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         reads ``hours_per_day`` per BUILD-PLAN §2.6).
         """
         calendars: list[Calendar] = []
-        raw_calendars = safe_get(project, "Calendars")
+        raw_calendars = safe_get(project, "BaseCalendars")
         if raw_calendars is None:
             # Fallback: synthesize a single default calendar so
             # downstream consumers always have at least one.
             calendars.append(
                 Calendar(
-                    name=safe_get(project, "DefaultCalendarName", "Standard")
-                    or "Standard",
+                    name=self._default_calendar_name(project),
                     hours_per_day=hours_per_day,
                     working_days_per_week=working_days_per_week,
                     minutes_per_week=minutes_per_week,
@@ -827,8 +879,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         if not calendars:
             calendars.append(
                 Calendar(
-                    name=safe_get(project, "DefaultCalendarName", "Standard")
-                    or "Standard",
+                    name=self._default_calendar_name(project),
                     hours_per_day=hours_per_day,
                     working_days_per_week=working_days_per_week,
                     minutes_per_week=minutes_per_week,

@@ -6,9 +6,10 @@ extractor defers its third-party import to extraction time and raises
 portable install missing an optional wheel still imports, still tests,
 and still reports the gap in an actionable sentence.
 
-This package does not parse schedules into computable structures — that
-is :mod:`app.parsers` (Microsoft Project via COM) and :mod:`app.engine`.
-It answers the narrower question of what text a file contains, with
+This package does not itself parse schedules into computable structures.
+That is :mod:`app.parsers` (Microsoft Project via COM) and
+:mod:`app.engine`; the ``.mpp`` extractor calls the first and renders
+what it returns. This package answers the narrower question of what text a file contains, with
 enough provenance that a claim can be traced back to a named sheet,
 page, slide, or table.
 
@@ -24,11 +25,13 @@ Extension    Extractor                           Reader
 ``.xer``     :class:`~app.documents.xer.XerExtractor`      stdlib only
 ``.xml``     :class:`~app.documents.schedule_xml.ScheduleXmlExtractor`  stdlib only
 ``.pmxml``   :class:`~app.documents.schedule_xml.ScheduleXmlExtractor`  stdlib only
+``.mpp``     :class:`~app.documents.mpp.MppExtractor`      Microsoft Project
 ===========  ==================================  =========================
 
 CUI posture: extracted content inherits the classification of its source
 file per ``cui-compliance-constraints §2a``. Every extractor is pure
-local computation — no sockets, no subprocesses, no temporary files.
+local computation — no sockets. ``.mpp`` is the one that starts another
+program: Microsoft Project, on this machine, and only when switched on.
 Per §2d nothing here logs; diagnostics travel as
 :attr:`ExtractedDocument.warnings` so the caller decides what is safe to
 surface.
@@ -45,6 +48,7 @@ from app.documents.base import (
     MalformedDocumentError,
     UnsupportedDocumentError,
 )
+from app.documents.mpp import MppExtractor
 from app.documents.pdf import PdfExtractor
 from app.documents.pptx import PptxExtractor
 from app.documents.registry import (
@@ -65,6 +69,7 @@ __all__ = [
     "ExtractedDocument",
     "ExtractorUnavailableError",
     "MalformedDocumentError",
+    "MppExtractor",
     "PdfExtractor",
     "PptxExtractor",
     "ScheduleXmlExtractor",

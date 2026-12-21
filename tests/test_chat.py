@@ -347,17 +347,6 @@ def test_an_unsupported_extension_is_refused_with_415(client: FlaskClient):
     assert response.get_json()["error"] == "unsupported_format"
 
 
-def test_an_mpp_is_redirected_to_the_forensic_parser(client: FlaskClient):
-    cid = _create(client)
-    response = client.post(
-        f"/chat/conversations/{cid}/attachments",
-        data={"file": (io.BytesIO(b"x"), "schedule.mpp")},
-        content_type="multipart/form-data",
-    )
-    assert response.status_code == 415
-    assert "app.parsers.parse_mpp" in response.get_json()["message"]
-
-
 def test_a_corrupt_file_of_a_supported_type_is_422_not_500(client: FlaskClient):
     cid = _create(client)
     response = client.post(

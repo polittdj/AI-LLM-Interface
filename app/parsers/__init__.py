@@ -19,6 +19,7 @@ from app.parsers.exceptions import (
     CorruptScheduleError,
     MPOpenError,
     ParserError,
+    ProjectInUseError,
     UnsupportedVersionError,
 )
 
@@ -28,6 +29,7 @@ __all__ = [
     "MPOpenError",
     "MPProjectParser",
     "ParserError",
+    "ProjectInUseError",
     "UnsupportedVersionError",
     "parse_mpp",
 ]
