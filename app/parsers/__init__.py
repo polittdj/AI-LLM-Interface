@@ -17,10 +17,12 @@ from app.parsers.com_parser import MPProjectParser, parse_mpp
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
+    MacroSecurityError,
     MPOpenError,
     ParserError,
     ProjectBusyError,
     ProjectTimeoutError,
+    ReadRefusedError,
     UnsupportedVersionError,
 )
 
@@ -29,9 +31,11 @@ __all__ = [
     "CorruptScheduleError",
     "MPOpenError",
     "MPProjectParser",
+    "MacroSecurityError",
     "ParserError",
     "ProjectBusyError",
     "ProjectTimeoutError",
+    "ReadRefusedError",
     "UnsupportedVersionError",
     "parse_mpp",
 ]

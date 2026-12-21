@@ -32,6 +32,7 @@ from app.parsers import com_parser
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
+    MacroSecurityError,
     MPOpenError,
     ProjectBusyError,
     ProjectTimeoutError,
@@ -220,8 +221,10 @@ def test_a_scratch_copy_that_will_not_delete_changes_no_answer(
             document = store.add_document(project.project_id, "Rev B.mpp", OLE)
             assert any("could not be deleted" in w for w in document.warnings)
         else:
-            with pytest.raises(MalformedDocumentError, match="would not open it"):
+            with pytest.raises(MalformedDocumentError, match="would not open it") as excinfo:
                 store.add_document(project.project_id, "Rev B.mpp", OLE)
+            assert "could not be deleted" in str(excinfo.value)
+            assert isinstance(excinfo.value.__cause__, MPOpenError)
     else:
         name, payload = "Rev B.mpp", OLE
         if upload == "zip":
@@ -237,13 +240,40 @@ def test_a_scratch_copy_that_will_not_delete_changes_no_answer(
         )
         body = str(response.get_json())
         assert response.status_code == (201 if readable or upload == "zip" else 422), body
-        assert ("could not be deleted" if readable else "would not open it") in body
+        assert "could not be deleted" in body
+        assert readable or "would not open it" in body
 
     assert held
     monkeypatch.setattr(pathlib.Path, "unlink", real_unlink)
     scratch.retry_left_behind()
     assert not any(path.exists() for path in held)
     assert not scratch._LEFT_BEHIND
+
+
+@pytest.mark.parametrize("deletable", [True, False])
+@pytest.mark.parametrize("error", [RuntimeError("boom"), MalformedDocumentError("bad file")])
+def test_a_failed_read_keeps_its_type_and_mentions_only_a_copy_that_remains(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    deletable: bool,
+) -> None:
+    discarded: list[object] = []
+
+    def discard(path: object) -> bool:
+        discarded.append(path)
+        return deletable
+
+    monkeypatch.setattr(scratch, "discard", discard)
+
+    def read():
+        raise error
+
+    with pytest.raises(type(error)) as excinfo:
+        scratch.read_and_discard(tmp_path / "x", "Rev B.mpp", read)
+    assert discarded == [tmp_path / "x"], "the copy was not deleted exactly once"
+    noted = "could not be deleted" in str(excinfo.value)
+    assert noted is (isinstance(error, MalformedDocumentError) and not deletable)
 
 
 # ---------------------------------------------------------------------------
@@ -287,7 +317,7 @@ def test_a_failure_is_plain_words_without_the_path_or_the_content(
     assert "Classified" not in message
 
 
-@pytest.mark.parametrize("kind", [ProjectBusyError, ProjectTimeoutError])
+@pytest.mark.parametrize("kind", [ProjectBusyError, ProjectTimeoutError, MacroSecurityError])
 def test_what_the_analyst_must_do_reaches_the_analyst(
     tmp_path: pathlib.Path, kind: type[Exception]
 ) -> None:

@@ -4406,8 +4406,27 @@ ones worth remembering:
   it to survive.
 
 Fifty-nine mutants over three rounds, all red against a green copy.
-Suite: `2626 passed` on `main`, **`2760 passed`** here, `ruff`
+Suite: `2626 passed` on `main`, **`2771 passed`** here, `ruff`
 clean.
+
+#### What Codex found after the push
+
+The first working Codex review here in sixteen pull requests: three
+findings on `5b52700`, all three real, each now with a test that failed
+first.
+
+- **Macros failing open.** When Project refused `AutomationSecurity`, the
+  file was opened anyway, and a test asserted that. The read is now
+  refused, also when the setting is accepted and does not take.
+- **A long sheet in a zip lost its file name** after the first passage.
+  While fixing it: naming one paragraph in several, the second attempt,
+  also left a last passage unnamed at some lengths. Every block is named
+  now, and one longer than a passage is divided first.
+- **A scratch copy left behind was reported only when the read worked.**
+
+A second session, on `claude/youthful-galileo-15rrv5` (#126), had built
+the same unit at the same time and relayed these. **That is three times
+now that two sessions were given one unit.**
 
 #### What is NOT verified
 

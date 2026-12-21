@@ -91,6 +91,7 @@ from app.parsers._predecessor_parser import (
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
+    MacroSecurityError,
     MPOpenError,
     ParserError,
 )
@@ -102,6 +103,12 @@ _logger = logging.getLogger(__name__)
 # Office's MsoAutomationSecurity and Project's PjPoolOpen and PjSaveType,
 # by value: late-bound COM carries no type library to name them from.
 _MACROS_FORCE_DISABLED = 3  # msoAutomationSecurityForceDisable
+_MACROS_NOT_DISABLED = (
+    "This tool could not turn macros off in Microsoft Project, so it did not "
+    "open the file: a project can carry code that runs when it is opened. If "
+    "you trust the file, open it in Microsoft Project yourself, use File > "
+    "Save As > XML Format, and add the .xml file instead."
+)
 _DO_NOT_OPEN_POOL = 4  # pjDoNotOpenPool
 _DO_NOT_SAVE = 0  # pjDoNotSave
 
@@ -344,13 +351,15 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             ) from exc
 
         # A schedule under review came from someone else and may carry
-        # macros. Project's default follows the Trust Center setting; this
-        # turns them off for files opened by automation, without a prompt.
-        # A Project that refuses the property keeps its own setting.
+        # code that runs when it is opened. Project's default follows the
+        # Trust Center, which may allow all macros; this turns them off
+        # without a prompt. If it does not take, the file is not opened.
         try:
             self._app.AutomationSecurity = _MACROS_FORCE_DISABLED
-        except Exception:  # noqa: BLE001
-            _logger.debug("AutomationSecurity refused; suppressed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001
+            raise MacroSecurityError(_MACROS_NOT_DISABLED) from exc
+        if safe_get(self._app, "AutomationSecurity") != _MACROS_FORCE_DISABLED:
+            raise MacroSecurityError(_MACROS_NOT_DISABLED)
 
         # ------------------------------------------------------------
         # P2 / P3 — FileOpen

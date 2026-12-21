@@ -14,10 +14,11 @@ from __future__ import annotations
 import atexit
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from app.documents.base import ExtractedDocument
+from app.documents.base import DocumentError, ExtractedDocument
 
 _ATTEMPTS = 5
 _PAUSE_SECONDS = 0.2
@@ -58,15 +59,47 @@ def retry_left_behind() -> None:
             _LEFT_BEHIND.discard(target)
 
 
-def with_copy_warning(document: ExtractedDocument, name: str) -> ExtractedDocument:
-    """``document`` plus a warning that a copy of ``name`` is still on disk."""
-    warning = (
-        f"{name}: the temporary copy made for reading could not be deleted, "
-        f"because another program still has it open. This tool tries again "
-        f"when the next file is added and when it stops. Closing Microsoft "
-        f"Project releases it."
-    )
-    return replace(document, warnings=(*document.warnings, warning))
+_COPY_REMAINS = (
+    "The temporary copy made for reading could not be deleted, because "
+    "another program still has it open. This tool tries again when the next "
+    "file is added and when it stops. Closing Microsoft Project releases it."
+)
 
 
-__all__ = ["discard", "retry_left_behind", "with_copy_warning"]
+def read_and_discard(
+    path: Path | str, name: str, read: Callable[[], ExtractedDocument]
+) -> ExtractedDocument:
+    """Run ``read``, delete ``path``, and say so if the copy stays.
+
+    The one way the three upload paths read a scratch copy. ``name`` is
+    what the analyst calls the file. A copy that remains is reported
+    whether or not the read worked: a read that timed out is when Project
+    is likeliest to be holding the file still.
+    """
+    try:
+        document = read()
+    except DocumentError as exc:
+        if discard(path):
+            raise
+        noted = _with_sentence(exc, _COPY_REMAINS)
+        if noted is None:
+            raise
+        # The originating error stays ``__cause__``, as the registry keeps it.
+        raise noted from (exc.__cause__ if exc.__cause__ is not None else exc)
+    except BaseException:
+        discard(path)
+        raise
+    if discard(path):
+        return document
+    return replace(document, warnings=(*document.warnings, f"{name}: {_COPY_REMAINS}"))
+
+
+def _with_sentence(exc: DocumentError, sentence: str) -> DocumentError | None:
+    """The same failure saying one thing more, or None if it cannot."""
+    try:
+        return type(exc)(f"{exc} {sentence}")
+    except TypeError:
+        return None
+
+
+__all__ = ["discard", "read_and_discard", "retry_left_behind"]

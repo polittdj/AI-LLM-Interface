@@ -66,7 +66,7 @@ from app.documents.base import (
     ExtractedDocument,
     MalformedDocumentError,
 )
-from app.documents.scratch import discard, with_copy_warning
+from app.documents.scratch import read_and_discard
 
 MAX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
 """Total uncompressed bytes an archive may yield. Refused beyond this.
@@ -338,11 +338,11 @@ class ZipExtractor(DocumentExtractor):
         ) as scratch:
             target = Path(scratch) / f"{uuid.uuid4().hex}{suffix}"
             target.write_bytes(payload)
-            try:
-                document = registry.extract(target, display_name=display_name)
-            finally:
-                deleted = discard(target)
-            return document if deleted else with_copy_warning(document, display_name)
+            return read_and_discard(
+                target,
+                display_name,
+                lambda: registry.extract(target, display_name=display_name),
+            )
 
     @staticmethod
     def _is_junk(name: str) -> bool:

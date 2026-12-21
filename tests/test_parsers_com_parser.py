@@ -37,6 +37,7 @@ from app.parsers.com_parser import MPProjectParser, parse_mpp
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
+    MacroSecurityError,
     MPOpenError,
 )
 from tests.fixtures import (
@@ -1100,18 +1101,29 @@ class TestUnattendedOpen:
         assert app.call_log[opened].endswith("NoAuto=True:openPool=4")
         assert "Quit:SaveChanges=0" in app.call_log
 
-    def test_a_project_that_refuses_the_macro_setting_is_still_read(self) -> None:
-        """It keeps its own Trust Center setting, which is the default."""
+    @pytest.mark.parametrize("how", ["raises", "ignores"])
+    def test_nothing_is_opened_unless_macros_are_off(self, how: str) -> None:
+        """Project then falls back to the Trust Center, which may allow all.
+
+        A ``Project_Open`` handler runs on open, so "read it anyway" is
+        running code from whoever sent the file.
+        """
 
         class Refuses(FakeMSProjectApp):
             def __setattr__(self, name: str, value: object) -> None:
                 if name == "AutomationSecurity" and value == 3:
-                    raise OSError("denied")
+                    if how == "raises":
+                        raise OSError("denied")
+                    return
                 super().__setattr__(name, value)
 
         app = Refuses(make_minimal_project())
-        with _parser_with(app) as parser:
-            assert len(_parse_with(parser, app._project).tasks) == 2
+        with _parser_with(app) as parser, pytest.raises(
+            MacroSecurityError, match="could not turn macros off"
+        ):
+            parser.parse("x.mpp")
+        assert not [entry for entry in app.call_log if entry.startswith("FileOpen")]
+        assert app.quit_called is True
 
     def test_nothing_is_closed_when_nothing_opened(self) -> None:
         """``FileClose`` would then close whatever else is active."""

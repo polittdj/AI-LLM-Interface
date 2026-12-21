@@ -115,15 +115,14 @@ class MppExtractor(DocumentExtractor):
         from app.parsers.exceptions import (
             COMUnavailableError,
             MPOpenError,
-            ProjectBusyError,
-            ProjectTimeoutError,
+            ReadRefusedError,
         )
 
         name = path.name
         try:
             return self._reader.read(path)
-        except (ProjectBusyError, ProjectTimeoutError) as exc:
-            # The two whose text is written for the analyst and is constant.
+        except ReadRefusedError as exc:
+            # The ones whose text is written for the analyst and is constant.
             raise ExtractorUnavailableError(f"{name} was not read. {exc}") from exc
         except COMUnavailableError as exc:
             raise ExtractorUnavailableError(

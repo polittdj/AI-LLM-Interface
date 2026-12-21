@@ -41,8 +41,11 @@ Errors are all `ParserError` subclasses so callers can catch broadly.
 | `UnsupportedVersionError` | File vintage pre-dates the supported COM surface |
 | `ProjectBusyError` | Microsoft Project is open, or another read holds it. The text is for the analyst |
 | `ProjectTimeoutError` | The deadline passed. The text is for the analyst |
+| `MacroSecurityError` | Project would not turn macros off, so the file was not opened. The text is for the analyst |
 
-All descend from `ParserError`.
+All descend from `ParserError`. The last three share `ReadRefusedError`,
+whose text a surface may show as it is; every other message may carry a
+path or file content.
 
 ## Design Contract
 

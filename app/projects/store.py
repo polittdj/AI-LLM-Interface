@@ -12,7 +12,7 @@ here for the same reason: the model consumes extracted text, so
 retaining the source buys nothing and creates a CUI file that outlives
 the operation. ``add_document`` accepts bytes, writes them to a private
 temporary file only long enough for an extractor to read them, and
-deletes that file in a ``finally`` so a failed extraction cannot leave
+deletes that file even when extraction fails, so a failure cannot leave
 a CUI document on disk.
 
 **Persistence is opt-in, and that is the point.**
@@ -55,10 +55,11 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
-from app.documents.base import DocumentSection
+from app.documents.base import DocumentSection, ExtractedDocument
 from app.documents.registry import extract_document
-from app.documents.scratch import discard, with_copy_warning
+from app.documents.scratch import read_and_discard
 from app.documents.zip_archive import ZipExtractor
+from app.knowledge.corpus import DEFAULT_MAX_CHUNK_CHARS
 
 _HEX_32_RE = re.compile(r"^[0-9a-f]{32}$")
 _FORBIDDEN_PATH_TOKENS = ("/", "\\", "..", "\x00")
@@ -187,32 +188,43 @@ class StoredDocument:
         }
 
 
-_RELABEL_EVERY_CHARS = 1000
-"""Most text between two mentions of the archive member it came from.
-
-Well under one retrieval passage (``DEFAULT_MAX_CHUNK_CHARS``), so a run
-of short paragraphs is named as surely as one long table.
-"""
-
-
 def _name_the_member(section: DocumentSection) -> str:
-    """A zip member's text, with the member named throughout.
+    """A zip member's text, with the member named in every passage of it.
 
     Labels are not stored, and an archive's label is the only thing that
-    says which member a passage came from. Retrieval cuts text at blank
-    lines, so naming the member once would leave every later passage of a
-    long section anonymous: two revisions of one schedule in one archive
-    would answer the same question with two dates and no way to tell
-    which was which.
+    says which member a passage came from: two revisions of one schedule
+    in one archive would otherwise answer the same question with two
+    dates and no way to tell which was which.
+
+    Retrieval cuts text at blank lines, and cuts a block longer than a
+    passage by length. So every block is named, and one that would be cut
+    is divided here first, between lines where it has them. Naming only
+    some blocks was tried twice and left a passage unnamed both times.
     """
-    blocks: list[str] = []
-    unnamed = _RELABEL_EVERY_CHARS
-    for block in section.text.split("\n\n"):
-        if unnamed + len(block) >= _RELABEL_EVERY_CHARS:
-            block, unnamed = f"[{section.label}]\n{block}", 0
-        unnamed += len(block)
-        blocks.append(block)
-    return "\n\n".join(blocks)
+    prefix = f"[{section.label}]\n"
+    # Two for the blank line the index adds when it measures a block.
+    room = max(DEFAULT_MAX_CHUNK_CHARS - len(prefix) - 2, 1)
+    return "\n\n".join(
+        prefix + piece
+        for block in section.text.split("\n\n")
+        if block.strip()
+        for piece in _pieces(block, room)
+    )
+
+
+def _pieces(block: str, room: int) -> Iterator[str]:
+    """``block`` in parts of at most ``room``, cut between lines if possible."""
+    part = ""
+    for line in block.split("\n"):
+        if part and len(part) + 1 + len(line) > room:
+            yield part
+            part = ""
+        part = f"{part}\n{line}" if part else line
+        while len(part) > room:
+            yield part[:room]
+            part = part[room:]
+    if part.strip():
+        yield part
 
 
 class ProjectStore:
@@ -331,8 +343,8 @@ class ProjectStore:
         """Extract ``payload`` and store the text. The bytes are not kept.
 
         They are written to a private temporary file only because the
-        extractors read from a path, and that file is removed in a
-        ``finally`` so a failed extraction cannot strand a CUI document
+        extractors read from a path, and that file is removed even
+        when extraction fails, so a failure cannot strand a CUI document
         on disk.
         """
         if self.get(project_id) is None:
@@ -341,14 +353,13 @@ class ProjectStore:
         suffix = pathlib.Path(safe_name).suffix
 
         handle, temp_path = tempfile.mkstemp(suffix=suffix)
-        try:
+
+        def read() -> ExtractedDocument:
             with os.fdopen(handle, "wb") as raw:
                 raw.write(payload)
-            extracted = extract_document(temp_path, display_name=safe_name)
-        finally:
-            deleted = discard(temp_path)
-        if not deleted:
-            extracted = with_copy_warning(extracted, safe_name)
+            return extract_document(temp_path, display_name=safe_name)
+
+        extracted = read_and_discard(temp_path, safe_name, read)
 
         archived = extracted.kind == ZipExtractor.kind
         text = "\n\n".join(

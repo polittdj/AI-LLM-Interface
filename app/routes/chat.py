@@ -43,9 +43,13 @@ from app.chat.conversation import (
     default_store,
     digest_bytes,
 )
-from app.documents.base import DocumentError, UnsupportedDocumentError
+from app.documents.base import (
+    DocumentError,
+    ExtractedDocument,
+    UnsupportedDocumentError,
+)
 from app.documents.registry import default_registry
-from app.documents.scratch import discard, with_copy_warning
+from app.documents.scratch import read_and_discard
 from app.export import (
     SUPPORTED_FORMATS,
     ConversationExport,
@@ -315,8 +319,8 @@ def clear_conversations() -> tuple[Response, int]:
 def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment, None]:
     """Write, extract, then delete. Returns the attachment.
 
-    The temporary file is removed in a ``finally`` so a failed
-    extraction cannot leave a CUI file behind on disk.
+    The temporary file is removed whether or not extraction works, so a
+    failed one cannot quietly leave a CUI file behind on disk.
     """
     payload = upload.read()
     # ``or "upload"`` twice: a part named "." or "/" is truthy but has an
@@ -326,13 +330,11 @@ def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment,
     scratch_dir.mkdir(parents=True, exist_ok=True)
     scratch = scratch_dir / f"{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
 
-    try:
+    def read() -> ExtractedDocument:
         scratch.write_bytes(payload)
-        document = default_registry().extract(scratch, display_name=filename)
-    finally:
-        deleted = discard(scratch)
-    if not deleted:
-        document = with_copy_warning(document, filename)
+        return default_registry().extract(scratch, display_name=filename)
+
+    document = read_and_discard(scratch, filename, read)
 
     return (
         Attachment(

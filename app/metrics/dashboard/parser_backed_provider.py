@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING
 
 from app.contracts.dashboard_metrics import DashboardMetrics
 from app.contracts.dashboard_series import DashboardSeries, ScheduleSnapshot
-from app.parsers.exceptions import ProjectBusyError, ProjectTimeoutError
+from app.parsers.exceptions import ReadRefusedError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -85,7 +85,7 @@ _MAX_PARSE_CACHE_ENTRIES = 64
 def _safe_error(exc: Exception) -> str:
     """Render an exception as a neutral, CUI-safe failure reason.
 
-    With the two exceptions named below, NEVER interpolates ``str(exc)``
+    Except for a :class:`ReadRefusedError`, NEVER interpolates ``str(exc)``
     or any filesystem path into the analyst-surfaced
     ``ScheduleSnapshot.error``: the COM parser is handed the absolute
     ``.mpp`` path, so its exception text — and a ``FileNotFoundError``'s —
@@ -94,7 +94,7 @@ def _safe_error(exc: Exception) -> str:
     (cui-compliance-constraints §§2a, 2b; CLAUDE.md §8).
     Full detail, if ever needed, is the parser's own local-only concern.
     """
-    if isinstance(exc, (ProjectBusyError, ProjectTimeoutError)):
+    if isinstance(exc, ReadRefusedError):
         # Fixed sentences written for the analyst: they say what to do,
         # and carry no path and no file content.
         return str(exc)
