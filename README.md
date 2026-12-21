@@ -33,8 +33,9 @@ python -m app.main        # http://127.0.0.1:5000
 ```
 
 `create_app()` refuses to start without `FLASK_SECRET_KEY` set. The
-launcher makes one for each run unless you have set your own; set one
-yourself if you start the app by hand. `FLASK_RUN_PORT` changes the port.
+launcher makes one for each run unless you have set your own; set your
+own if you start the app by hand. To use another port, pass `-Port` to
+the launcher or set `FLASK_RUN_PORT`.
 
 | Where | What |
 |---|---|
@@ -83,8 +84,9 @@ Readable as a chat attachment or a project document, today:
 | PowerPoint | `.pptx` | python-pptx |
 | Primavera P6 export | `.xer` | built-in parser |
 | Schedule XML | `.xml`, `.pmxml` | built-in parser |
+| Microsoft Project | `.mpp` | Microsoft Project itself, where it is installed |
 
-**Excel and PDF are the focus.** The other three work and are tested;
+**Excel and PDF are the focus.** The others work and are tested;
 they are simply not where the effort is going right now.
 
 **Scanned pages are read too.** A PDF page with no text layer — a
@@ -122,43 +124,35 @@ tells you what to do about it. For a corpus too large for any context
 window, the answer is a project workspace — store everything, retrieve
 what bears on the question — not a bigger prompt.
 
-### Not yet, and honestly labelled
+### Microsoft Project files
 
-**`.mpp` works only where Microsoft Project is installed, and is off
-until you switch it on.** See [below](#microsoft-project-files).
+`.mpp` is a closed format, so the tool reads it by driving the copy of
+Microsoft Project installed on your computer. There is no other reader:
+without Project the file is refused, with the suggestion to save it as
+XML. What to expect:
+
+- **Close Microsoft Project first.** The tool will not read a schedule
+  while Project is open, because finishing the read could close your
+  window. It says so and leaves your window alone.
+- **It reads, and does not recalculate.** Dates, slack and the critical
+  flag are Project's own. The model receives the task list with links,
+  baselines, constraints and resources by name, and a short list of
+  points to check that the tool counted.
+- **What it could not read is written at the top**: a missing status
+  date, a link into another project's file, a value it had to replace.
+  Notes, custom fields and costs are not read, and the text says that
+  too.
+- **A read stops after five minutes.** A file that asks a question when
+  it opens, such as one with a password, cannot be read.
+
+**Not yet run on a Windows machine.** The rules above are tested against
+a stand-in for Microsoft Project. The earlier version of this reader did
+read real files on the workstation, in May and June 2026.
+
+### Not yet, and honestly labelled
 
 `.docx`, `.txt`, `.md` and `.csv` are not readable at all yet. They are
 next.
-
----
-
-## Microsoft Project files
-
-An `.mpp` can be attached to a chat, added to a project workspace, or
-sent inside a zip, like any other document. Reading one takes Microsoft
-Project itself, so it needs all of these:
-
-- Windows, with Microsoft Project installed on the same computer.
-- `SCHEDULE_PARSER_ENABLED` set to `1` before the tool starts.
-- Microsoft Project **closed** while a file is being read. The tool
-  drives Project to read the file, and refuses rather than risk closing
-  a schedule you have open.
-
-Without those, the file is refused with instructions. The way round it
-is **File, Save As, XML Format (`*.xml`)** in Microsoft Project; the
-`.xml` file is read on any computer.
-
-What the model receives is a summary, a set of checks (negative slack,
-constraints, missing links, slips against baseline, and others), and one
-line per task. The text says what read the file and what that reader does
-not see. Dates, critical flags and slack are Microsoft Project's own
-results, not recalculated here.
-
-**How far this has been checked:** a critical path computed from this
-reader's output matched Microsoft Project on two real schedules in
-mid-2026 (`docs/BUILD-PLAN.md` §2.29 and §2.30). Attaching an `.mpp` in
-chat has not been run on a computer with Microsoft Project since it was
-built, so compare a few dates before relying on it.
 
 ---
 
@@ -249,8 +243,8 @@ pip install -r requirements.txt
 **Optional, for a local model:** install [Ollama](https://ollama.com)
 and start the daemon.
 
-**Optional, for `.mpp` files:** Microsoft Project on the same Windows
-computer. Nothing in the application needs Java.
+**Optional, for `.mpp` files:** Microsoft Project, installed on the same
+Windows computer. Nothing in the application needs Java.
 
 ---
 
@@ -258,10 +252,10 @@ computer. Nothing in the application needs Java.
 
 | Variable | Effect |
 |---|---|
-| `FLASK_SECRET_KEY` | **Required.** `create_app()` refuses to start without it. |
+| `FLASK_SECRET_KEY` | **Required.** `create_app()` refuses to start without it. The desktop launcher makes one per run when it is unset. |
+| `FLASK_RUN_PORT` | Port to listen on. 5000 when unset. The launcher sets it from `-Port`. |
 | `PROJECT_ROOT` | Where project workspaces are stored. |
-| `FLASK_RUN_PORT` | Port to bind, 5000 by default. The launcher sets it from `-Port`. |
-| `SCHEDULE_PARSER_ENABLED` | Read `.mpp` files through Microsoft Project, in chat, workspaces and the dashboard. Off by default; without it the dashboard shows sample data. |
+| `SCHEDULE_PARSER_ENABLED` | Opt in to the real `.mpp` parser on the dashboard. Off by default. |
 
 Model endpoints are configured in the settings drawer, not in
 environment variables. Keys are never read from the repository tree.
@@ -293,7 +287,7 @@ app/
   ai/           model backends, approved-gateway registry,
                 credential store, egress log
   chat/         conversations and the prompt budget
-  documents/    format extractors (xlsx, pdf, pptx, xer, schedule xml, mpp)
+  documents/    format extractors (xlsx, pdf, pptx, xer, schedule xml)
   knowledge/    BM25 index and corpus chunking
   projects/     project workspaces: storage and retrieval
   routes/       HTTP surface
@@ -302,7 +296,7 @@ app/
   web/          templates, CSS, JavaScript
 
   -- the `/` schedule dashboard --
-  parsers/      .mpp / .xer readers
+  parsers/      .mpp reader (drives Microsoft Project)
   models/       schedule data model
   metrics/      DCMA 14-point checks, one module per check
   engine/       CPM, comparator, driving path, manipulation scoring
@@ -332,8 +326,8 @@ Nearest first. None of this is committed to a date.
    question asking about "delay". The prompt says so when it happens
    rather than answering silently without the workspace, but a
    declaration is not the evidence you wanted.
-3. `.mpp` and richer `.xer` analysis from the chat and project surfaces,
-   rather than only the dashboard.
+3. Computed schedule metrics in the chat and project surfaces, rather
+   than only on the dashboard.
 4. Multi-version comparison and a retrieval-augmented reference layer.
 
 ---

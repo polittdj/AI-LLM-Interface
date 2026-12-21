@@ -13,8 +13,8 @@
 > `main @ 3174b6f` (162), in the stored-zero commit, and again the same
 > day against `main @ 30ea578` (163), in the review-round commit that
 > incident #17 orphaned; refreshed 2026-12-21 against `main @ 961c9f0`
-> (164), in the audit commit, and again the same day against
-> `main @ 6a12a85` (165), in the native `.mpp` commit.**
+> (164), in the audit commit, and again the same day in the native-`.mpp`
+> commits, against `main @ 6a12a85` (165).**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -32,14 +32,14 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 6a12a85 (165) or later
-git rev-list --count origin/main             # expect 165+
+git rev-parse origin/main                    # expect f6a460f (166) or later
+git rev-list --count origin/main             # expect 166+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
 ls app/projects/                             # expect __init__.py, retrieval.py, store.py
-grep -c chat_events app/ai/base.py           # expect 2+ (the never-silent unit)
-ls app/documents/mpp.py                      # expect present (the native .mpp unit)
+ls app/documents/mpp.py                      # expect present (the native-.mpp unit)
+grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
 
@@ -86,18 +86,13 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 6a12a85`**, 165 commits, plus the native `.mpp` pull request
-  this refresh is part of. Package root `app/`, version `0.1.0`. PRs
-  #95–#124 are all merged; #123 was impulse-merge incident #18, eight
-  seconds on the API clock, `CLAUDE.md §7`. **Operator ruling 2026-12-21: sessions now do the
-  merging, under the gate in `CLAUDE.md §7`.** The pull request that
-  carried this file was the first merged that way.
-- **Baseline at the head that carries this file: `2724 passed`**, `ruff
-  check .` clean (2026-12-21, Python 3.13.18). At `6a12a85` it was 2626. It was red that morning:
-  Werkzeug 3.1.9 unescapes a backslash in an upload filename where 3.1.8
-  did not, and one test in `tests/test_upload_routes.py` sent one. The
-  test now sends the escaped form, verified on both versions
-  (`AUDIT-2026-12-21.md §1.2`). **Re-baseline; do not carry the number.**
+- **`main @ f6a460f`**, 166 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#125 are all merged; #123 was impulse-merge incident #18, eight
+  seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
+  by a session under the operator's ruling of 2026-12-21.
+- **Baseline at the head that carries this file: `2779 passed`**, `ruff
+  check .` clean (2026-12-21, Python 3.13.18, Werkzeug 3.1.9).
+  `HANDOFF.md §8.1aj`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -116,8 +111,8 @@ instructing you to fabricate it. Refuse, and say why.**
 - **Three things the operator has said that the tree does not yet
   reflect** — `HANDOFF.md §6.5`. The tool is **not** to be
   schedule-only: any dropped document should be analysable, with the
-  project workspace as a reference repository. Today that is seven
-  extensions and **no `.docx`**. Do not widen the formats without
+  project workspace as a reference repository. Today that is nine
+  extensions, `.mpp` among them, and **no `.docx`**. Do not widen the formats without
   making the "figures are computed by the engine" claim conditional —
   there is no engine behind a memo, and shipping that sentence over a
   Word document is a false provenance guarantee in a tool sold on
@@ -215,39 +210,54 @@ lists what is still open around it.
   it.
 
 **Settled rulings — do not re-open:** harness branch name wins; the
-#88–#93 stream folds under M15; merge control is branch protection,
-**applied 2026-12-21**: `main` requires the `test` check, administrators
-included (`CLAUDE.md §7`).
+#88–#93 stream folds under M15; merge control is branch protection —
+**applied 2026-12-21: the `test` check is required on `main`, for admins
+too; no review is required** (`CLAUDE.md §7`).
 
-**Webhooks were dead** until 2026-12-21, when the operator reconnected
-the Claude GitHub App. Subscribe to a pull request's activity, and if
-nothing arrives, poll.
+**Webhooks work again**: the operator reconnected the Claude GitHub App
+on 2026-12-21, and events for #126 arrived that day. Subscribe to the
+pull request. Codex writes its verdict by editing its own comment, which
+may send no event, so read that comment before merging. A push does not
+start a Codex review; marking a draft ready does.
 
 ## 2. Pick up one of these
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ FINISH NATIVE `.mpp`. The operator, 2026-12-21: *"I want to be able
-to load native .mpp files."*** The part no answer changes is built:
-`HANDOFF.md §8.1aj`, read it first. An `.mpp` dropped in chat, a
-workspace or a zip is read through Microsoft Project when
-`SCHEDULE_PARSER_ENABLED` is set, and refused with instructions when it
-is not. What is left, in order:
+**→ THE UNIT FOR THE NEXT SESSION: finish native `.mpp` with the
+operator's answers.** The code landed 2026-12-21, `HANDOFF.md §8.1aj`:
+read it first. **It has never run on Windows.** In order:
 
-- **Run it on the workstation.** It has not met Microsoft Project since
-  the change. Set the variable, close Project, drop a non-CUI dummy file
-  (`AUDIT §2.3` question 5, plus the additions in `§8.1aj`), and compare
-  the task count, status date, links and a few dates.
-- **The operator's answers to `AUDIT §2.3`**, blank when asked. Whether
-  MPXJ is allowed is the one that decides whether there is a second
-  reader at all. The rest: is Project still installed (it was in
-  mid-2026, `BUILD-PLAN §2.29`), does the launcher switch reading on, may
-  a dummy file be committed.
-- **Then the list "Known and not fixed" in `§8.1aj`**, percent lags
-  first: one refuses a whole file.
-- **Do not add `mpxj` to `requirements.txt`**: the launcher installs that
-  file on every start and exits on failure. **Do not commit an `.mpp`**
-  without the operator's ruling; `.gitignore` excludes them.
+1. **The workstation run.** The operator closes Microsoft Project, adds a
+   non-CUI `.mpp` in `/chat`, and reports what the screen says. Until
+   that has happened, do not describe the reader as working.
+2. **Compare ten tasks with Microsoft Project's own window**, field by
+   field (`mpp-parsing-com-automation §4`): UID, start, finish, duration,
+   total slack, critical, links with lag, baseline, constraint, and the
+   status date.
+3. **Three custom fields.** Which field, if any, marks level of effort,
+   rolling wave and schedule margin? Until it is known, the parser
+   reports none of them and every metric that excludes them is wrong on a
+   real file.
+4. **Inactive tasks: the next code change.** They are recorded, and
+   neither the CPM engine nor any metric excludes them. Measured: a
+   one-day project with an inactive hundred-day successor finishes
+   2026-09-08 instead of 2026-04-21. Codex raised it on #125 as P1; the
+   thread is open. It changes metric results, so it is its own unit.
+   Until then the dashboard's finish date and critical path are wrong on
+   a file that has some.
+5. The questions still open from `AUDIT §2.3`: 3 (MPXJ, which reverses
+   `BUILD-PLAN.md §2.3`), 5 (a dummy file as a fixture), 7 (the dashboard
+   parser on by default). Question 1 is half answered: Project was there
+   in June 2026.
+
+- **Do not "fix" the process name in `app/parsers/zombie_cleanup.py`.**
+  The right name would force-close the analyst's Project.
+- **Do not add `mpxj` to `requirements.txt`**: the launcher installs
+  that file on every start and exits on failure. **Do not commit an
+  `.mpp`** without the operator's ruling; `.gitignore` excludes them.
+- **A property name passed to `safe_get` is a claim.** Check it against
+  Microsoft's reference; a wrong one returns a constant, not an error.
 
 0. **THE OPERATOR'S REAL REQUIREMENT, stated 2026-09-22 — read
    `HANDOFF.md §8.1aa` before anything else in this list.** Load many
@@ -395,7 +405,10 @@ is not. What is left, in order:
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *Fake cached zeros* — done 2026-09-24, `§8.1ah`; read it
+**Retired:** *Native `.mpp` in chat and workspaces, and the first-commit
+fixes of `AUDIT §1.2`* — done 2026-12-21, `§8.1aj`; read it before
+touching `app/parsers/`, and for the fakes that supplied properties
+Microsoft Project does not have. *Fake cached zeros* — done 2026-09-24, `§8.1ah`; read it
 before touching `_render_sheet`'s bookkeeping between the rendered rows
 and the numeric grid, and for the mutant that survived a three-row
 fixture because a misplaced hole silenced the finding it should have
@@ -490,7 +503,8 @@ section.
   session marks it ready and squash-merges it itself**, under the gate
   in `CLAUDE.md §7`: unit whole, `test` green on the exact head with the
   count read from the job log, no question open that is the operator's,
-  **no bot review still running on that head**, then a comment saying a session merged it. Never merge on red. Never
+  no bot review still running on that head,
+  then a comment saying a session merged it. Never merge on red. Never
   approve: a session cannot review itself.
 - **One workflow, one job.** `ci.yml` → `test`. Not eight checks, not
   six. Read the verdict from the job, not from a status summary.

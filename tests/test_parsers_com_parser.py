@@ -37,6 +37,7 @@ from app.parsers.com_parser import MPProjectParser, parse_mpp
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
+    MacroSecurityError,
     MPOpenError,
 )
 from tests.fixtures import (
@@ -145,7 +146,7 @@ class TestCorruptSchedule:
 
         app = FakeMSProjectApp()
         # Force ActiveProject to remain None after FileOpen.
-        app.FileOpen = lambda path, ReadOnly=False: None  # type: ignore[method-assign]
+        app.FileOpen = lambda path, **_: True  # type: ignore[method-assign]
         with _parser_with(app) as parser, pytest.raises(CorruptScheduleError):
             parser.parse(mpp)
 
@@ -431,9 +432,8 @@ class TestTaskFlags:
         with _parser_with(app) as parser:
             schedule = _parse_with(parser, project)
         assert len(schedule.tasks) == 1
-        # The model doesn't currently carry is_active; verify the
-        # task was still parsed rather than dropped.
         assert schedule.tasks[0].unique_id == 1
+        assert schedule.tasks[0].is_active is False
 
 
 # ---------------------------------------------------------------------------
@@ -647,7 +647,7 @@ class TestCalendarHoursPerDayPropagation:
             unique_id=1,
             task_id=1,
             name="elapsed-task",
-            calendar_name="Elapsed",
+            calendar="Elapsed",
         )
         project = FakeProject(
             tasks=[t],
@@ -659,7 +659,7 @@ class TestCalendarHoursPerDayPropagation:
         assert schedule.tasks[0].calendar_hours_per_day == 24.0
 
     def test_parser_task_calendar_com_object_resolves(self) -> None:
-        """COM surface of Calendar is an object with a Name property."""
+        """An object with a Name is accepted as well as the documented string."""
         elapsed = FakeCalendar(name="Elapsed", hours_per_day=24.0)
         standard = FakeCalendar(name="Standard", hours_per_day=8.0)
         t = FakeTask(
@@ -686,7 +686,7 @@ class TestCalendarHoursPerDayPropagation:
             unique_id=1,
             task_id=1,
             name="orphan-calendar",
-            calendar_name="NotInProject",
+            calendar="NotInProject",
         )
         project = FakeProject(tasks=[t], calendars=[standard])
         app = FakeMSProjectApp(project)
@@ -694,9 +694,11 @@ class TestCalendarHoursPerDayPropagation:
             with _parser_with(app) as parser:
                 schedule = _parse_with(parser, project)
         assert schedule.tasks[0].calendar_hours_per_day is None
-        assert any(
-            "NotInProject" in rec.getMessage() for rec in caplog.records
-        )
+        messages = [rec.getMessage() for rec in caplog.records]
+        assert any("UniqueID=1" in text for text in messages)
+        # The calendar's name is file content (cui-compliance §2d).
+        assert not any("NotInProject" in text for text in messages)
+        assert any("NotInProject" in note for note in schedule.reader_notes)
 
 
 # ---------------------------------------------------------------------------
@@ -929,183 +931,288 @@ class TestRareBranches:
 
 
 # ---------------------------------------------------------------------------
-# Property names that exist, and files that did not open (2026-12-21)
+# What the parser asks Microsoft Project for, against what Project has
 # ---------------------------------------------------------------------------
 
 
-class TestDocumentedNames:
-    """Each value here used to be a default that no file could change."""
+class TestDocumentedProperties:
+    """``safe_get`` turns a property that does not exist into a default.
 
-    def _schedule(self, project):
-        with _parser_with(FakeMSProjectApp(project)) as parser:
-            return _parse_with(parser, project)
+    So a wrong name is not an error; it is the same plausible constant for
+    every file. The parser read ``MinutesPerWeek``, ``DefaultCalendarName``
+    and ``Calendars`` from a ``Project`` that has none of them, and the
+    fakes supplied all three.
+    """
 
-    def test_the_default_calendar_is_the_projects_own(self) -> None:
-        project = FakeProject(default_calendar_name="Ten Hour Days")
-        schedule = self._schedule(project)
-        assert schedule.default_calendar_name == "Ten Hour Days"
-        assert [c.name for c in schedule.calendars] == ["Ten Hour Days"]
-
-    def test_every_base_calendar_is_listed(self) -> None:
+    def test_the_week_and_the_calendar_are_the_files_own(self) -> None:
         project = FakeProject(
-            calendars=[FakeCalendar(name="Standard"), FakeCalendar(name="Night Shift")]
+            tasks=[FakeTask(unique_id=1, task_id=1)],
+            calendars=[FakeCalendar(name="Standard"), FakeCalendar(name="Four Tens")],
+            hours_per_day=10.0,
+            hours_per_week=60.0,
+            default_calendar_name="Four Tens",
         )
-        names = [c.name for c in self._schedule(project).calendars]
-        assert names == ["Standard", "Night Shift"]
-
-    def test_a_week_of_lag_uses_the_projects_week(self) -> None:
-        """8-hour days, 48-hour week: one week is 2880 minutes, not 2400."""
-        project = make_minimal_project()
-        project.HoursPerWeek = 48.0
-        project.Tasks[1].Predecessors = "1FS+1 wk"
-        assert self._schedule(project).relations[0].lag_minutes == 2880
-
-    @pytest.mark.parametrize("hours_per_week", [60.0, 168.0])
-    def test_a_week_longer_than_seven_of_its_days_still_reads(self, hours_per_week) -> None:
-        """The two settings are independent: 168 hours a week at 8 a day."""
-        project = make_minimal_project()
-        project.HoursPerWeek = hours_per_week
-        calendar = self._schedule(project).calendars[0]
-        assert calendar.working_days_per_week == 7
-
-    def test_the_word_none_is_not_a_calendar(self, caplog) -> None:
-        project = make_minimal_project()
-        project.Tasks[0].Calendar = "None"
-        schedule = self._schedule(project)
-        assert schedule.tasks[0].calendar_hours_per_day is None
-        assert "did not resolve" not in caplog.text
-
-    def test_an_inactive_task_is_marked(self) -> None:
-        project = make_minimal_project()
-        project.Tasks[1].Active = False
-        assert [t.is_active for t in self._schedule(project).tasks] == [True, False]
-        # A version without the property has no inactive tasks.
-        del project.Tasks[1].Active
-        assert self._schedule(project).tasks[1].is_active is True
-
-    def test_zero_units_stay_zero(self) -> None:
-        project = make_minimal_project()
-        project.Resources = [FakeResource(unique_id=5, max_units=0.0)]
-        project.Tasks[0].Assignments = [
-            FakeAssignment(resource_unique_id=5, task_unique_id=10, units=0.0)
-        ]
-        schedule = self._schedule(project)
-        assert schedule.resources[0].max_units == 0.0
-        assert schedule.assignments[0].units == 0.0
-
-
-class TestTheRightFileIsRead:
-    def test_macros_are_disabled_before_the_file_opens(self, tmp_path) -> None:
-        app = FakeMSProjectApp()
-        at_open: list[object] = []
-        original = app.FileOpen
-
-        def file_open(path, ReadOnly=False):
-            at_open.append(getattr(app, "AutomationSecurity", None))
-            return original(path, ReadOnly=ReadOnly)
-
-        app.FileOpen = file_open  # type: ignore[method-assign]
-        with _parser_with(app) as parser:
-            parser.parse(tmp_path / "x.mpp")
-        assert at_open == [3]
-
-    def test_a_false_return_is_a_failure_to_open(self, tmp_path) -> None:
-        app = FakeMSProjectApp()
-        app.ActiveProject = make_minimal_project()
-        app.FileOpen = lambda path, ReadOnly=False: False  # type: ignore[method-assign]
-        with _parser_with(app) as parser, pytest.raises(MPOpenError):
-            parser.parse(tmp_path / "x.mpp")
-        assert not app.closed
-
-    def test_another_active_project_is_neither_read_nor_closed(self, tmp_path) -> None:
-        project = make_minimal_project()
-        project.FullName = r"C:\Work\somebody else.mpp"
-        app = FakeMSProjectApp(project)
-        with _parser_with(app) as parser, pytest.raises(
-            CorruptScheduleError, match="not the file"
-        ) as excinfo:
-            parser.parse(tmp_path / "x.mpp")
-        assert "somebody else" not in str(excinfo.value)
-        assert not app.closed
-
-    def test_the_same_file_under_another_spelling_is_accepted(self, tmp_path) -> None:
-        project = make_minimal_project()
-        project.FullName = r"C:\Users\LONGNA~1\X.MPP"
         with _parser_with(FakeMSProjectApp(project)) as parser:
-            assert len(parser.parse(tmp_path / "x.mpp").tasks) == 2
+            schedule = _parse_with(parser, project)
+        assert schedule.default_calendar_name == "Four Tens"
+        assert [c.name for c in schedule.calendars] == ["Standard", "Four Tens"]
+        assert schedule.calendars[0].minutes_per_week == 3600
+        assert schedule.calendars[0].working_days_per_week == 6
 
-    def test_a_schedule_opened_meanwhile_is_not_closed_or_quit(self, tmp_path) -> None:
-        """It joined this instance while the file was being read."""
-        project = make_minimal_project()
+    def test_a_lag_in_weeks_uses_the_files_own_week(self) -> None:
+        """``MinutesPerWeek`` defaulted to 2400, a four-day week at 10 h."""
+        project = FakeProject(
+            tasks=[
+                FakeTask(unique_id=1, task_id=1),
+                FakeTask(unique_id=2, task_id=2, predecessors="1FS+1 wk"),
+            ],
+            hours_per_day=10.0,
+            hours_per_week=50.0,
+        )
+        with _parser_with(FakeMSProjectApp(project)) as parser:
+            schedule = _parse_with(parser, project)
+        assert schedule.relations[0].lag_minutes == 5 * 10 * 60
+
+    @pytest.mark.parametrize("week", [60.0, 84.0, 168.0])
+    def test_a_long_week_at_eight_hours_a_day_is_read(self, week: float) -> None:
+        """Seven and a half days is not a reason to refuse the file."""
+        project = FakeProject(tasks=[FakeTask(unique_id=1, task_id=1)], hours_per_week=week)
+        with _parser_with(FakeMSProjectApp(project)) as parser:
+            schedule = _parse_with(parser, project)
+        assert schedule.calendars[0].working_days_per_week == 7
+        assert schedule.calendars[0].minutes_per_week == week * 60
+
+    def test_the_text_none_is_not_a_calendar(self, caplog) -> None:
+        """``Task.Calendar`` is the string ``"None"`` when there is none."""
+        project = FakeProject(tasks=[FakeTask(unique_id=1, task_id=1, calendar="None")])
+        with caplog.at_level("WARNING", logger="app.parsers.com_parser"):
+            with _parser_with(FakeMSProjectApp(project)) as parser:
+                schedule = _parse_with(parser, project)
+        assert schedule.reader_notes == []
+        assert caplog.records == []
+
+
+class TestReaderNotes:
+    def _tolerant(self, project: FakeProject, **kwargs: Any):
         app = FakeMSProjectApp(project)
-        theirs = FakeProject()
-        theirs.FullName = r"C:\Work\analyst.mpp"
-        theirs.Path = r"C:\Work"
-        with _parser_with(app) as parser:
-            extract = parser._extract_schedule
-
-            def extract_then_switch(active):
-                schedule = extract(active)
-                app.ActiveProject = theirs
-                app.Projects = [project, theirs]
-                return schedule
-
-            parser._extract_schedule = extract_then_switch  # type: ignore[method-assign]
-            assert parser.parse(tmp_path / "x.mpp").tasks
-        assert not app.closed
-        assert not app.quit_called
-        assert app.Visible is True
-        assert app.DisplayAlerts is True
-
-    @pytest.mark.parametrize(
-        ("path", "saved", "quits"),
-        [("", True, True), ("", False, False), (r"C:\Work", True, False)],
-    )
-    def test_only_a_blank_untouched_project_is_quit_over(
-        self, tmp_path, path, saved, quits
-    ) -> None:
-        other = FakeProject()
-        other.FullName, other.Path, other.Saved = "Project1", path, saved
-        app = FakeMSProjectApp()
-        app.Projects = [other]
-        with _parser_with(app) as parser:
-            parser.parse(tmp_path / "x.mpp")
-        assert app.quit_called is quits
-
-    def test_two_files_with_one_parser_check_and_start_once(self, tmp_path) -> None:
-        app = FakeMSProjectApp()
-        starts: list[str] = []
-
-        def dispatch(prog_id):
-            starts.append(prog_id)
-            return app
-
-        checks: list[None] = []
         with MPProjectParser(
-            dispatch=dispatch,
+            dispatch=_dispatch_factory(app),
             co_initialize=lambda: None,
             co_uninitialize=lambda: None,
-            sweep=lambda: checks.append(None),
+            **kwargs,
         ) as parser:
-            parser.parse(tmp_path / "a.mpp")
-            parser.parse(tmp_path / "b.mpp")
-        assert (len(starts), len(checks)) == (1, 1)
+            return _parse_with(parser, project)
 
-    @pytest.mark.parametrize("blank", ["", None])
-    def test_a_resource_without_a_number_for_units_still_reads(self, blank) -> None:
-        project = make_minimal_project()
-        project.Resources = [
-            FakeResource(unique_id=5, resource_type=1, max_units=blank)
+    @pytest.mark.parametrize(
+        "link", ["C:\\other\\master.mpp\\12", "1FS+50%", "99", "2"]
+    )
+    def test_an_unreadable_link_costs_one_link_only_when_asked(self, link: str) -> None:
+        """Another project's file, a percent lag, a missing row, itself."""
+        project = FakeProject(
+            tasks=[
+                FakeTask(unique_id=10, task_id=1),
+                FakeTask(unique_id=20, task_id=2, predecessors=f"1,{link}"),
+            ]
+        )
+        with pytest.raises(CorruptScheduleError):
+            self._tolerant(project)
+
+        schedule = self._tolerant(project, strict_links=False)
+        assert [r.predecessor_unique_id for r in schedule.relations] == [10]
+        assert len(schedule.reader_notes) == 1
+        assert schedule.reader_notes[0].startswith("UID 20 has a predecessor link")
+        assert "by row ID and not by UID" in schedule.reader_notes[0]
+        assert schedule.reader_notes[0].endswith(link)
+        assert schedule.tasks_with_unread_links == [20]
+
+    def test_a_substituted_zero_and_a_dropped_constraint_are_recorded(self) -> None:
+        slackless = FakeTask(unique_id=7, task_id=1)
+        del slackless.TotalSlack
+        undated = FakeTask(unique_id=8, task_id=2, constraint_type=2)
+        schedule = self._tolerant(FakeProject(tasks=[slackless, undated]))
+        notes = " / ".join(schedule.reader_notes)
+        assert "TotalSlack could not be read and is shown as blank or zero" in notes
+        assert "for 1 task(s): UID 7" in notes
+        assert "must start on had no readable date" in notes
+        assert "UID 8" in notes
+
+    @pytest.mark.parametrize(
+        "prop",
+        ["Predecessors", "Critical", "PercentComplete", "ConstraintType", "BaselineStart"],
+    )
+    def test_a_field_project_refuses_to_give_is_not_stated_as_empty(self, prop: str) -> None:
+        """``0 % complete`` and ``no predecessor`` are claims about the file."""
+        task = FakeTask(unique_id=5, task_id=1)
+        delattr(task, prop)
+        schedule = self._tolerant(FakeProject(tasks=[task]), strict_links=False)
+        assert schedule.reader_notes == [
+            f"{prop} could not be read and is shown as blank or zero, for 1 task(s): UID 5"
         ]
-        with _parser_with(FakeMSProjectApp(project)) as parser:
-            assert _parse_with(parser, project).resources[0].max_units == 1.0
 
-    def test_a_version_without_the_macro_setting_still_reads(self, tmp_path) -> None:
-        class _Old(FakeMSProjectApp):
-            def __setattr__(self, name, value):
-                if name == "AutomationSecurity":
-                    raise OSError("no such property")
+    def test_a_predecessor_list_that_cannot_be_read_is_not_an_empty_one(self) -> None:
+        """The dashboard would compute a critical path with the links missing."""
+        task = FakeTask(unique_id=20, task_id=2, predecessors="1")
+        del task.Predecessors
+        project = FakeProject(tasks=[FakeTask(unique_id=10, task_id=1), task])
+        with pytest.raises(CorruptScheduleError, match="predecessor list of UniqueID=20"):
+            self._tolerant(project)
+        schedule = self._tolerant(project, strict_links=False)
+        assert schedule.tasks_with_unread_links == [20]
+        assert schedule.relations == []
+
+    @pytest.mark.parametrize("empty", [None, "", " "])
+    def test_a_predecessor_list_that_is_empty_is_still_read_as_one(self, empty) -> None:
+        project = FakeProject(tasks=[FakeTask(unique_id=10, task_id=1, predecessors=empty)])
+        schedule = self._tolerant(project)
+        assert schedule.tasks_with_unread_links == []
+        assert schedule.reader_notes == []
+
+    def test_an_ordinary_task_leaves_no_notes(self) -> None:
+        assert self._tolerant(make_minimal_project()).reader_notes == []
+
+    def test_a_note_about_many_tasks_is_cut_into_notes_that_say_what_they_are(self) -> None:
+        tasks = [FakeTask(unique_id=i, task_id=i, calendar="Nights") for i in range(1, 1001)]
+        notes = self._tolerant(FakeProject(tasks=tasks)).reader_notes
+        assert len(notes) == 3
+        assert all("Task calendar 'Nights' was not read" in note for note in notes)
+        assert "1000 task(s), 401 to 800 of them here: UID 401, " in notes[1]
+
+    def test_a_placeholder_for_another_projects_task_is_noted(self) -> None:
+        task = FakeTask(unique_id=50, task_id=1)
+        task.ExternalTask = True
+        notes = self._tolerant(FakeProject(tasks=[task])).reader_notes
+        assert "another project's file" in notes[0]
+        assert notes[0].endswith("UID 50")
+
+    def test_a_row_that_raises_is_counted(self) -> None:
+        class Rows:
+            Count = 2
+
+            def Item(self, i: int) -> FakeTask:
+                if i == 2:
+                    raise OSError("RPC")
+                return FakeTask(unique_id=1, task_id=1)
+
+        project = FakeProject()
+        project.Tasks = Rows()
+        schedule = self._tolerant(project)
+        assert len(schedule.tasks) == 1
+        assert schedule.reader_notes[0].startswith("1 row(s) of the task table")
+
+    def test_notes_do_not_carry_over_to_the_next_file(self) -> None:
+        bad = FakeProject(tasks=[FakeTask(unique_id=8, task_id=1, constraint_type=2)])
+        app = FakeMSProjectApp(bad)
+        with _parser_with(app) as parser:
+            assert _parse_with(parser, bad).reader_notes
+            app._project = FakeProject(tasks=[FakeTask(unique_id=1, task_id=1)])
+            assert _parse_with(parser, app._project).reader_notes == []
+
+
+class TestUnattendedOpen:
+    def test_macros_are_off_and_no_question_is_invited(self) -> None:
+        """A schedule under review came from someone else."""
+        app = FakeMSProjectApp(make_minimal_project())
+        with _parser_with(app) as parser:
+            _parse_with(parser, app._project)
+        opened = next(i for i, s in enumerate(app.call_log) if s.startswith("FileOpen:"))
+        assert app.call_log.index("set:AutomationSecurity=3") < opened
+        assert app.call_log[opened].endswith("NoAuto=True:openPool=4")
+        assert "Quit:SaveChanges=0" in app.call_log
+
+    @pytest.mark.parametrize("how", ["raises", "ignores"])
+    def test_nothing_is_opened_unless_macros_are_off(self, how: str) -> None:
+        """Project then falls back to the Trust Center, which may allow all.
+
+        A ``Project_Open`` handler runs on open, so "read it anyway" is
+        running code from whoever sent the file.
+        """
+
+        class Refuses(FakeMSProjectApp):
+            def __setattr__(self, name: str, value: object) -> None:
+                if name == "AutomationSecurity" and value == 3:
+                    if how == "raises":
+                        raise OSError("denied")
+                    return
                 super().__setattr__(name, value)
 
-        with _parser_with(_Old()) as parser:
-            assert parser.parse(tmp_path / "x.mpp") is not None
+        app = Refuses(make_minimal_project())
+        with _parser_with(app) as parser, pytest.raises(
+            MacroSecurityError, match="could not turn macros off"
+        ):
+            parser.parse("x.mpp")
+        assert not [entry for entry in app.call_log if entry.startswith("FileOpen")]
+        assert app.quit_called is True
+
+    def test_nothing_is_closed_when_nothing_opened(self) -> None:
+        """``FileClose`` would then close whatever else is active."""
+        app = FakeMSProjectApp(file_open_should_raise=OSError("locked"))
+        with _parser_with(app) as parser, pytest.raises(MPOpenError):
+            parser.parse("x.mpp")
+        assert app.closed is False
+
+    def test_an_open_that_reports_false_is_not_read_past(self, tmp_path) -> None:
+        """The active project would then be some other schedule."""
+        mpp = tmp_path / "x.mpp"
+        mpp.write_bytes(b"")
+        app = FakeMSProjectApp()
+        app.ActiveProject = make_minimal_project()
+        app.FileOpen = lambda path, **_: False  # type: ignore[method-assign]
+        with _parser_with(app) as parser, pytest.raises(MPOpenError):
+            parser.parse(mpp)
+
+    def test_an_instance_the_analyst_took_over_is_not_quit(self) -> None:
+        app = FakeMSProjectApp(make_minimal_project(), user_control=True)
+        with _parser_with(app) as parser:
+            _parse_with(parser, app._project)
+        assert app.quit_called is False
+
+    def test_an_owner_that_cannot_be_read_is_not_quit_either(self) -> None:
+        app = FakeMSProjectApp(make_minimal_project())
+        del app.UserControl
+        with _parser_with(app) as parser:
+            _parse_with(parser, app._project)
+        assert app.quit_called is False
+        assert app.closed is False
+
+    def test_a_file_the_analyst_opens_during_the_read_is_not_closed(self, tmp_path) -> None:
+        """``FileClose`` closes the *active* project and discards changes."""
+        mpp = tmp_path / "ours.mpp"
+        mpp.write_bytes(b"")
+        theirs = make_minimal_project()
+        theirs.FullName = r"C:\Work\Theirs.mpp"
+        ours = make_minimal_project()
+        ours.FullName = str(mpp)
+        app = FakeMSProjectApp(ours)
+
+        class Interrupted:
+            Count = 1
+
+            def Item(self, _i: int) -> FakeTask:
+                app.ActiveProject = theirs
+                return FakeTask(unique_id=1, task_id=1)
+
+        ours.Tasks = Interrupted()
+        with _parser_with(app) as parser:
+            parser.parse(mpp)
+        assert app.closed is False
+        assert app.quit_called is False
+
+    def test_another_file_being_active_is_not_read_as_this_one(self, tmp_path) -> None:
+        mpp = tmp_path / "ours.mpp"
+        mpp.write_bytes(b"")
+        theirs = make_minimal_project()
+        theirs.FullName = r"C:\Work\Theirs.mpp"
+        with _parser_with(FakeMSProjectApp(theirs)) as parser, pytest.raises(MPOpenError):
+            parser.parse(mpp)
+
+    @pytest.mark.parametrize("full_name", ["{dir}/ours.mpp", "ours", r"C:\SHORT~1\OURS.MPP"])
+    def test_the_same_file_under_another_spelling_is_ours(self, tmp_path, full_name) -> None:
+        mpp = tmp_path / "ours.mpp"
+        mpp.write_bytes(b"")
+        project = make_minimal_project()
+        project.FullName = full_name.format(dir=tmp_path)
+        app = FakeMSProjectApp(project)
+        with _parser_with(app) as parser:
+            parser.parse(mpp)
+        assert app.closed is True
+        assert app.quit_called is True

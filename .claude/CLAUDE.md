@@ -104,17 +104,16 @@ not modify them.
   head** — marking a pull request ready starts one, so wait for its
   verdict and deal with anything real in it first (added on the
   operator's instruction, 2026-12-21, after #124 merged 2 minutes 7
-  seconds before Codex finished with it); (5) squash merge, then one comment on
-  the pull request saying a session merged it under this ruling — **the
+  seconds before Codex finished with it); (5) squash merge, then one
+  comment on the pull request saying a session merged it under this ruling — **the
   API records the operator's account as the merger either way**, so
   that comment is the only trail. Never merge on red, never bypass a
   protection, never approve. **A session merging its own work is not
-  review.** The remedy the 2026-09-21 ruling prescribed was applied the
-  same day in the form that fits this ruling: `main` requires the
+  review.** The remedy the 2026-09-21 ruling prescribed was applied on
+  2026-12-21 in the form that fits this ruling: `main` requires the
   `test` check, for administrators too, so clause (2) is GitHub's rule
   and not a session's promise. An approving review is not required; it
-  would leave nobody able to merge. See the last status measurement
-  below.
+  would leave nobody able to merge.
 - **Eighteen impulse-merge incidents are recorded.** The first six:
   Sessions 2, 6, 17/18,
   two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and merged at
@@ -387,16 +386,13 @@ not modify them.
   `main @ 961c9f0` (164 commits) is `"protected": false`** (same
   endpoint). Fourteen incidents, #5 through #18, now post-date the
   ruling. Nothing was pushed to `main` in the 88 days between.
-- **Measured 2026-12-21T21:58:21Z: `main @ 6a12a85` (165 commits) is
-  `"protected": true`** (same endpoint, and `/protection`). The operator
-  created the rule after #124. It requires the `test` check from GitHub
-  Actions, applies to administrators (`enforce_admins` on), and refuses
-  force pushes and deletion. It does not require a pull request review,
-  nor a branch that is up to date with `main`. **The control exists now,
-  so the entries above are history.** GitHub's settings page says the
-  operator's Free plan enforces such a rule on public repositories only
-  (operator-reported, not checked here), so making this repository
-  private would switch it off.
+- **Measured 2026-12-21T22:05:31Z: `main @ 6a12a85` (165 commits) is
+  `"protected": true`**, for the first time. The API reports the `test`
+  check required, administrators bound by it, force pushes refused, and
+  no review required. Red can no longer be merged; unreviewed still can.
+  GitHub's settings page says the operator's Free plan enforces such a
+  rule on public repositories only (operator-reported, not checked here),
+  so making this repository private would switch it off.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author

@@ -20,15 +20,15 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 6a12a85
-git rev-list --count origin/main          # expect: 165
+git rev-parse origin/main                 # expect: f6a460f
+git rev-list --count origin/main          # expect: 166
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
 ls app/reconcile/                         # expect: engine, model, products, totals, tolerance
 ls app/documents/xlsx_cache.py            # expect: present; absent means the cached-blank commit has not merged
-ls app/documents/mpp.py                   # expect: present; absent means the native .mpp commit has not merged
 ls tests/test_xlsx_unreliable_zero.py     # expect: present; absent means the stored-zero commit has not merged
+ls app/documents/mpp.py                   # expect: present; absent means the native-.mpp commits have not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -4308,130 +4308,193 @@ environments under the scratchpad. Nothing was installed system-wide and
 nothing was written to the repository except a git-ignored `.coverage`
 file, since removed. A fresh container has none of it.
 
-### 8.1aj Session of 2026-12-21, second — `.mpp` reaches chat and workspaces
+### 8.1aj Session of 2026-12-21 — native .mpp in chat, and a parser that asked for properties nobody has
 
-Head on arrival: `main @ 6a12a85` (165 commits), one ordinary commit
-past what `§0` expected. Branch `claude/youthful-galileo-15rrv5`
-(harness-designated, `CLAUDE.md §3`). The operator's prompt carried the
-seven questions of `AUDIT §2.3` **with every answer blank**, so this is
-step 3 of the plan there, the part no answer changes, plus the
-first-commit fixes. **MPXJ is untouched and still needs a ruling.**
+Head on arrival: `main @ 961c9f0` (164 commits). The operator attached
+the audit commit as a patch, because at that moment it was not on GitHub.
+**The audit session was still running**: it opened #124, added the
+Werkzeug fix and merged it at `21:50:31Z`, during this session, which had
+applied the patch and made the same fix. Found on the fetch before the
+pull request was opened; `main` was merged in and its wording kept. Two
+sessions on one base again (`§1` of the kickoff): **fetch before you
+push, not only before you start.** Branch
+`claude/blissful-carson-m1mjb1` (harness-designated, `CLAUDE.md §3`).
 
 #### What landed
 
-- `app/documents/schedule_text.py`: a `Schedule` as prompt text. Summary,
-  seven checks, one self-describing line per task, resources.
-- `app/documents/mpp.py`: the extractor, with an injectable reader. The
-  only reader is Microsoft Project through `parse_mpp`, behind the
-  existing `SCHEDULE_PARSER_ENABLED`. Off by default; without it an
-  `.mpp` is refused with what to do instead. Chat, workspaces and zip
-  members all go through it, and the three tests that pinned the old
-  refusal are gone.
-- `app/documents/scratch.py`: one way to delete an upload's temporary
-  copy. Windows refuses to delete a file another program holds; before
-  this, that was a 500 in chat and a silently stranded file in a
-  workspace.
-- The launcher makes a session key when none is set, `-Port` works, and
-  nothing advertises a Java reader any more.
+- **The first-commit fixes** of `AUDIT §1.2`, items 2 and 3 and the MPXJ
+  half of item 4. Item 1 landed with #124. The launcher block was executed in PowerShell 7.5.5
+  taken from `packages.microsoft.com` into the scratchpad: a key when
+  none is set, an existing key kept, the server answering on 5057. That
+  is not Windows PowerShell 5.1, which is what the shortcut runs.
+- **`.mpp` in chat, project workspaces and zip archives.**
+  `app/documents/schedule_text.py` renders a `Schedule`;
+  `app/documents/mpp.py` is the extractor, its reader injectable, its
+  default the COM parser. **No MPXJ**: `BUILD-PLAN.md §2.3` stands.
+- **`app/parsers/msproject_session.py`.** One read at a time, never
+  beside a Project the analyst has open, with a five-minute deadline.
+  `parse_mpp` goes through it, so the dashboard does too.
 
-#### The audit was wrong about the parser, twice over
+#### The parser asked Project for things Project does not have
 
-**It has read real files.** `BUILD-PLAN.md §2.29` and `§2.30`:
-2026-05-28 and 2026-06-01, on the operator's workstation, Microsoft
-Project installed, two real 144-task schedules, critical path 41/41 and
-37/37 against Project, 20 separate processes. `AUDIT §2.1` said no
-session ever had. **So question 1 is half answered**: Project was there
-in mid-2026. Grep the build plan before asserting that something never
-happened.
+`safe_get` returns a default when a property does not exist, so a wrong
+name is not an error. It is the same plausible value for every file.
+Checked against Microsoft's object-model reference:
 
-**And it was still wrong in ways 55 green tests could not show.** The
-parser asked Project for `MinutesPerWeek`, `DefaultCalendarName` and
-`Calendars`. None is in Microsoft's object model reference. `safe_get`
-turns a missing member into its default, so every file came back as a
-40-hour week on a calendar called Standard, and a "1 wk" lag was wrong
-on any other week. **The fakes offered the same three names**, because
-they were written from the parser and not from the documentation. Fixed
-to `HoursPerWeek`, `Calendar.Name` and `BaseCalendars`, in the parser
-and the fakes. Also fixed: a task with no calendar was read as having
-one called "None"; the inactive flag was read and dropped; zero units
-became one; `FileOpen` returning `False` was ignored.
+| Read | Exists | What every real file reported |
+|---|---|---|
+| `Project.MinutesPerWeek` | no; `HoursPerWeek` | a 40-hour week, and lags in weeks converted with it |
+| `Project.DefaultCalendarName` | no; `Calendar.Name` | "Standard" |
+| `Project.Calendars` | no; `BaseCalendars` | one invented calendar |
+| `Calendar.HoursPerDay` | no | task calendars never applied |
+| `Task.Calendar` as an object | it is a string, `"None"` when unset | a warning for every task, with the calendar's name in the log |
+| `Task.IsLevelOfEffort`, `IsRollingWave`, `IsScheduleMargin` | no | `False` for every task |
 
-**The rule: a fake written from the code it tests proves the code agrees
-with itself. Write it from the vendor's reference.**
+The first three and the fifth are fixed. **The fakes supplied every one
+of them**, which is `§6.6` again: the double was more capable than the
+thing. `FakeProject` now carries only documented members.
 
-#### The sweep that killed nothing, and would have killed the wrong thing
+**Still open, and it reaches the dashboard's numbers:** the three flags
+are never true, so no DCMA exclusion and no NASA margin rule that depends
+on them has ever fired on a parsed file. They need the operator to say
+which custom field carries them. `Task.is_active` is now recorded, and
+**neither `compute_cpm` nor any metric excludes inactive tasks**: a
+one-day project with an inactive hundred-day successor gets a finish
+months late and a critical path through work that is out of the plan. The
+chat text leaves them out, so the two surfaces disagree on such a file.
+A task's own calendar hours are still not read; the text says so for each
+task that has one. `Schedule.reader_notes`, which lists what the reader
+could not read, is printed in chat and **not on the dashboard**.
 
-`zombie_cleanup.py` ran `taskkill /F /IM MSPROJECT.EXE` before every
-parse. Microsoft Project's process is `WINPROJ.EXE`, so it never ended
-anything. Under the right name it would have force-closed the schedule
-the analyst had open. **Do not "fix" the name and bring the kill back.**
-The parser now refuses while Project is open and says so, in chat, in
-workspaces and on the dashboard (409, not a bare 500). It waits only for
-a copy it quit itself moments ago. At close it looks again, and leaves
-Project running and visible if somebody else's schedule has joined the
-instance. The parsing skill still prescribes the kill (`§3.8`); skills
-are read-only in Phase 1, so this note is the correction.
+#### Do not correct the image name in `zombie_cleanup.py`
 
-#### Known and not fixed
+It looks for `MSPROJECT.EXE`; Project is `WINPROJ.EXE`, so it has never
+matched. With the right name, `taskkill /F /IM` would force-close the
+window the analyst has open on every parse. The parsing skill's §3.8 and
+§6 prescribe that sweep and are read-only, so the deviation is recorded
+here: `parse_mpp` refuses instead, and on a timeout ends one process, by
+id, that it started, and only if it is showing no window. Removing the
+module is a decision for the operator.
 
-- **A percent lag (`5FS+50%`) or a cross-project predecessor refuses the
-  whole file.** Loud, by the parser's fail-fast rule, but a real
-  schedule may hold one. `TaskDependency.Lag` and `.LagType` are the
-  documented way to read lags without parsing text at all.
-- **A month of lag is always 20 days**; `Project.DaysPerMonth` exists.
-- **Task calendars never resolve** (`Calendar` has no hours-per-day
-  property; the shifts are in `WeekDays`), calendar exceptions are not
-  read, and level-of-effort, rolling-wave and margin flags are always
-  false. The text says so.
-- **The CPM engine and the metrics ignore `Task.is_active`**, which now
-  exists. An inactive task still counts on the dashboard.
-- **An elapsed lag or duration loses its unit** and reads too long. The
-  text says so and by how much.
-- **External tasks and inserted projects** are read as ordinary tasks.
-- **Uploads to the dashboard outlive the session** if the analyst stops
-  the tool without End Session. True before; the launcher's per-run key
-  makes it true of every restart. Documented, not solved: clearing the
-  folder at start would also clear a second running copy's files.
-  **Operator decision.**
+#### What the review found in the first draft
 
-#### How it was checked, and what was not
+Four lenses, each with a second agent trying to refute it: 22 findings,
+21 reproduced, one unproven (whether Project lists placeholder rows for
+other projects' tasks; noted in the text if it does). The tests lens was
+stopped before it reported; the mutants it had already shown surviving
+were read from its log, and tests now catch those that mattered. The
+ones worth remembering:
 
-Two workflows. Four agents checked every Project member the parser reads
-against Microsoft's reference, then tried to refute each finding. Then
-a review of the finished unit through four lenses, each batch refuted by
-a second reviewer: 20 findings from three lenses, 19 reproduced, one
-unprovable without Microsoft Project, none refuted, all 20 fixed. The
-fourth lens mutated the code. Most of what survived was in the renderer,
-whose tests checked fragments; they now assert the rendered text of one
-fully distinct schedule word for word. **An assertion on a substring of
-generated text leaves every other word in it untested**: swapping "No
-Earlier Than" for "No Later Than" had passed.
+- **`FileClose` takes no file.** It closes the *active* project and
+  discards its changes, so a file the analyst opened during a read would
+  have been the one closed. It now checks which file is active.
+- **An unreadable `UserControl` was taken for "ours".** Only a plain
+  `False` is now. The same mistake `running_project_pids` had already
+  been written to avoid, one function away.
+- **`def f[T]()` is a syntax error on Python 3.11**, which the launcher
+  accepts. `requires-python` says 3.13 and the test suite runs on 3.13,
+  so nothing noticed. A test now parses `app/` for it.
+- **A real property can break what an invented one hid.** Reading the
+  true `HoursPerWeek` made a 60-hour week at 8 hours a day work out to
+  7.5 days, which the model refuses.
+- **"7FS+1,5 days" was read as a one-day lag** once links were read
+  tolerantly. Strict mode had been raising on it.
 
-**Nothing here has run on Windows or against Microsoft Project since the
-change.** The PowerShell launcher was parsed, and its key block run, by
-PowerShell 7.4 in the container, not by Windows PowerShell 5.1. The
-first run on the workstation is the test that matters: `AUDIT §2.3`
-question 5 describes the dummy file, and it should also hold an inactive
-task, a task calendar, a percent lag, an elapsed lag, and assignments at
-50% and 0%.
+- **A mutant "killed" by a test that already fails proves nothing.** One
+  new test was red on clean code and turned a whole round into false
+  kills. The harness now runs a mutant that changes nothing and expects
+  it to survive.
 
-#### Two sessions built this unit at once
+Fifty-nine mutants over three rounds, all red against a green copy.
+Suite: `2626 passed` on `main`, **`2779 passed`** here, `ruff`
+clean.
 
-#125 (`claude/blissful-carson-m1mjb1`), opened at `2026-12-21T22:06:33Z`
-while this one was being built, does the same job. They conflict and only
-one can merge; **which is the operator's decision**. On the parser #125
-goes further: it ends a read that hangs after five minutes, leaves out
-one unreadable link instead of refusing the file, and lists every value
-it could not read. It also caught a defect this branch had, a week of
-more than seven days, now fixed here. It does not carry the merge-gate
-clause or the Codex correction in `CLAUDE.md §7`. **Before starting a
-unit, list the open pull requests and the branches pushed since `main`;
-before opening one, do it again.**
+#### What Codex found after the push
 
-#### The previous pull request, from the API
+The first working Codex review here in sixteen pull requests: three
+findings on `5b52700`, all three real, each now with a test that failed
+first.
 
-#124 was marked ready at `21:50:09Z` and merged at `21:50:31Z`: 22
-seconds, not the eight the operator's prompt gave. Codex finished
-reviewing it at `21:52:38Z` with no findings. `main`'s own CI run on
-`6a12a85` reads `2626 passed` in its log (job `157143518161`). `main` is
-protected as of `21:58:21Z`; `CLAUDE.md §7` has the detail.
+- **Macros failing open.** When Project refused `AutomationSecurity`, the
+  file was opened anyway, and a test asserted that. The read is now
+  refused, also when the setting is accepted and does not take.
+- **A long sheet in a zip lost its file name** after the first passage.
+  While fixing it: naming one paragraph in several, the second attempt,
+  also left a last passage unnamed at some lengths. Every block is named
+  now, and one longer than a passage is divided first.
+- **A scratch copy left behind was reported only when the read worked.**
+
+A second pass, on `c1c266a`, found four more. Two fixed here:
+
+- **A predecessor list Project would not give was read as an empty one**,
+  so the strict parse succeeded and the dashboard computed a critical
+  path without those links. Strict refuses it now; the text path lists
+  the task as having links that were not read.
+- **Only one kind of long row was divided.** Four hundred resources, or
+  two long cells, still left passages with no UID and no header. Every
+  cell of a long row is now cut to one limit.
+
+Two left, with the reasons on their threads: inactive tasks in
+`compute_cpm`, which is real, older than this change, changes metric
+results and is the operator's to schedule; and a lock that does not span
+server processes, which `BUILD-PLAN.md §2.1` rules out by allowing one
+worker only.
+
+A second session, on `claude/youthful-galileo-15rrv5` (#126), had built
+the same unit at the same time and relayed these. **That is three times
+now that two sessions were given one unit.**
+
+#### What is NOT verified
+
+- **Nothing here has run on Windows.** The May and June probes used
+  `FileOpen(path, ReadOnly=True)` and `Quit()`. This adds `NoAuto`,
+  `openPool`, `IgnoreReadOnlyRecommended`, `AutomationSecurity` and
+  `Quit(SaveChanges=0)`, all documented by name and none exercised.
+- Whether `UserControl` is false on an instance automation starts, and
+  whether `Dispatch` attaches to a running one, are not documented.
+- The renderer was run on two real files, Project 2003 and 2007, from
+  Apache Tika's public test archive, read with MPXJ in the scratchpad.
+  Three tasks each. That checks the text, not the COM reader.
+- `shows_a_window` calls Windows through `ctypes` and has never run.
+- That Windows refuses to delete the scratch copy while Project holds it
+  is simulated in the tests, not observed.
+- The five-minute limit and the twenty-second wait are chosen, not
+  measured.
+
+#### Known and left
+
+- `/series` reads a file that failed twice in one request, so a file that
+  hangs costs two deadlines.
+- In a zip, a member that could not be read is a warning, and warnings
+  do not reach the model (`AUDIT §1.2` item 6, older than this).
+- A workspace runs the cost-element check over task names, as it already
+  did for `.xer`: a task called "Travel to site" marks travel as found.
+
+### 8.1ak Session of 2026-12-21 — two sessions, one unit
+
+`§8.1aj` was built twice at the same time. #125 carried it; #126, from
+`claude/youthful-galileo-15rrv5`, did the same job without knowing. The
+operator chose #125, which became `main @ f6a460f` (166 commits). #126 was
+cut down to what #125 did not carry: the merge gate's clause about a
+running bot review, the end of Codex's exhausted quota, and two false
+sentences in the user documents (`AUDIT §1.2` item 4). Its own reader is
+in the branch history at `eba23f9` and nowhere else.
+
+**This is the third time**, by `§8.1aj`'s count.
+Fetching at the start did not catch it: #125 was opened nine minutes
+after that session started. **List the open pull requests and the
+branches ahead of `main` before starting a unit, and again before
+opening a pull request.**
+
+#125 was merged at `2026-12-21T23:36:40Z` by the session that built #126.
+Codex read `5b52700` and `c1c266a` first and raised seven findings: five
+fixed, one that does not apply, and the inactive-task defect left for its
+own change. **The first wait under the new clause found code that would have
+opened a stranger's file with macros on.** The last head, `d55ee77`, was checked by the
+merging session and not by Codex.
+
+Three things the discarded version had and `main` does not, for whoever
+picks up the reader next: a check listing tasks that finish later than
+their baseline or after their deadline, early and late dates on each
+task, and each finding written with the task's name and not its UID
+alone. None was asked for.

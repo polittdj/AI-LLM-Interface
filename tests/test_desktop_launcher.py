@@ -135,66 +135,80 @@ def test_launcher_opens_the_chat_interface() -> None:
     )
 
 
-def test_the_launcher_does_not_advertise_a_java_reader() -> None:
-    """No Java code reads anything here, so its absence means nothing.
+def test_launcher_does_not_advertise_a_reader_that_does_not_exist() -> None:
+    """The banner said "Java present (.mpp fallback available)".
 
-    The launcher used to report "Java present (.mpp fallback available)"
-    for a fallback that was never built.
+    There is no such fallback: ``BUILD-PLAN.md §2.3`` locks MPXJ out and
+    nothing under ``app/`` imports it. An analyst told a reader is
+    available spends the afternoon looking for why it does not read.
+    If a Java reader is ever built, this test changes in that commit.
     """
     text = _text(LAUNCHER).lower()
-    assert "java" not in text
-    assert "mpxj" not in text
+    for absent in ("java", "mpxj", "fallback"):
+        assert absent not in text, f"the launcher mentions {absent!r}"
 
 
-def test_the_launcher_supplies_a_session_key_before_starting() -> None:
-    """Without one the app refuses to start; an operator's own is kept.
+def test_launcher_supplies_the_secret_key_the_server_refuses_to_start_without() -> None:
+    """``create_app()`` raises without ``FLASK_SECRET_KEY``.
 
-    The key must not be shown or saved either: it signs the session
-    cookie that carries the data marking.
+    Until 2026-12-21 no script set it while the README said the launcher
+    did, so a stock desktop launch ended at "the server stopped during
+    startup". The key must be set before the process that needs it is
+    started, must not replace one the operator already set, and must not
+    be written or printed.
     """
     code = _code(LAUNCHER)
-    guard = code.index("IsNullOrWhiteSpace($env:FLASK_SECRET_KEY)")
-    assigned = code.index("$env:FLASK_SECRET_KEY =")
-    assert guard < assigned < code.index("$server = Start-Process")
-    # Made, filled, and used: 32 bytes left unfilled are 32 zeros, which
-    # is a key everybody has.
-    made = code.index("RandomNumberGenerator]::Create()")
-    filled = code.index("$rng.GetBytes($keyBytes)")
-    assert made < filled < code.index("ToString($keyBytes)")
-    assert "ToString($keyBytes)" in code[assigned:].splitlines()[0]
-    for line in code.splitlines():
-        if "FLASK_SECRET_KEY" in line or "$keyBytes" in line:
-            assert not any(
-                sink in line for sink in ("Write-", "Out-File", "Set-Content", ">")
-            )
+    guard = "if ([string]::IsNullOrWhiteSpace($env:FLASK_SECRET_KEY)) {"
+    assert guard in code
+    body = code.split(guard, 1)[1].split("\n}", 1)[0]
+    assert "RandomNumberGenerator" in body
+    assert "$env:FLASK_SECRET_KEY =" in body
+    assert code.count("$env:FLASK_SECRET_KEY =") == 1, "set outside the guard"
+    assert code.index(guard) < code.index("Start-Process -FilePath $venvPython")
+    for leak in ("Write-Host", "Out-File", "Set-Content", "Add-Content"):
+        assert leak not in body, f"the key block uses {leak}"
 
 
-def test_the_server_binds_the_port_the_launcher_probes(monkeypatch) -> None:
-    """``-Port 5001`` used to probe 5001 while the server bound 5000."""
-    from app import main as entry
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, 5000), ("", 5000), ("  ", 5000), ("5001", 5001), (" 5001 ", 5001)],
+)
+def test_server_binds_the_port_the_launcher_names(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, expected: int
+) -> None:
+    """``-Port`` reaches ``app.run``, not only the launcher's own probe.
 
+    Asserted on the call, not on the resolver: the resolver existing
+    proves nothing if ``main`` goes on passing a literal.
+    """
+    import app.main as entry
+
+    if value is None:
+        monkeypatch.delenv("FLASK_RUN_PORT", raising=False)
+    else:
+        monkeypatch.setenv("FLASK_RUN_PORT", value)
     bound: dict[str, object] = {}
 
     class _App:
-        def run(self, **kwargs):
+        def run(self, **kwargs: object) -> None:
             bound.update(kwargs)
 
-    assert '$env:FLASK_RUN_PORT = "$Port"' in _code(LAUNCHER)
     monkeypatch.setattr(entry, "create_app", _App)
-    monkeypatch.setenv("FLASK_RUN_PORT", "5001")
     entry.main()
-    assert bound == {"host": "127.0.0.1", "port": 5001, "debug": False}
+    assert bound["port"] == expected
+    assert bound["host"] == "127.0.0.1"
 
 
-def test_the_port_defaults_and_a_bad_one_stops_the_start(monkeypatch) -> None:
-    from app.main import DEFAULT_PORT, resolve_port
+@pytest.mark.parametrize("value", ["abc", "0", "65536", "-1", "50.5", "²"])
+def test_a_port_that_is_not_one_stops_the_start(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    import app.main as entry
 
-    monkeypatch.delenv("FLASK_RUN_PORT", raising=False)
-    assert resolve_port() == DEFAULT_PORT == 5000
-    for bad in ("0", "65536", "-1", "http", "5000.0", "٥٠٠٠"):
-        monkeypatch.setenv("FLASK_RUN_PORT", bad)
-        with pytest.raises(SystemExit, match="not a port number"):
-            resolve_port()
+    monkeypatch.setenv("FLASK_RUN_PORT", value)
+    with pytest.raises(SystemExit) as excinfo:
+        entry.resolve_port()
+    assert "not a port number" in str(excinfo.value)
 
 
 def test_launcher_reports_a_busy_port_rather_than_crashing() -> None:

@@ -5,11 +5,11 @@ than guessed at by sniffing content: treating an unknown file as text
 and handing the result to a model is how binary noise becomes a
 confident answer.
 
-``.mpp`` is claimed like any other format, by
-:class:`app.documents.mpp.MppExtractor`, whether or not this
-installation can read one. The bytes need Microsoft Project, so the
-extractor refuses with what to do instead where that is not switched on;
-the refusal belongs to the format that knows why, not to this table.
+``.mpp`` was refused here until 2026-12-21, on the ground that the
+forensic pipeline reads it better. It does, and :class:`MppExtractor` now
+uses that same pipeline: the parser builds the
+:class:`app.models.Schedule` and only the rendering belongs to this
+package.
 """
 
 from __future__ import annotations
@@ -83,8 +83,8 @@ class DocumentRegistry:
         """Return the extractor for this path, or raise.
 
         Raises :class:`UnsupportedDocumentError` when nothing claims the
-        extension, with a message naming the alternative where there is
-        one.
+        extension, with a message naming the correct subsystem where one
+        exists.
         """
         suffix = Path(path).suffix.lower()
 

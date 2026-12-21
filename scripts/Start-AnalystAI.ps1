@@ -106,21 +106,19 @@ if ($inUse) {
 # ---------------------------------------------------------------- #
 $env:FLASK_RUN_PORT = "$Port"
 
-# The app refuses to start without a session-signing key. One you have
-# set yourself is used as it is. Otherwise a random one is made for this
-# run only: it is passed to the server through its environment, and it
-# is not written to disk or printed. A restart therefore starts a fresh
-# browser session, and any data marking chosen in the old one is set
-# again. Conversations are held in memory and end with the server anyway.
-# Files uploaded to the schedule dashboard are not: use End Session there
-# before stopping, or they stay in the upload folder with no page that
-# can still delete them.
+# The server refuses to start without FLASK_SECRET_KEY, which signs the
+# browser's session cookie. A key already set on this machine is used as
+# it is. Otherwise one is generated for this run only: it lives in this
+# process, is never written to disk and is never printed. A new key means
+# a new browser session. Conversations end with the server anyway, but a
+# file uploaded to the schedule dashboard stays on disk until "End
+# Session" is clicked, and a new session cannot see an old one's files:
+# end the dashboard session before stopping the server.
 if ([string]::IsNullOrWhiteSpace($env:FLASK_SECRET_KEY)) {
     $keyBytes = New-Object byte[] 32
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-    $rng.GetBytes($keyBytes)
-    $rng.Dispose()
-    $env:FLASK_SECRET_KEY = [System.BitConverter]::ToString($keyBytes) -replace "-", ""
+    try { $rng.GetBytes($keyBytes) } finally { $rng.Dispose() }
+    $env:FLASK_SECRET_KEY = [BitConverter]::ToString($keyBytes).Replace("-", "").ToLower()
 }
 
 Write-Host ""

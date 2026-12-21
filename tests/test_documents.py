@@ -778,6 +778,7 @@ def test_registry_never_sniffs_content_to_rescue_an_unknown_extension(
 def test_registry_supported_extensions_are_sorted_for_display():
     extensions = DocumentRegistry().supported_extensions
     assert list(extensions) == sorted(extensions)
+    assert ".mpp" in extensions
 
 
 def test_later_registration_overrides_a_contested_extension():

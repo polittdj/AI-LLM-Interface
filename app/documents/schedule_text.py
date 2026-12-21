@@ -1,46 +1,82 @@
-"""Render a parsed :class:`app.models.Schedule` as labelled text.
+"""Render a parsed :class:`~app.models.Schedule` as labelled prompt text.
 
-The parsers produce a computable schedule; a model reads text. This is
-the bridge between them, and it does not know which reader produced the
-schedule: the reader's name and what it cannot see are handed in and
-written into the text, because :meth:`ExtractedDocument.to_prompt_text`
-carries sections to a model and leaves warnings behind.
+The forensic parser produces a computable schedule; a model reads text.
+This module is the bridge, and it is independent of which reader produced
+the schedule: a function of the model object and a sentence naming the
+reader.
 
-Four choices are worth knowing before changing anything here:
+Four properties, each chosen against a failure this repository has
+already met:
 
-* **Summary first, then checks, then tasks.** Anything that cuts the
-  text cuts it from the end, so the headline survives.
-* **Every task line names its own fields.** A bare table would be
-  shorter, but a project workspace is retrieved in pieces, and a piece
-  of a table without its header row is a list of unlabelled dates. For
-  the same reason tasks are separated by blank lines: the chunker in
-  :mod:`app.knowledge.corpus` splits on those, so a task is never cut
-  in half. A task with hundreds of links gets further paragraphs, each
-  naming it again. Every section opens by saying what it is, because a
-  workspace stores section text without its label, and every row of a
-  check states its own finding.
-* **A check that found nothing says so, and a check that could not run
-  says that instead.** Silence would leave a model to guess which.
-* **``Schedule.name`` is never written.** Microsoft Project names a
-  project after the file it opened, and that file is a scratch copy with
-  a generated name (:meth:`ExtractedDocument.renamed`).
+**Nothing load-bearing lives in a label or a warning.** A project
+workspace stores section *text* and drops the labels, and neither chat
+nor a workspace sends :attr:`ExtractedDocument.warnings` to the model. So
+the units, the reader, the missing status date and the list of what was
+not read are sentences in the text.
 
-The lists below are plain selections from the file, not DCMA metrics:
-those have their own definitions and exclusions, in :mod:`app.metrics`.
+**Rows survive being cut up.** Workspace retrieval splits stored text on
+blank lines into passages of about six thousand characters and hands the
+model six of them. A table whose header is in another passage is a row of
+unlabelled numbers, so rows are written in blocks under that size and
+each block repeats the header.
+
+**The headline comes first.** A caller that caps the text cuts from the
+end, so the summary and the points to check precede the task list.
+
+**Omission is declared.** Fields the reader does not supply are named,
+because a model asked about task notes should answer "not read", not
+"there are none".
+
+The schedule's own ``name`` is deliberately not rendered. Microsoft
+Project reports the *file* name there, and every upload path hands the
+parser a scratch copy with a generated name, so it would put
+``8588d2bc….mpp`` into the evidence.
+
+Pure computation: no I/O, no logging. The text inherits the source file's
+classification (``cui-compliance-constraints §2a``).
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime
 
 from app.documents.base import DocumentSection
-from app.engine.units import format_days, minutes_to_days
-from app.models import HARD_CONSTRAINTS, Relation, Schedule, Task
-from app.models.enums import ConstraintType, ResourceType
+from app.engine.duration import minutes_to_working_days
+from app.models import (
+    HARD_CONSTRAINTS,
+    ConstraintType,
+    Relation,
+    RelationType,
+    ResourceType,
+    Schedule,
+    Task,
+)
 
-_CONSTRAINT_WORDS: dict[ConstraintType, str] = {
+MAX_BLOCK_CHARS = 4000
+"""Characters of rows written under one repeated header.
+
+Below ``app.knowledge.corpus.DEFAULT_MAX_CHUNK_CHARS`` (6000) with room
+for the header, so a block is never split mid-row by the workspace
+index. ``tests/test_schedule_text.py`` asserts the relation rather than
+the two numbers.
+"""
+
+NO_STATUS_DATE = (
+    "Status date: NOT SET in this file. Do not infer one from the task "
+    "dates. Whether work is late, or progress is current, cannot be judged "
+    "against a status date this file does not state."
+)
+
+NOT_READ = (
+    "Not included here, so their absence below says nothing about the file: "
+    "notes, custom fields, money, earned value, baselines 1 to 10, early and "
+    "late dates, and calendars. Level-of-effort, rolling-wave and margin "
+    "tasks are not identified."
+)
+
+_CONSTRAINT_NAMES: dict[ConstraintType, str] = {
     ConstraintType.AS_SOON_AS_POSSIBLE: "As Soon As Possible",
     ConstraintType.AS_LATE_AS_POSSIBLE: "As Late As Possible",
     ConstraintType.MUST_START_ON: "Must Start On",
@@ -52,484 +88,496 @@ _CONSTRAINT_WORDS: dict[ConstraintType, str] = {
 }
 
 
-#: Longest paragraph written, in characters. Below the chunker's own limit
-#: (:data:`app.knowledge.corpus.DEFAULT_MAX_CHUNK_CHARS`), so it never has
-#: to cut one.
-MAX_PARAGRAPH_CHARS = 4000
+def _cell(value: str) -> str:
+    """One line of text that cannot be mistaken for a column boundary."""
+    return " ".join(value.split()).replace("|", "/")
 
 
 def _number(value: float) -> str:
-    """Without rounding a quantity: ``:g`` alone keeps six digits."""
-    return f"{value:.10g}"
+    """Two decimals, or four for a value two would round to zero."""
+    for places in (2, 4):
+        text = f"{value:.{places}f}".rstrip("0").rstrip(".")
+        if value == 0 or text not in ("0", "-0"):
+            break
+        # A two-minute slack is not zero slack, and the lists below say so.
+    return "0" if text == "-0" else text
 
 
-def _one_line(value: str) -> str:
-    """Collapse whitespace, so a name cannot start a line of its own.
+def _date(value: datetime | None) -> str:
+    """Date and time as stored. The zone is not printed.
 
-    A task name may hold a line break. Written as it is, the second line
-    would read as a new task, or as a section label this tool wrote.
+    The parser labels Project's local wall-clock times UTC because the
+    model requires a zone (``mpp-parsing-com-automation §3.10``, AM1).
+    Printing that label would state a zone the file does not.
     """
-    return " ".join(value.split())
+    return "" if value is None else value.strftime("%Y-%m-%d %H:%M")
 
 
-def _when(value: datetime) -> str:
-    """The clock time the file holds. The model's UTC tag is a formality
-    of the parser boundary, not a time zone the file states."""
-    return value.strftime("%Y-%m-%d %H:%M")
+_CONTINUED = "(row continued)"
 
 
-def _identity(task: Task) -> str:
-    return (
-        f"Task UID {task.unique_id} (row {task.task_id}) "
-        f'"{_one_line(task.name) or "(no name)"}"'
+def _split_long_row(cells: list[str]) -> list[list[str]]:
+    """A row too long for one block, as several that repeat its first cell.
+
+    A finish milestone can have nine hundred predecessors, or a task four
+    hundred resources. Cut by length alone, UID 10474 becomes ``1`` in one
+    passage and ``0474`` in the next, and the rest of the list belongs to
+    no task. Every cell is cut to the same limit, the largest at which a
+    row fits, so it does not matter which cell is long or how many are.
+    """
+    if len(" | ".join(cells)) <= MAX_BLOCK_CHARS:
+        return [cells]
+    # Room for the separators, and for the marker in every cell that has
+    # nothing left to say on a later row.
+    room = MAX_BLOCK_CHARS - len(cells) * (len(" | ") + len(_CONTINUED))
+    limit, left = room, len(cells)
+    for length in sorted(len(cell) for cell in cells):
+        limit = room // left
+        if length > limit:
+            break
+        room -= length
+        left -= 1
+    parts = [list(_cut(cell, limit)) for cell in cells]
+    return [
+        [
+            cells[0]
+            if i == 0
+            else parts[i][number]
+            if number < len(parts[i])
+            else _CONTINUED
+            for i in range(len(cells))
+        ]
+        for number in range(max(len(part) for part in parts))
+    ]
+
+
+def _cut(text: str, limit: int) -> Iterator[str]:
+    """``text`` in pieces of at most ``limit``, between list items if it can."""
+    while len(text) > limit:
+        window = text[:limit]
+        # Resources are joined with semicolons and may have commas inside a
+        # name, so the semicolon is tried first.
+        at = next(
+            (at for sep in ("; ", ", ", " ") if (at := window.rfind(sep)) > 0), 0
+        )
+        # The separator stays with the piece before it: a comma may belong
+        # to a name, and dropping it would change the file's own words.
+        end = at + 1 if at > 0 else limit
+        yield text[:end].rstrip()
+        text = text[end:].lstrip()
+    yield text
+
+
+def _table(
+    title: str,
+    columns: Sequence[tuple[str, Callable[[object], str]]],
+    rows: Sequence[object],
+) -> str:
+    """Rows under a repeated header, dropping columns that are all empty.
+
+    The dropped columns are named once, on the first block. "No task has
+    a deadline" is a fact about the file; a column that vanished without
+    a word is not one.
+    """
+    rendered = [[_cell(read(row)) for _, read in columns] for row in rows]
+    kept = [i for i in range(len(columns)) if any(row[i] for row in rendered)]
+    dropped = [columns[i][0] for i in range(len(columns)) if i not in kept]
+    header = "Columns: " + " | ".join(columns[i][0] for i in kept)
+    lines = [
+        " | ".join(piece)
+        for row in rendered
+        for piece in _split_long_row([row[i] for i in kept])
+    ]
+
+    blocks: list[list[str]] = [[]]
+    used = 0
+    for line in lines:
+        if blocks[-1] and used + len(line) + 1 > MAX_BLOCK_CHARS:
+            blocks.append([])
+            used = 0
+        blocks[-1].append(line)
+        used += len(line) + 1
+
+    out: list[str] = []
+    for number, block in enumerate(blocks, start=1):
+        heading = title if len(blocks) == 1 else f"{title}, part {number} of {len(blocks)}"
+        out.append("\n".join([heading, header, *block]))
+    if dropped:
+        out.insert(0, f"{title}: empty for every row, so not shown: {', '.join(dropped)}.")
+    return "\n\n".join(out)
+
+
+class _View:
+    """The lookups the sections share, computed once."""
+
+    def __init__(self, schedule: Schedule) -> None:
+        self.schedule = schedule
+        self.hours = schedule.project_calendar_hours_per_day
+        self.tasks = sorted(schedule.tasks, key=lambda t: (t.task_id, t.unique_id))
+        # A summary's dates, slack and progress are roll-ups of the rows
+        # beneath it. Counting both would count the same work twice.
+        # An inactive task is out of the plan and counts toward nothing.
+        self.work = [t for t in self.tasks if not t.is_summary and t.is_active]
+        inactive = {t.unique_id for t in self.tasks if not t.is_active}
+        # A link into work that is out of the plan is not in the plan. The
+        # task list still shows it, on the inactive task's own row.
+        self.links = [
+            link
+            for link in schedule.relations
+            if inactive.isdisjoint((link.predecessor_unique_id, link.successor_unique_id))
+        ]
+        self.live_assignments = [
+            a for a in schedule.assignments if a.task_unique_id not in inactive
+        ]
+        self.unread_links = set(schedule.tasks_with_unread_links)
+        self.predecessors: dict[int, list[Relation]] = defaultdict(list)
+        for link in schedule.relations:
+            self.predecessors[link.successor_unique_id].append(link)
+        self.has_predecessor = {link.successor_unique_id for link in self.links}
+        self.has_successor = {link.predecessor_unique_id for link in self.links}
+        self.resource_names = {r.unique_id: r.name for r in schedule.resources}
+        self.assignments = defaultdict(list)
+        for assignment in schedule.assignments:
+            self.assignments[assignment.task_unique_id].append(assignment)
+
+        # On every heading, because a workspace passage arrives alone. Two
+        # revisions of one schedule differ here first.
+        self.identity = (
+            f"status date {_date(schedule.status_date)}"
+            if schedule.status_date is not None
+            else f"no status date, project finish {_date(schedule.project_finish) or 'not stated'}"
+        )
+
+    def days(self, minutes: int) -> str:
+        return _number(minutes_to_working_days(minutes, self.hours))
+
+    def link(self, link: Relation) -> str:
+        text = f"{link.predecessor_unique_id}{link.relation_type.name}"
+        if link.lag_minutes:
+            sign = "+" if link.lag_minutes > 0 else "-"
+            text += f"{sign}{self.days(abs(link.lag_minutes))}d"
+        return text
+
+
+def _summary(view: _View, reader: str) -> str:
+    schedule, work = view.schedule, view.work
+    started = [t for t in work if t.actual_start is not None or t.percent_complete > 0]
+    complete = [t for t in work if t.percent_complete >= 100]
+    touched = {t.unique_id for t in started} | {t.unique_id for t in complete}
+    not_started = [t for t in work if t.unique_id not in touched]
+    summaries = [t for t in view.tasks if t.is_summary]
+    inactive = [t for t in view.tasks if not t.is_active and not t.is_summary]
+    links = Counter(link.relation_type for link in view.links)
+    link_mix = ", ".join(f"{kind.name} {links[kind]}" for kind in RelationType if links[kind])
+
+    lines = [
+        f"SCHEDULE SUMMARY ({view.identity})",
+        f"Read by: {reader}",
+        "Tasks are identified by UID (Microsoft Project's Unique ID), which "
+        "does not change between versions of a schedule. The ID column is "
+        "the row number and does change.",
+        f"Durations, slack and lags are in working days of "
+        f"{_number(view.hours)} hours, the project's setting. Anything "
+        f"entered as elapsed time is converted the same way, so one elapsed "
+        f"day reads as {_number(24 / view.hours)} days. Dates and times are "
+        f"as the file states them; it names no time zone.",
+        "Dates, slack and the critical flag are Microsoft Project's own "
+        "values. This tool did not recalculate the schedule. The counts and "
+        "the points to check below were counted by this tool.",
+        NOT_READ,
+        "",
+        NO_STATUS_DATE
+        if schedule.status_date is None
+        else f"Status date: {_date(schedule.status_date)}",
+        f"Project start: {_date(schedule.project_start) or 'not stated'}",
+        f"Project finish: {_date(schedule.project_finish) or 'not stated'}",
+        f"Rows: {len(view.tasks)}, of which {len(summaries)} are summary tasks "
+        f"and {len(inactive)} are inactive. The task counts below leave both "
+        f"out; the link and assignment counts leave out inactive tasks.",
+        f"Tasks: {len(work)}, of which {sum(t.is_milestone for t in work)} "
+        f"are milestones.",
+        f"Complete: {len(complete)}. Started and not complete: "
+        f"{len([t for t in started if t.percent_complete < 100])}. "
+        f"Not started: {len(not_started)}.",
+        f"Links: {len(view.links)}" + (f" ({link_mix})." if link_mix else "."),
+        f"Resources: {len(schedule.resources)}. Assignments: "
+        f"{len(view.live_assignments)}.",
+    ]
+    if schedule.reader_notes:
+        lines += [
+            "",
+            "THE READER COULD NOT READ EVERYTHING. The task list below omits "
+            "or approximates the following:",
+        ]
+    # A blank line before each note lets an index split between them.
+    return "\n\n".join(
+        [
+            "\n".join(lines),
+            *(f"- Not read: {' '.join(note.split())}." for note in schedule.reader_notes),
+        ]
     )
 
 
-def _is_complete(task: Task) -> bool:
-    return task.percent_complete >= 100
+def _listing(label: str, items: Sequence[str], total: int) -> str:
+    """``label``, a count and every item, cut into blocks that repeat it.
 
-
-def _hours(value: float) -> str:
-    return f"{_number(value)}-hour"
-
-
-class _Renderer:
-    def __init__(self, schedule: Schedule) -> None:
-        self.schedule = schedule
-        self.active = [t for t in schedule.tasks if t.is_active]
-        self.detail = [t for t in self.active if not t.is_summary]
-        self.open_detail = [t for t in self.detail if not _is_complete(t)]
-        self.inactive_uids = {t.unique_id for t in schedule.tasks if not t.is_active}
-        self.predecessors: dict[int, list[Relation]] = defaultdict(list)
-        self.successors: dict[int, list[Relation]] = defaultdict(list)
-        for relation in schedule.relations:
-            self.predecessors[relation.successor_unique_id].append(relation)
-            self.successors[relation.predecessor_unique_id].append(relation)
-        resources = {r.unique_id: r for r in schedule.resources}
-        self.assigned: dict[int, list[str]] = defaultdict(list)
-        self.assignment_count: dict[int, int] = defaultdict(int)
-        for assignment in schedule.assignments:
-            self.assignment_count[assignment.resource_unique_id] += 1
-            resource = resources.get(assignment.resource_unique_id)
-            if resource is None:
-                text = f"resource UID {assignment.resource_unique_id}"
-            else:
-                text = _one_line(resource.name) or f"resource UID {resource.unique_id}"
-                if resource.resource_type is ResourceType.WORK:
-                    text += f" {_number(assignment.units * 100)}%"
-                elif resource.resource_type is ResourceType.MATERIAL:
-                    text += f" {_number(assignment.units)} units"
-            self.assigned[assignment.task_unique_id].append(text)
-
-    # -- pieces ------------------------------------------------------------
-
-    def _days(self, minutes: int, task: Task | None = None) -> str:
-        project = self.schedule.project_calendar_hours_per_day
-        own = task.calendar_hours_per_day if task is not None else None
-        text = format_days(minutes_to_days(minutes, own or project))
-        if own is not None and own != project:
-            text += f" of {_hours(own)} days"
-        return text
-
-    def _link(self, other_uid: int, relation: Relation) -> str:
-        text = f"UID {other_uid} {relation.relation_type.name}"
-        if relation.lag_minutes > 0:
-            text += f" lag {self._days(relation.lag_minutes)}"
-        elif relation.lag_minutes < 0:
-            text += f" lead {self._days(-relation.lag_minutes)}"
-        if other_uid in self.inactive_uids:
-            text += " (inactive)"
-        return text
-
-    def _is_driven(self, task: Task) -> bool:
-        """Has a predecessor that still counts: an inactive one does not."""
-        return any(
-            r.predecessor_unique_id not in self.inactive_uids
-            for r in self.predecessors[task.unique_id]
-        )
-
-    def _drives(self, task: Task) -> bool:
-        return any(
-            r.successor_unique_id not in self.inactive_uids
-            for r in self.successors[task.unique_id]
-        )
-
-    @staticmethod
-    def _constraint(task: Task) -> str:
-        text = _CONSTRAINT_WORDS[task.constraint_type]
-        if task.constraint_date is not None:
-            text += f" {_when(task.constraint_date)}"
-        if task.constraint_type in HARD_CONSTRAINTS:
-            text += " (hard)"
-        return text
-
-    # -- sections ----------------------------------------------------------
-
-    def summary(self, reader: str, caveats: Iterable[str]) -> DocumentSection:
-        s = self.schedule
-        summaries = len(self.active) - len(self.detail)
-        inactive = len(s.tasks) - len(self.active)
-        milestones = sum(1 for t in self.detail if t.is_milestone)
-        complete = len(self.detail) - len(self.open_detail)
-        started = sum(
-            1
-            for t in self.open_detail
-            if t.actual_start is not None or t.percent_complete > 0
-        )
-        critical = sum(1 for t in self.open_detail if t.is_critical_from_msp)
-        baselined = sum(1 for t in self.detail if t.baseline_finish is not None)
-        hours = _hours(s.project_calendar_hours_per_day)
-        elapsed = format_days(minutes_to_days(24 * 60, s.project_calendar_hours_per_day))
-        dead_links = sum(
-            1
-            for r in s.relations
-            if r.predecessor_unique_id in self.inactive_uids
-            or r.successor_unique_id in self.inactive_uids
-        )
-        dead_assignments = sum(
-            1 for a in s.assignments if a.task_unique_id in self.inactive_uids
-        )
-
-        def of_which(count: int) -> str:
-            return f" ({count} on inactive tasks)" if count else ""
-
-
-        lines = [
-            "Summary of a Microsoft Project schedule, written by this tool "
-            "from the file. Counts are tallies of what the file holds.",
-            f"Read by: {reader}",
-            "Status date: "
-            + (
-                _when(s.status_date)
-                if s.status_date is not None
-                else "the reader returned none. Do not assume one: without it, "
-                "nothing here shows whether progress is current."
-            ),
-            f"Project start: {_when(s.project_start) if s.project_start else 'not given'}",
-            f"Project finish: {_when(s.project_finish) if s.project_finish else 'not given'}",
-            f"Working day used to convert durations: {hours} days",
-        ]
-        if not s.tasks:
-            lines.append("The file holds no tasks.")
-        else:
-            lines += [
-                f"Tasks: {len(s.tasks)} in total, of which {summaries} summary "
-                f"and {len(self.detail)} detail ({milestones} of the detail "
-                f"tasks are milestones)"
-                + (
-                    f", and {inactive} inactive, which are listed but left "
-                    f"out of the task counts and the checks"
-                    if inactive
-                    else ""
-                ),
-                f"Progress of detail tasks: {complete} complete, {started} in "
-                f"progress, {len(self.open_detail) - started} not started",
-                f"Incomplete detail tasks Microsoft Project marks critical: {critical}",
-                f"Detail tasks with a baseline finish: {baselined} of {len(self.detail)}",
-                f"Logic links: {len(s.relations)}{of_which(dead_links)}",
-                f"Resources: {len(s.resources)}; assignments: "
-                f"{len(s.assignments)}{of_which(dead_assignments)}",
-            ]
-        lines += [
-            "",
-            "How to read the rest:",
-            "- UID is the task's Unique ID, which does not change when rows "
-            "are added or moved. The row number does.",
-            f"- Durations, slack, lag and lead are working days of {hours} "
-            f"days unless a line says otherwise. An elapsed duration, lag or "
-            f"lead cannot be told apart from a working one here, and reads "
-            f"too long: one elapsed day is written as {elapsed}.",
-            "- Dates are as Microsoft Project holds them, with no time zone.",
-            "- Critical, start, finish and slack are Microsoft Project's own "
-            "results. This tool did not recalculate them.",
-            "- A task line that mentions no constraint is As Soon As "
-            "Possible. A date, link or resource it does not mention was not "
-            "returned by the reader.",
-            "- FS is finish to start, SS start to start, FF finish to finish, "
-            "SF start to finish.",
-        ]
-        lines += [f"- {_one_line(caveat)}" for caveat in caveats]
-        return DocumentSection(label="Schedule summary", text="\n".join(lines))
-
-    def _check(
-        self,
-        label: str,
-        what: str,
-        tasks: Iterable[Task],
-        fact: Callable[[Task], str],
-    ) -> DocumentSection:
-        rows = [f"{_identity(t)} | {fact(t)}" for t in tasks]
-        head = f"Schedule check. {what} Found: {len(rows)}."
-        return DocumentSection(
-            label=f"Schedule check: {label}",
-            text="\n\n".join([head, *rows]),
-            row_count=len(rows),
-        )
-
-    @staticmethod
-    def _not_run(label: str, what: str, why: str) -> DocumentSection:
-        return DocumentSection(
-            label=f"Schedule check: {label}",
-            text=f"Schedule check. {what} Not checked: {why}",
-        )
-
-    def checks(self) -> list[DocumentSection]:
-        s = self.schedule
-        out = [
-            self._check(
-                "negative total slack",
-                "Incomplete detail tasks whose total slack is below zero.",
-                (t for t in self.open_detail if t.total_slack_minutes < 0),
-                lambda t: f"total slack {self._days(t.total_slack_minutes, t)}",
-            ),
-            self._check(
-                "constraints",
-                "Tasks with any constraint other than As Soon As Possible. "
-                "Hard means Must Start On, Must Finish On, Start No Later "
-                "Than or Finish No Later Than.",
-                (
-                    t
-                    for t in self.active
-                    if t.constraint_type is not ConstraintType.AS_SOON_AS_POSSIBLE
-                ),
-                self._constraint,
-            ),
-        ]
-
-        summary_uids = {t.unique_id for t in s.tasks if t.is_summary}
-        on_summaries = sum(
-            1
-            for r in s.relations
-            if r.predecessor_unique_id in summary_uids
-            or r.successor_unique_id in summary_uids
-        )
-        open_note = (
-            "A link to an inactive task does not count. The first and last "
-            "tasks of a schedule normally appear here."
-            + (
-                f" {on_summaries} link(s) in this file are on summary tasks, "
-                f"and a task driven only through its summary also appears here."
-                if on_summaries
-                else ""
-            )
-        )
-        out += [
-            self._check(
-                "no predecessor",
-                f"Incomplete detail tasks with no predecessor. {open_note}",
-                (t for t in self.open_detail if not self._is_driven(t)),
-                lambda t: "no predecessor"
-                + (
-                    " except inactive tasks"
-                    if self.predecessors[t.unique_id]
-                    else ""
-                ),
-            ),
-            self._check(
-                "no successor",
-                f"Incomplete detail tasks with no successor. {open_note}",
-                (t for t in self.open_detail if not self._drives(t)),
-                lambda t: "no successor"
-                + (
-                    " except inactive tasks" if self.successors[t.unique_id] else ""
-                ),
-            ),
-        ]
-
-        what = "Incomplete detail tasks with a finish at or before the status date."
-        status = s.status_date
-        if status is None:
-            out.append(
-                self._not_run(
-                    "unfinished before the status date",
-                    what,
-                    "the reader returned no status date.",
-                )
-            )
-        else:
-            out.append(
-                self._check(
-                    "unfinished before the status date",
-                    what,
-                    (
-                        t
-                        for t in self.open_detail
-                        if t.finish is not None and t.finish <= status
-                    ),
-                    lambda t: f"finish {_when(t.finish)} | "  # type: ignore[arg-type]
-                    f"{t.percent_complete:g}% complete",
-                )
-            )
-
-        what = "Detail tasks whose finish falls on a later day than the baseline finish."
-        if not any(t.baseline_finish is not None for t in self.detail):
-            out.append(
-                self._not_run(
-                    "finish later than baseline",
-                    what,
-                    "no detail task has a baseline finish.",
-                )
-            )
-        else:
-            out.append(
-                self._check(
-                    "finish later than baseline",
-                    what,
-                    (
-                        t
-                        for t in self.detail
-                        if t.finish is not None
-                        and t.baseline_finish is not None
-                        and t.finish.date() > t.baseline_finish.date()
-                    ),
-                    self._slip,
-                )
-            )
-
-        out.append(
-            self._check(
-                "finish after the deadline",
-                "Tasks with a deadline whose finish is after it.",
-                (
-                    t
-                    for t in self.active
-                    if t.finish is not None
-                    and t.deadline is not None
-                    and t.finish > t.deadline
-                ),
-                lambda t: f"finish {_when(t.finish)} | "  # type: ignore[arg-type]
-                f"deadline {_when(t.deadline)}",  # type: ignore[arg-type]
-            )
-        )
-        return out
-
-    @staticmethod
-    def _slip(task: Task) -> str:
-        assert task.finish is not None and task.baseline_finish is not None
-        days = (task.finish.date() - task.baseline_finish.date()).days
-        return (
-            f"finish {_when(task.finish)} | baseline finish "
-            f"{_when(task.baseline_finish)} | {days} calendar "
-            f"day{'' if days == 1 else 's'} later"
-        )
-
-    def _task_paragraphs(self, t: Task) -> list[str]:
-        parts = [_identity(t)]
-        if _one_line(t.wbs):
-            parts.append(f"WBS {_one_line(t.wbs)}")
-        parts.append(f"outline level {t.outline_level}")
-        for flag, word in (
-            (not t.is_active, "INACTIVE"),
-            (t.is_summary, "summary task"),
-            (t.is_milestone, "milestone"),
-            (t.is_critical_from_msp, "critical"),
-            (t.is_loe, "level of effort"),
-            (t.is_rolling_wave, "rolling wave"),
-            (t.is_schedule_margin, "schedule margin"),
-        ):
-            if flag:
-                parts.append(word)
-        parts.append(f"{t.percent_complete:g}% complete")
-        parts.append(f"duration {self._days(t.duration_minutes, t)}")
-        if 0 < t.percent_complete < 100:
-            parts.append(
-                f"remaining duration {self._days(t.remaining_duration_minutes, t)}"
-            )
-        dates = [
-            ("start", t.start),
-            ("finish", t.finish),
-            ("early start", t.early_start),
-            ("early finish", t.early_finish),
-            ("late start", t.late_start),
-            ("late finish", t.late_finish),
-            ("actual start", t.actual_start),
-            ("actual finish", t.actual_finish),
-            ("baseline start", t.baseline_start),
-            ("baseline finish", t.baseline_finish),
-        ]
-        parts += [f"{name} {_when(value)}" for name, value in dates if value is not None]
-        if t.baseline_start is not None or t.baseline_finish is not None:
-            parts.append(
-                f"baseline duration {self._days(t.baseline_duration_minutes, t)}"
-            )
-        parts.append(f"total slack {self._days(t.total_slack_minutes, t)}")
-        parts.append(f"free slack {self._days(t.free_slack_minutes, t)}")
-        if t.constraint_type is not ConstraintType.AS_SOON_AS_POSSIBLE:
-            parts.append(f"constraint {self._constraint(t)}")
-        if t.deadline is not None:
-            parts.append(f"deadline {_when(t.deadline)}")
-        paragraphs = [" | ".join(parts)]
-        for word, items in (
-            (
-                "predecessors",
-                [
-                    self._link(r.predecessor_unique_id, r)
-                    for r in self.predecessors[t.unique_id]
-                ],
-            ),
-            (
-                "successors",
-                [
-                    self._link(r.successor_unique_id, r)
-                    for r in self.successors[t.unique_id]
-                ],
-            ),
-            ("resources", self.assigned[t.unique_id]),
-        ):
-            for n, item in enumerate(items):
-                joint = f" | {word}: " if n == 0 else ", "
-                if len(paragraphs[-1]) + len(joint) + len(item) > MAX_PARAGRAPH_CHARS:
-                    paragraphs.append(f"{_identity(t)} (continued)")
-                    joint = f" | {word}: "
-                paragraphs[-1] += joint + item
-        return paragraphs
-
-    def tasks(self) -> DocumentSection:
-        rows = [p for t in self.schedule.tasks for p in self._task_paragraphs(t)]
-        head = "Tasks of the schedule in file order, one per paragraph."
-        return DocumentSection(
-            label="Schedule tasks",
-            text="\n\n".join([head, *rows]),
-            row_count=len(self.schedule.tasks),
-        )
-
-    def resources(self) -> DocumentSection:
-        rows = []
-        for r in self.schedule.resources:
-            parts = [
-                f'Resource UID {r.unique_id} "{_one_line(r.name) or "(no name)"}"',
-                r.resource_type.name.lower(),
-            ]
-            if _one_line(r.group):
-                parts.append(f"group {_one_line(r.group)}")
-            if r.resource_type is ResourceType.WORK:
-                parts.append(f"maximum units {r.max_units * 100:g}%")
-            parts.append(f"assignments {self.assignment_count[r.unique_id]}")
-            rows.append(" | ".join(parts))
-        head = "Resources of the schedule, one per paragraph."
-        return DocumentSection(
-            label="Schedule resources",
-            text="\n\n".join([head, *rows]),
-            row_count=len(rows),
-        )
-
-
-def render_schedule(
-    schedule: Schedule, *, reader: str, caveats: Iterable[str] = ()
-) -> tuple[DocumentSection, ...]:
-    """Render ``schedule`` as sections, most important first.
-
-    ``reader`` names what read the file, and ``caveats`` are sentences
-    about what that reader does not see. Both go into the summary text,
-    where a model will meet them, and not only into warnings.
+    A list of two thousand UIDs is longer than one retrieval passage, and
+    the second half of it without a label is two thousand bare numbers.
     """
-    renderer = _Renderer(schedule)
-    sections = [renderer.summary(reader, caveats)]
-    if schedule.tasks:
-        sections += [*renderer.checks(), renderer.tasks()]
+    if not items:
+        return f"- {label}: none."
+    if len(items) == total and total > 1:
+        return f"- {label}: all {total} tasks."
+    blocks: list[list[str]] = [[]]
+    used = 0
+    for item in items:
+        if blocks[-1] and used + len(item) + 2 > MAX_BLOCK_CHARS:
+            blocks.append([])
+            used = 0
+        blocks[-1].append(item)
+        used += len(item) + 2
+    return "\n\n".join(
+        f"- {label}: {len(items)}"
+        + (f", part {number} of {len(blocks)}" if len(blocks) > 1 else "")
+        + f". {', '.join(block)}"
+        for number, block in enumerate(blocks, start=1)
+    )
+
+
+def _points_to_check(view: _View) -> str:
+    """Conditions counted from the task list, each with its definition.
+
+    These are not metric results. The DCMA assessment lives in
+    ``app/metrics`` with its own exclusions and thresholds, and a count
+    here that looked like one of those would be a second answer to the
+    same question.
+    """
+    work, incomplete = view.work, [t for t in view.work if t.percent_complete < 100]
+    no_baseline = [t for t in work if t.baseline_start is None and t.baseline_finish is None]
+    checks: list[tuple[str, list[Task]]] = [
+        (
+            "Incomplete tasks Microsoft Project flags critical",
+            [t for t in incomplete if t.is_critical_from_msp],
+        ),
+        (
+            "Incomplete tasks with negative total slack",
+            [t for t in incomplete if t.total_slack_minutes < 0],
+        ),
+        (
+            "Tasks with no predecessor link of their own",
+            [
+                t
+                for t in work
+                if t.unique_id not in view.has_predecessor
+                and t.unique_id not in view.unread_links
+            ],
+        ),
+        (
+            "Tasks with no successor link of their own"
+            + (
+                " (may include tasks whose successor link could not be read)"
+                if view.unread_links
+                else ""
+            ),
+            [t for t in work if t.unique_id not in view.has_successor],
+        ),
+        (
+            "Tasks with a date constraint that can stop logic moving them "
+            "(Must Start On, Must Finish On, Start or Finish No Later Than)",
+            [t for t in work if t.constraint_type in HARD_CONSTRAINTS],
+        ),
+        ("Tasks with no baseline start or finish", no_baseline),
+        (
+            "Incomplete tasks with no resource assigned, milestones excluded",
+            [
+                t
+                for t in incomplete
+                if not t.is_milestone and not view.assignments[t.unique_id]
+            ],
+        ),
+    ]
+    if view.unread_links:
+        checks.append(
+            (
+                "Tasks with a predecessor link this tool could not read, so not "
+                "counted as having none",
+                [t for t in work if t.unique_id in view.unread_links],
+            )
+        )
+    if view.schedule.status_date is not None:
+        # By day: the status date's time of day is a default nobody chose,
+        # and work done on the day itself is not in the future.
+        status = view.schedule.status_date.date()
+        checks.append(
+            (
+                "Tasks with an actual date after the status date",
+                [
+                    t
+                    for t in work
+                    if (t.actual_start is not None and t.actual_start.date() > status)
+                    or (t.actual_finish is not None and t.actual_finish.date() > status)
+                ],
+            )
+        )
+        checks.append(
+            (
+                "Incomplete tasks whose finish is before the status date",
+                [t for t in incomplete if t.finish is not None and t.finish.date() < status],
+            )
+        )
+
+    lines = [
+        f"POINTS TO CHECK ({view.identity})",
+        "Conditions this tool counted in the task list, with the UIDs that "
+        "meet each. They are not DCMA or any other metric results, apply no "
+        "threshold, and are not findings of error. Summary and inactive "
+        "tasks are left out, and a link on a summary task is not credited "
+        "to the tasks beneath it.",
+    ]
+    lines += [
+        _listing(label, [f"UID {uid}" for uid in sorted(t.unique_id for t in found)], len(work))
+        for label, found in checks
+    ]
+
+    links = sorted(
+        view.links,
+        key=lambda x: (x.successor_unique_id, x.predecessor_unique_id),
+    )
+    for label, wanted in (
+        ("Links with a lead (negative lag)", [x for x in links if x.lag_minutes < 0]),
+        ("Links with a lag", [x for x in links if x.lag_minutes > 0]),
+    ):
+        shown = [f"{view.link(x)} into UID {x.successor_unique_id}" for x in wanted]
+        # No total: "all 3 tasks" would be the wrong noun for links.
+        lines.append(_listing(label, shown, 0))
+    # A blank line between conditions lets an index split between them.
+    return "\n\n".join(lines)
+
+
+def _task_table(view: _View) -> str:
+    def kind(task: Task) -> str:
+        if task.is_summary:
+            return "summary"
+        return "milestone" if task.is_milestone else "task"
+
+    def flags(task: Task) -> str:
+        # Only ever stated when true. A reader that cannot see these
+        # fields leaves them false, and "not LOE" would then be a claim.
+        named = (
+            (not task.is_active, "INACTIVE"),
+            (task.is_loe, "level of effort"),
+            (task.is_rolling_wave, "rolling wave"),
+            (task.is_schedule_margin, "schedule margin"),
+        )
+        return ", ".join(name for present, name in named if present)
+
+    def baseline_duration(task: Task) -> str:
+        # The parser stores 0 for "no baseline". Beside two empty dates
+        # that zero would read as a baselined milestone.
+        if task.baseline_start is None and task.baseline_finish is None:
+            return ""
+        return view.days(task.baseline_duration_minutes)
+
+    def constraint(task: Task) -> str:
+        if task.constraint_type is ConstraintType.AS_SOON_AS_POSSIBLE:
+            return ""
+        name = _CONSTRAINT_NAMES[task.constraint_type]
+        return f"{name} {_date(task.constraint_date)}".strip()
+
+    def resources(task: Task) -> str:
+        return "; ".join(
+            view.resource_names.get(a.resource_unique_id) or f"resource UID {a.resource_unique_id}"
+            for a in view.assignments[task.unique_id]
+        )
+
+    columns: list[tuple[str, Callable[[Task], str]]] = [
+        ("UID", lambda t: str(t.unique_id)),
+        ("ID", lambda t: str(t.task_id)),
+        ("WBS", lambda t: t.wbs),
+        ("Outline level", lambda t: str(t.outline_level)),
+        ("Name", lambda t: t.name),
+        ("Kind", kind),
+        ("Flags", flags),
+        ("Duration (days)", lambda t: view.days(t.duration_minutes)),
+        ("Start", lambda t: _date(t.start)),
+        ("Finish", lambda t: _date(t.finish)),
+        ("Complete (%)", lambda t: _number(t.percent_complete)),
+        ("Remaining (days)", lambda t: view.days(t.remaining_duration_minutes)),
+        ("Total slack (days)", lambda t: view.days(t.total_slack_minutes)),
+        ("Free slack (days)", lambda t: view.days(t.free_slack_minutes)),
+        ("Critical", lambda t: "yes" if t.is_critical_from_msp else "no"),
+        ("Baseline start", lambda t: _date(t.baseline_start)),
+        ("Baseline finish", lambda t: _date(t.baseline_finish)),
+        ("Baseline duration (days)", baseline_duration),
+        ("Actual start", lambda t: _date(t.actual_start)),
+        ("Actual finish", lambda t: _date(t.actual_finish)),
+        ("Constraint (blank = As Soon As Possible)", constraint),
+        ("Deadline", lambda t: _date(t.deadline)),
+        (
+            "Predecessors (UID, link type, lag)",
+            lambda t: ", ".join(view.link(x) for x in view.predecessors[t.unique_id]),
+        ),
+        ("Resources", resources),
+    ]
+    return _table(f"TASKS ({view.identity})", columns, view.tasks)
+
+
+def _resource_table(view: _View) -> str:
+    tasks: dict[int, set[int]] = defaultdict(set)
+    work: Counter[int] = Counter()
+    for assignment in view.live_assignments:
+        tasks[assignment.resource_unique_id].add(assignment.task_unique_id)
+        work[assignment.resource_unique_id] += assignment.work_minutes
+
+    columns = [
+        ("UID", lambda r: str(r.unique_id)),
+        ("Name", lambda r: r.name),
+        ("Type", lambda r: r.resource_type.name.lower()),
+        ("Group", lambda r: r.group),
+        ("Tasks assigned (inactive left out)", lambda r: str(len(tasks[r.unique_id]))),
+        (
+            # Project stores a quantity, not time, against a material and
+            # nothing meaningful against a cost resource.
+            "Work (hours, work resources only)",
+            lambda r: _number(work[r.unique_id] / 60)
+            if r.resource_type is ResourceType.WORK
+            else "",
+        ),
+    ]
+    ordered = sorted(view.schedule.resources, key=lambda r: (r.resource_id, r.unique_id))
+    return _table(f"RESOURCES ({view.identity})", columns, ordered)
+
+
+def schedule_sections(schedule: Schedule, *, reader: str) -> tuple[DocumentSection, ...]:
+    """The schedule as sections, summary first and the task list last.
+
+    ``reader`` is the sentence that says what read the file. Two readers
+    of one file can disagree, so the text always says which one spoke.
+    An empty schedule still yields its summary: "this file has no tasks"
+    is a finding, and an empty extraction would be reported to the model
+    as a file nobody could read.
+    """
+    view = _View(schedule)
+    sections = [DocumentSection(label="Schedule summary", text=_summary(view, reader))]
+    if view.tasks:
+        sections.append(
+            DocumentSection(label="Points to check", text=_points_to_check(view))
+        )
     if schedule.resources:
-        sections.append(renderer.resources())
+        sections.append(
+            DocumentSection(
+                label="Resources",
+                text=_resource_table(view),
+                row_count=len(schedule.resources),
+            )
+        )
+    if view.tasks:
+        sections.append(
+            DocumentSection(
+                label="Tasks", text=_task_table(view), row_count=len(view.tasks)
+            )
+        )
     return tuple(sections)
 
 
-__all__ = ["render_schedule"]
+__all__ = ["MAX_BLOCK_CHARS", "NOT_READ", "NO_STATUS_DATE", "schedule_sections"]

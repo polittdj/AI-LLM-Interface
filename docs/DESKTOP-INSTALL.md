@@ -21,9 +21,9 @@ nothing is reachable from the network.
 - **Python 3.11 or newer** on `PATH`. If you run the portable Python
   tree, start the shortcut from a shell where that PATH is set.
 - **No administrator rights.**
-- **Microsoft Project** is optional, and only `.mpp` files need it. The
-  README section *Microsoft Project files* says how to switch that on.
-  Nothing here uses Java.
+- **Microsoft Project** is optional. It is needed only to read `.mpp`
+  files. Close it before adding one; the tool will not read a schedule
+  while Project is open.
 
 ## Install
 
@@ -46,6 +46,12 @@ If port 5000 is already taken:
 powershell -ExecutionPolicy Bypass -File scripts\Install-DesktopShortcut.ps1 -Port 5001
 ```
 
+The launcher makes a new session key each time it starts, unless
+`FLASK_SECRET_KEY` is already set on your account. It is not written to
+disk. If you use the schedule dashboard, click **End Session** there
+before you stop the tool: files uploaded to the dashboard stay on disk
+until you do, and a later run cannot see them.
+
 ## Stopping it
 
 Double-click **Analyst AI - Stop**, or close the launcher window, or
@@ -55,12 +61,6 @@ The Stop shortcut asks before it acts, because **stopping discards every
 open conversation**. Conversations are held in memory and never written
 to disk, so they cannot be recovered. Project workspaces live on disk
 and are unaffected.
-
-**If you uploaded files to the schedule dashboard at `/`, choose End
-Session there before you stop.** Those files stay on disk until you do
-(`%TEMP%\asas_uploads`, unless `UPLOAD_ROOT` says otherwise), and a new
-start is a new browser session that can no longer see or delete them. To
-keep one session across restarts, set your own `FLASK_SECRET_KEY`.
 
 It also refuses to stop anything this repository did not start. It finds
 whatever is listening on the port, compares that process's executable

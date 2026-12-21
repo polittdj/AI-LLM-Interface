@@ -1,169 +1,109 @@
-"""Microsoft Project ``.mpp`` reader: a parsed schedule, as text.
+"""Native Microsoft Project ``.mpp`` reader for chat and workspaces.
 
-``.mpp`` is a closed binary format, so unlike every other extractor here
-this one does not read the bytes itself. It hands the file to a
-**reader** that returns an :class:`app.models.Schedule`, and
-:mod:`app.documents.schedule_text` renders that. The reader is
-injectable, so nothing in this module depends on which one it is.
+``.mpp`` is a closed binary format, so this extractor reads nothing
+itself. It asks a *reader* for an :class:`app.models.Schedule` and
+renders that as text (:mod:`app.documents.schedule_text`). The reader is
+injectable for the reason the dashboard provider's is: the only one built
+drives Microsoft Project, which no test machine has.
 
-One reader exists: Microsoft Project itself, through
-:func:`app.parsers.parse_mpp`. It is used only where
-``SCHEDULE_PARSER_ENABLED`` is set, the host is Windows, and ``pywin32``
-imports. That is the same switch the schedule dashboard uses, and it is
-off by default, because reading a file starts Microsoft Project on the
-analyst's own desktop session. Where no reader is available the file is
-refused with what to do instead, and nothing is guessed from its bytes.
+**The default reader is Microsoft Project itself**, through
+:func:`app.parsers.parse_mpp`: the locked parser decision
+(``BUILD-PLAN.md §2.3``), and the only reader whose dates and slack are
+the scheduling engine's own. MPXJ is not used; that decision excludes it.
 
-A read is refused while Microsoft Project is open, because it could
-close the analyst's own session
-(:func:`app.parsers.zombie_cleanup.require_project_closed`).
+Links are read tolerantly here and strictly on the dashboard. The
+dashboard computes a critical path, which one missing link makes wrong,
+so it refuses. This path shows the schedule, so one link to another
+project's file must not cost the analyst the other four thousand tasks;
+what was left out is listed at the top of the text.
+
+Failure messages are fixed sentences chosen by exception class. Parser
+exceptions carry the scratch path, with the Windows user name in it, and
+fragments of file content.
 """
 
 from __future__ import annotations
 
-import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
 
-from app.config import Config
 from app.documents.base import (
     DocumentExtractor,
     ExtractedDocument,
     ExtractorUnavailableError,
     MalformedDocumentError,
 )
-from app.documents.schedule_text import render_schedule
+from app.documents.schedule_text import schedule_sections
 from app.models import Schedule
-from app.parsers.com_parser import parse_mpp
-from app.parsers.exceptions import (
-    COMUnavailableError,
-    MPOpenError,
-    ParserError,
-    ProjectInUseError,
-)
 
-#: First bytes of an OLE compound file, the container ``.mpp`` uses.
-OLE_SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
+_OLE_SIGNATURE = bytes.fromhex("D0CF11E0A1B11AE1")
+"""First eight bytes of an OLE compound file, the container ``.mpp`` uses.
+
+Checked before Microsoft Project is started. Given a text file, Project
+opens an import wizard, on a window nobody can see.
+"""
 
 
-class ScheduleReader(Protocol):
-    """Anything that turns a ``.mpp`` path into a :class:`Schedule`."""
+@dataclass(frozen=True, slots=True)
+class ScheduleReader:
+    """Something that turns an ``.mpp`` into a :class:`Schedule`.
 
-    #: Named in the extracted text, so a figure can be traced to it.
+    ``name`` is printed at the top of the extracted text, so a figure can
+    always be traced to what read it.
+    """
+
     name: str
-
-    #: What this reader does not see, one sentence each. Also in the text.
-    caveats: tuple[str, ...]
-
-    def read(self, path: Path) -> Schedule: ...
+    read: Callable[[Path], Schedule]
 
 
-class MicrosoftProjectReader:
-    """Reads through an installed Microsoft Project."""
+def _read_with_microsoft_project(path: Path) -> Schedule:
+    from app.parsers import parse_mpp
 
-    name = "Microsoft Project, through automation"
-    caveats = (
-        "The critical path computed from this reader's output matched "
-        "Microsoft Project on two real schedules in 2026. Dates, lags and "
-        "resources were not compared one by one: check a few against "
-        "Project before relying on them.",
-        "Task calendars, calendar exceptions, and level-of-effort, "
-        "rolling-wave and schedule-margin markings are not read.",
-    )
-
-    @staticmethod
-    def is_available() -> bool:
-        """True when switched on, on Windows, with ``pywin32`` present.
-
-        Does not prove that Microsoft Project is installed; only a read
-        shows that, and :meth:`read` then raises
-        :class:`COMUnavailableError`.
-        """
-        if not Config.is_real_parser_enabled() or sys.platform != "win32":
-            return False
-        try:
-            import win32com.client  # noqa: F401, PLC0415
-        except ImportError:
-            return False
-        return True
-
-    def read(self, path: Path) -> Schedule:
-        return parse_mpp(path)
+    return parse_mpp(path, strict_links=False)
 
 
-def default_reader() -> ScheduleReader | None:
-    """The reader this installation can use, or ``None``."""
-    return MicrosoftProjectReader() if MicrosoftProjectReader.is_available() else None
+MICROSOFT_PROJECT = ScheduleReader(
+    name="Microsoft Project on this computer, through its automation interface",
+    read=_read_with_microsoft_project,
+)
 
 
 class MppExtractor(DocumentExtractor):
-    """Reads a Microsoft Project ``.mpp`` into labelled text."""
+    """Reads ``.mpp`` into labelled text through a :class:`ScheduleReader`."""
 
     extensions = (".mpp",)
     kind = "ms-project"
 
-    def __init__(self, reader: ScheduleReader | None = None) -> None:
+    def __init__(self, reader: ScheduleReader = MICROSOFT_PROJECT) -> None:
         self._reader = reader
 
     def extract(self, path: Path) -> ExtractedDocument:
-        self._require_ole(path)
+        name = path.name
+        _require_ole_container(path)
+        schedule = self._read(path)
 
-        # Resolved for each file, not at construction: the registry
-        # builds this object once and keeps it for the process.
-        reader = self._reader or default_reader()
-        if reader is None:
-            why = (
-                "is switched on, but does not work on this computer: it needs "
-                "Windows, Microsoft Project and the pywin32 package"
-                if Config.is_real_parser_enabled()
-                else "is not switched on in this installation; the README "
-                "section on Microsoft Project files says how"
-            )
-            raise ExtractorUnavailableError(
-                f"{path.name} is a Microsoft Project file, and reading those "
-                f"directly {why}. What works on any computer: in Microsoft "
-                f"Project, choose File, Save As, XML Format (*.xml), and "
-                f"attach the .xml file instead."
-            )
-
-        try:
-            schedule = reader.read(path)
-        except ProjectInUseError as exc:
-            raise ExtractorUnavailableError(
-                f"{path.name} was not read. {exc}"
-            ) from exc
-        except COMUnavailableError as exc:
-            raise ExtractorUnavailableError(
-                f"{path.name} was not read: Microsoft Project could not be "
-                f"started. Check that it is installed on this computer and "
-                f"opens normally."
-            ) from exc
-        except MPOpenError as exc:
-            raise MalformedDocumentError(
-                f"{path.name} was not read: Microsoft Project would not open "
-                f"it. It may be damaged, protected by a password, or saved "
-                f"by a newer version."
-            ) from exc
-        except Exception as exc:  # noqa: BLE001 — a reader is third-party ground
-            raise MalformedDocumentError(
-                f"{path.name} could not be read as a schedule, so nothing "
-                f"was taken from it. {self._detail(exc, path)}"
-            ) from exc
-
-        warnings = list(reader.caveats)
+        warnings: list[str] = []
+        if not schedule.tasks:
+            warnings.append(f"{name} opened, and contains no tasks.")
         if schedule.status_date is None:
             warnings.append(
-                f"{path.name}: no status date was read. Set one in Microsoft "
-                f"Project if progress against it matters."
+                f"{name} has no status date set. Progress and lateness cannot "
+                f"be judged against one."
             )
+        if schedule.reader_notes:
+            warnings.append(
+                f"{name}: {len(schedule.reader_notes)} item(s) could not be "
+                f"read and are listed at the top of the extracted text. First: "
+                f"{schedule.reader_notes[0]}."
+            )
+
         return ExtractedDocument(
-            source_name=path.name,
+            source_name=name,
             kind=self.kind,
-            sections=render_schedule(
-                schedule, reader=reader.name, caveats=reader.caveats
-            ),
+            sections=schedule_sections(schedule, reader=self._reader.name),
             metadata={
-                "reader": reader.name,
+                "reader": self._reader.name,
                 "tasks": str(len(schedule.tasks)),
                 "links": str(len(schedule.relations)),
                 "resources": str(len(schedule.resources)),
@@ -171,42 +111,54 @@ class MppExtractor(DocumentExtractor):
             warnings=tuple(warnings),
         )
 
-    @staticmethod
-    def _require_ole(path: Path) -> None:
-        """Refuse a file that is not a ``.mpp`` before anything opens it."""
+    def _read(self, path: Path) -> Schedule:
+        from app.parsers.exceptions import (
+            COMUnavailableError,
+            MPOpenError,
+            ReadRefusedError,
+        )
+
+        name = path.name
         try:
-            with path.open("rb") as handle:
-                head = handle.read(len(OLE_SIGNATURE))
-        except OSError as exc:
-            raise MalformedDocumentError(
-                f"Could not read {path.name}: {type(exc).__name__}."
+            return self._reader.read(path)
+        except ReadRefusedError as exc:
+            # The ones whose text is written for the analyst and is constant.
+            raise ExtractorUnavailableError(f"{name} was not read. {exc}") from exc
+        except COMUnavailableError as exc:
+            raise ExtractorUnavailableError(
+                f"{name} was not read. A .mpp file can only be read where "
+                f"Microsoft Project is installed, and this tool could not "
+                f"start it on this computer. If you can open the file in "
+                f"Microsoft Project elsewhere, use File > Save As > XML Format "
+                f"and add the .xml file instead."
             ) from exc
-        if head != OLE_SIGNATURE:
+        except MPOpenError as exc:
             raise MalformedDocumentError(
-                f"{path.name} is named .mpp but is not a Microsoft Project "
-                f"file: it does not begin the way one does."
-            )
-
-    @staticmethod
-    def _detail(exc: Exception, path: Path) -> str:
-        """What went wrong, in words this tool wrote itself.
-
-        A parser error that wraps another repeats that one's text, which
-        can be an automation error naming the analyst's own folders. Only
-        its type is given then.
-        """
-        if not isinstance(exc, ParserError) or exc.__cause__ is not None:
-            return f"The error was {type(exc.__cause__ or exc).__name__}."
-        lines = str(exc).strip().splitlines()
-        first = lines[0] if lines else type(exc).__name__
-        for full in (str(path), str(path.absolute())):
-            first = first.replace(full, path.name)
-        return f"The parser reported: {first}."
+                f"{name} was not read. Microsoft Project would not open it. "
+                f"It may be damaged, protected by a password, or saved by a "
+                f"newer version than the one installed here."
+            ) from exc
+        except Exception as exc:  # noqa: BLE001 — COM raises its own types
+            raise MalformedDocumentError(
+                f"{name} was not read. Microsoft Project opened it, but its "
+                f"contents could not be read completely "
+                f"({type(exc).__name__}), so nothing from it is shown."
+            ) from exc
 
 
-__all__ = [
-    "MicrosoftProjectReader",
-    "MppExtractor",
-    "ScheduleReader",
-    "default_reader",
-]
+def _require_ole_container(path: Path) -> None:
+    try:
+        with path.open("rb") as handle:
+            signature = handle.read(len(_OLE_SIGNATURE))
+    except OSError as exc:
+        raise MalformedDocumentError(
+            f"Could not read {path.name}: {type(exc).__name__}."
+        ) from exc
+    if signature != _OLE_SIGNATURE:
+        raise MalformedDocumentError(
+            f"{path.name} is not a Microsoft Project file. Its extension is "
+            f".mpp but its contents are something else, so it was not opened."
+        )
+
+
+__all__ = ["MICROSOFT_PROJECT", "MppExtractor", "ScheduleReader"]

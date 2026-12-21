@@ -1,52 +1,105 @@
-"""Deleting the scratch copy of an uploaded document.
+"""Deleting the scratch copy of an upload, including when it will not go.
 
-Every upload path writes the bytes to a temporary file, extracts, and
-deletes the file in a ``finally``, so no copy of a controlled document
-outlives the request (``cui-compliance-constraints §2c``). On Windows a
-file another program holds open cannot be deleted, and reading an
-``.mpp`` hands the file to another program, which lets go of it a moment
-after it is told to. So a refusal is retried for a few seconds.
-
-A copy that still cannot be deleted is reported, not passed over: the
-upload fails, and the message says where the copy is.
+Every upload path writes the bytes to disk because extractors read from a
+path, and deletes them in the same request (``cui-compliance-constraints
+§2c``). Until ``.mpp`` that delete could not fail for an ordinary reason:
+each extractor closed its own handle. Microsoft Project is another
+process, and Windows refuses to delete a file it still holds. A
+``PermissionError`` raised inside the ``finally`` then replaced the
+sentence explaining the failure with a bare 500, and the copy stayed.
 """
 
 from __future__ import annotations
 
+import atexit
+import threading
 import time
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
-from app.documents.base import DocumentError
+from app.documents.base import DocumentError, ExtractedDocument
 
-#: How long a file that is held open is given to be released.
-DELETE_WAIT_SECONDS = 10.0
+_ATTEMPTS = 5
+_PAUSE_SECONDS = 0.2
 
-_POLL_SECONDS = 0.25
-
-
-class ScratchCopyLeftError(DocumentError):
-    """Raised when the temporary copy of an upload could not be deleted."""
+_LEFT_BEHIND: set[Path] = set()
+_LOCK = threading.Lock()
 
 
-def delete_scratch(path: Path, display_name: str) -> None:
-    """Delete ``path``, waiting briefly for another program to release it.
+def discard(path: Path | str) -> bool:
+    """Delete ``path``. False when another program still holds it.
 
-    ``display_name`` is the name the analyst knows the file by.
+    Never raises for that reason, so it is safe in a ``finally``. A copy
+    that would not go is tried again on the next call and at exit.
     """
-    deadline = time.monotonic() + DELETE_WAIT_SECONDS
-    while True:
+    retry_left_behind()
+    target = Path(path)
+    for attempt in range(_ATTEMPTS):
         try:
-            path.unlink(missing_ok=True)
-            return
-        except OSError as exc:
-            if time.monotonic() >= deadline:
-                raise ScratchCopyLeftError(
-                    f"{display_name} was not added: the temporary copy made "
-                    f"to read it could not be deleted, because another "
-                    f"program has it open. Close Microsoft Project if it is "
-                    f"running, then delete {path}."
-                ) from exc
-        time.sleep(_POLL_SECONDS)
+            target.unlink(missing_ok=True)
+            return True
+        except OSError:
+            if attempt < _ATTEMPTS - 1:
+                time.sleep(_PAUSE_SECONDS)
+    with _LOCK:
+        _LEFT_BEHIND.add(target)
+    return False
 
 
-__all__ = ["ScratchCopyLeftError", "delete_scratch"]
+@atexit.register
+def retry_left_behind() -> None:
+    """Try again for every copy an earlier call could not delete."""
+    with _LOCK:
+        for target in list(_LEFT_BEHIND):
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                continue
+            _LEFT_BEHIND.discard(target)
+
+
+_COPY_REMAINS = (
+    "The temporary copy made for reading could not be deleted, because "
+    "another program still has it open. This tool tries again when the next "
+    "file is added and when it stops. Closing Microsoft Project releases it."
+)
+
+
+def read_and_discard(
+    path: Path | str, name: str, read: Callable[[], ExtractedDocument]
+) -> ExtractedDocument:
+    """Run ``read``, delete ``path``, and say so if the copy stays.
+
+    The one way the three upload paths read a scratch copy. ``name`` is
+    what the analyst calls the file. A copy that remains is reported
+    whether or not the read worked: a read that timed out is when Project
+    is likeliest to be holding the file still.
+    """
+    try:
+        document = read()
+    except DocumentError as exc:
+        if discard(path):
+            raise
+        noted = _with_sentence(exc, _COPY_REMAINS)
+        if noted is None:
+            raise
+        # The originating error stays ``__cause__``, as the registry keeps it.
+        raise noted from (exc.__cause__ if exc.__cause__ is not None else exc)
+    except BaseException:
+        discard(path)
+        raise
+    if discard(path):
+        return document
+    return replace(document, warnings=(*document.warnings, f"{name}: {_COPY_REMAINS}"))
+
+
+def _with_sentence(exc: DocumentError, sentence: str) -> DocumentError | None:
+    """The same failure saying one thing more, or None if it cannot."""
+    try:
+        return type(exc)(f"{exc} {sentence}")
+    except TypeError:
+        return None
+
+
+__all__ = ["discard", "read_and_discard", "retry_left_behind"]
