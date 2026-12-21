@@ -7,7 +7,7 @@ this one does not read the bytes itself. It hands the file to a
 injectable, so nothing in this module depends on which one it is.
 
 One reader exists: Microsoft Project itself, through
-:class:`app.parsers.MPProjectParser`. It is used only where
+:func:`app.parsers.parse_mpp`. It is used only where
 ``SCHEDULE_PARSER_ENABLED`` is set, the host is Windows, and ``pywin32``
 imports. That is the same switch the schedule dashboard uses, and it is
 off by default, because reading a file starts Microsoft Project on the
@@ -22,7 +22,6 @@ close the analyst's own session
 from __future__ import annotations
 
 import sys
-import threading
 from pathlib import Path
 from typing import Protocol
 
@@ -35,14 +34,16 @@ from app.documents.base import (
 )
 from app.documents.schedule_text import render_schedule
 from app.models import Schedule
-from app.parsers.com_parser import MPProjectParser
-from app.parsers.exceptions import COMUnavailableError, ProjectInUseError
+from app.parsers.com_parser import parse_mpp
+from app.parsers.exceptions import (
+    COMUnavailableError,
+    MPOpenError,
+    ParserError,
+    ProjectInUseError,
+)
 
 #: First bytes of an OLE compound file, the container ``.mpp`` uses.
 OLE_SIGNATURE = bytes.fromhex("d0cf11e0a1b11ae1")
-
-#: How long one read waits for another before giving up.
-READ_WAIT_SECONDS = 120.0
 
 
 class ScheduleReader(Protocol):
@@ -58,7 +59,7 @@ class ScheduleReader(Protocol):
 
 
 class MicrosoftProjectReader:
-    """Reads through an installed Microsoft Project, one file at a time."""
+    """Reads through an installed Microsoft Project."""
 
     name = "Microsoft Project, through automation"
     caveats = (
@@ -69,10 +70,6 @@ class MicrosoftProjectReader:
         "Task calendars, calendar exceptions, and level-of-effort, "
         "rolling-wave and schedule-margin markings are not read.",
     )
-
-    # Microsoft Project automation is single-threaded, and two drops can
-    # arrive on two request threads.
-    _lock = threading.Lock()
 
     @staticmethod
     def is_available() -> bool:
@@ -91,16 +88,7 @@ class MicrosoftProjectReader:
         return True
 
     def read(self, path: Path) -> Schedule:
-        if not self._lock.acquire(timeout=READ_WAIT_SECONDS):
-            raise ProjectInUseError(
-                "Another Microsoft Project file is still being read. Try "
-                "again when it has finished."
-            )
-        try:
-            with MPProjectParser() as parser:
-                return parser.parse(path)
-        finally:
-            self._lock.release()
+        return parse_mpp(path)
 
 
 def default_reader() -> ScheduleReader | None:
@@ -124,13 +112,18 @@ class MppExtractor(DocumentExtractor):
         # builds this object once and keeps it for the process.
         reader = self._reader or default_reader()
         if reader is None:
+            why = (
+                "is switched on, but does not work on this computer: it needs "
+                "Windows, Microsoft Project and the pywin32 package"
+                if Config.is_real_parser_enabled()
+                else "is not switched on in this installation; the README "
+                "section on Microsoft Project files says how"
+            )
             raise ExtractorUnavailableError(
                 f"{path.name} is a Microsoft Project file, and reading those "
-                f"directly is not switched on in this installation. In "
-                f"Microsoft Project, choose File, Save As, XML Format "
-                f"(*.xml), and attach the .xml file instead. The README "
-                f"section on Microsoft Project files says how to switch "
-                f"direct reading on."
+                f"directly {why}. What works on any computer: in Microsoft "
+                f"Project, choose File, Save As, XML Format (*.xml), and "
+                f"attach the .xml file instead."
             )
 
         try:
@@ -144,6 +137,12 @@ class MppExtractor(DocumentExtractor):
                 f"{path.name} was not read: Microsoft Project could not be "
                 f"started. Check that it is installed on this computer and "
                 f"opens normally."
+            ) from exc
+        except MPOpenError as exc:
+            raise MalformedDocumentError(
+                f"{path.name} was not read: Microsoft Project would not open "
+                f"it. It may be damaged, protected by a password, or saved "
+                f"by a newer version."
             ) from exc
         except Exception as exc:  # noqa: BLE001 — a reader is third-party ground
             raise MalformedDocumentError(
@@ -190,14 +189,19 @@ class MppExtractor(DocumentExtractor):
 
     @staticmethod
     def _detail(exc: Exception, path: Path) -> str:
-        """The first line of the failure, without the scratch folder."""
+        """What went wrong, in words this tool wrote itself.
+
+        A parser error that wraps another repeats that one's text, which
+        can be an automation error naming the analyst's own folders. Only
+        its type is given then.
+        """
+        if not isinstance(exc, ParserError) or exc.__cause__ is not None:
+            return f"The error was {type(exc.__cause__ or exc).__name__}."
         lines = str(exc).strip().splitlines()
-        first = lines[0] if lines else ""
+        first = lines[0] if lines else type(exc).__name__
         for full in (str(path), str(path.absolute())):
             first = first.replace(full, path.name)
-        return f"Detail: {type(exc).__name__}: {first}" if first else (
-            f"Detail: {type(exc).__name__}."
-        )
+        return f"The parser reported: {first}."
 
 
 __all__ = [

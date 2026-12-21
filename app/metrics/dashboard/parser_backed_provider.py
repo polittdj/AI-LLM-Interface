@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING
 
 from app.contracts.dashboard_metrics import DashboardMetrics
 from app.contracts.dashboard_series import DashboardSeries, ScheduleSnapshot
+from app.parsers.exceptions import ProjectInUseError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -91,7 +92,12 @@ def _safe_error(exc: Exception) -> str:
     local detail). Only the exception *category* (never its message)
     reaches ``error`` (cui-compliance-constraints §§2a, 2b; CLAUDE.md §8).
     Full detail, if ever needed, is the parser's own local-only concern.
+
+    One exception is quoted: :class:`ProjectInUseError` says to close
+    Microsoft Project, its text is fixed, and it never carries a path.
     """
+    if isinstance(exc, ProjectInUseError):
+        return str(exc)
     if isinstance(exc, FileNotFoundError):
         return "The uploaded file could not be located in local storage."
     if isinstance(exc, ValueError):

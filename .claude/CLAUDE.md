@@ -100,16 +100,21 @@ not modify them.
   the branch is whole and nothing further is planned for it; (2) the
   `test` check is green on the exact head, the pytest count read from
   the job log and not from the badge; (3) no question is open that is
-  the operator's to decide; (4) squash merge, then one comment on the
-  pull request saying a session merged it under this ruling — **the
+  the operator's to decide; (4) **no bot review is still running on that
+  head** — marking a pull request ready starts one, so wait for its
+  verdict and deal with anything real in it first (added on the
+  operator's instruction, 2026-12-21, after #124 merged 2 minutes 7
+  seconds before Codex finished with it); (5) squash merge, then one comment on
+  the pull request saying a session merged it under this ruling — **the
   API records the operator's account as the merger either way**, so
   that comment is the only trail. Never merge on red, never bypass a
   protection, never approve. **A session merging its own work is not
-  review.** The remedy the 2026-09-21 ruling prescribed is still
-  unapplied, and one part of it now conflicts with this ruling: a
-  required approving review would leave nobody able to merge.
-  Requiring the `test` check on `main` would not, and would make
-  clause (2) GitHub's rule instead of a session's promise.
+  review.** The remedy the 2026-09-21 ruling prescribed was applied the
+  same day in the form that fits this ruling: `main` requires the
+  `test` check, for administrators too, so clause (2) is GitHub's rule
+  and not a session's promise. An approving review is not required; it
+  would leave nobody able to merge. See the last status measurement
+  below.
 - **Eighteen impulse-merge incidents are recorded.** The first six:
   Sessions 2, 6, 17/18,
   two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and merged at
@@ -318,15 +323,21 @@ not modify them.
   re-read 2026-12-21). Green is not reviewed: `pulls/123/reviews` is
   empty; no human or bot reviewed it. Codex's quota notice was created
   at `06:59:15Z`, **four seconds before** `merged_at`.
-- **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Fifteen for fifteen across #95, #96, #100, #101,
+- **Codex reviews again, as of 2026-12-21.** On #124 it opened its
+  summary at `21:50:21Z`, finished at `21:52:38Z` on head `a066778` with
+  no findings, and left a 👍 at `21:52:41Z`. The merge, at `21:50:31Z`,
+  had not waited for it, which is why the gate above has clause (4).
+  (#124 was marked ready at `21:50:09Z`, 22 seconds before the merge, all
+  from the API. It is not an incident: a session merged it under the
+  ruling.) Read what Codex did on the pull request in hand; the entry
+  below is the record of when it could not run, not a prediction.
+- **Until then its quota was exhausted every time.** Fifteen for fifteen across #95, #96, #100, #101,
   #103, #114, #115, #116, #117, #118, #119, #120, #121, #122 and #123. A report that #119 had no
   Codex comment at all was true until `00:23:12Z` and false after it.
   **An absence holds only as of the moment it was checked — record the
   moment with it, and re-read before relying on it.**
-  Treat "ready for review" on this
-  repository as meaning *no review will occur* unless a human performs
-  one, because no bot is going to.
+  This entry used to conclude that no bot would ever review here. #124
+  disproved it within the day.
 - **A draft is not protection.** Both #7 and #8 orphaned a commit that
   was pushed to a branch whose PR was still in draft. A session cannot
   make a merge wait, so it must not leave a half-finished unit sitting
@@ -376,6 +387,16 @@ not modify them.
   `main @ 961c9f0` (164 commits) is `"protected": false`** (same
   endpoint). Fourteen incidents, #5 through #18, now post-date the
   ruling. Nothing was pushed to `main` in the 88 days between.
+- **Measured 2026-12-21T21:58:21Z: `main @ 6a12a85` (165 commits) is
+  `"protected": true`** (same endpoint, and `/protection`). The operator
+  created the rule after #124. It requires the `test` check from GitHub
+  Actions, applies to administrators (`enforce_admins` on), and refuses
+  force pushes and deletion. It does not require a pull request review,
+  nor a branch that is up to date with `main`. **The control exists now,
+  so the entries above are history.** GitHub's settings page says the
+  operator's Free plan enforces such a rule on public repositories only
+  (operator-reported, not checked here), so making this repository
+  private would switch it off.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author

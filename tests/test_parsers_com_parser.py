@@ -971,6 +971,9 @@ class TestDocumentedNames:
         project = make_minimal_project()
         project.Tasks[1].Active = False
         assert [t.is_active for t in self._schedule(project).tasks] == [True, False]
+        # A version without the property has no inactive tasks.
+        del project.Tasks[1].Active
+        assert self._schedule(project).tasks[1].is_active is True
 
     def test_zero_units_stay_zero(self) -> None:
         project = make_minimal_project()
@@ -1012,8 +1015,9 @@ class TestTheRightFileIsRead:
         app = FakeMSProjectApp(project)
         with _parser_with(app) as parser, pytest.raises(
             CorruptScheduleError, match="not the file"
-        ):
+        ) as excinfo:
             parser.parse(tmp_path / "x.mpp")
+        assert "somebody else" not in str(excinfo.value)
         assert not app.closed
 
     def test_the_same_file_under_another_spelling_is_accepted(self, tmp_path) -> None:
@@ -1021,3 +1025,79 @@ class TestTheRightFileIsRead:
         project.FullName = r"C:\Users\LONGNA~1\X.MPP"
         with _parser_with(FakeMSProjectApp(project)) as parser:
             assert len(parser.parse(tmp_path / "x.mpp").tasks) == 2
+
+    def test_a_schedule_opened_meanwhile_is_not_closed_or_quit(self, tmp_path) -> None:
+        """It joined this instance while the file was being read."""
+        project = make_minimal_project()
+        app = FakeMSProjectApp(project)
+        theirs = FakeProject()
+        theirs.FullName = r"C:\Work\analyst.mpp"
+        theirs.Path = r"C:\Work"
+        with _parser_with(app) as parser:
+            extract = parser._extract_schedule
+
+            def extract_then_switch(active):
+                schedule = extract(active)
+                app.ActiveProject = theirs
+                app.Projects = [project, theirs]
+                return schedule
+
+            parser._extract_schedule = extract_then_switch  # type: ignore[method-assign]
+            assert parser.parse(tmp_path / "x.mpp").tasks
+        assert not app.closed
+        assert not app.quit_called
+        assert app.Visible is True
+        assert app.DisplayAlerts is True
+
+    @pytest.mark.parametrize(
+        ("path", "saved", "quits"),
+        [("", True, True), ("", False, False), (r"C:\Work", True, False)],
+    )
+    def test_only_a_blank_untouched_project_is_quit_over(
+        self, tmp_path, path, saved, quits
+    ) -> None:
+        other = FakeProject()
+        other.FullName, other.Path, other.Saved = "Project1", path, saved
+        app = FakeMSProjectApp()
+        app.Projects = [other]
+        with _parser_with(app) as parser:
+            parser.parse(tmp_path / "x.mpp")
+        assert app.quit_called is quits
+
+    def test_two_files_with_one_parser_check_and_start_once(self, tmp_path) -> None:
+        app = FakeMSProjectApp()
+        starts: list[str] = []
+
+        def dispatch(prog_id):
+            starts.append(prog_id)
+            return app
+
+        checks: list[None] = []
+        with MPProjectParser(
+            dispatch=dispatch,
+            co_initialize=lambda: None,
+            co_uninitialize=lambda: None,
+            sweep=lambda: checks.append(None),
+        ) as parser:
+            parser.parse(tmp_path / "a.mpp")
+            parser.parse(tmp_path / "b.mpp")
+        assert (len(starts), len(checks)) == (1, 1)
+
+    @pytest.mark.parametrize("blank", ["", None])
+    def test_a_resource_without_a_number_for_units_still_reads(self, blank) -> None:
+        project = make_minimal_project()
+        project.Resources = [
+            FakeResource(unique_id=5, resource_type=1, max_units=blank)
+        ]
+        with _parser_with(FakeMSProjectApp(project)) as parser:
+            assert _parse_with(parser, project).resources[0].max_units == 1.0
+
+    def test_a_version_without_the_macro_setting_still_reads(self, tmp_path) -> None:
+        class _Old(FakeMSProjectApp):
+            def __setattr__(self, name, value):
+                if name == "AutomationSecurity":
+                    raise OSError("no such property")
+                super().__setattr__(name, value)
+
+        with _parser_with(_Old()) as parser:
+            assert parser.parse(tmp_path / "x.mpp") is not None

@@ -61,6 +61,7 @@ from __future__ import annotations
 import logging
 import ntpath
 import os
+import threading
 import time
 from contextlib import AbstractContextManager
 from types import TracebackType
@@ -92,8 +93,9 @@ from app.parsers.exceptions import (
     CorruptScheduleError,
     MPOpenError,
     ParserError,
+    ProjectInUseError,
 )
-from app.parsers.zombie_cleanup import require_project_closed
+from app.parsers.zombie_cleanup import note_project_quit, require_project_closed
 
 _logger = logging.getLogger(__name__)
 
@@ -149,8 +151,16 @@ _MACROS_FORCE_DISABLED = 3
 
 
 def _units(value: Any) -> float:
-    """Units as a fraction; 1.0 only when absent. Zero is a real value."""
-    return 1.0 if value is None else float(value)
+    """Units as a fraction; 1.0 when absent or not a number.
+
+    Zero is a real value and stays zero. A material resource's maximum
+    is documented as meaningless, so what it holds must not refuse the
+    file.
+    """
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 1.0
 
 
 def _file_name(path: str) -> str:
@@ -200,6 +210,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         self._sweep = sweep or require_project_closed
         self._app: Any = None
         self._co_initialized: bool = False
+        self._path: str = ""
 
     # -- context manager protocol -----------------------------------------
 
@@ -223,12 +234,21 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         the only defense against a stray Project process holding a
         file lock on the ``.mpp`` after a crash. This method is
         idempotent; tests may call it multiple times safely.
+
+        The one time it does not quit is when the instance has come to
+        hold somebody else's schedule, opened after the check that ran
+        before the parse. That is shown again and left running.
         """
         app = self._app
         self._app = None
         if app is not None:
             try:
-                app.Quit()
+                if self._holds_other_work(app):
+                    app.DisplayAlerts = True
+                    app.Visible = True
+                else:
+                    app.Quit()
+                    note_project_quit()
             except Exception:  # noqa: BLE001 — COM cleanup must not re-raise
                 _logger.debug("MSProject.Application.Quit raised; suppressed", exc_info=True)
         if self._co_initialized:
@@ -237,6 +257,29 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             except Exception:  # noqa: BLE001
                 _logger.debug("CoUninitialize raised; suppressed", exc_info=True)
             self._co_initialized = False
+
+    def _is_this_file(self, project: Any) -> bool:
+        """False only when ``project`` says it is a different file."""
+        name = safe_get(project, "FullName")
+        if not isinstance(name, str) or not name:
+            return True
+        return _file_name(name) == _file_name(self._path)
+
+    def _holds_other_work(self, app: Any) -> bool:
+        """True when a project other than ours is open and worth keeping.
+
+        A blank one Microsoft Project made for itself, never saved and
+        never changed, is not.
+        """
+        projects = safe_get(app, "Projects")
+        if projects is None:
+            return False
+        return any(
+            project is not None
+            and not self._is_this_file(project)
+            and (bool(safe_get(project, "Path")) or safe_get(project, "Saved") is False)
+            for project in self._iter_collection(projects)
+        )
 
     # -- public entry point ----------------------------------------------
 
@@ -269,29 +312,12 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             failures).
         """
         abs_path = os.path.abspath(os.fspath(path))
+        self._path = abs_path
         started_at = time.monotonic()
         _logger.info("mpp.parse.begin path=%s", abs_path)
 
-        # Skill §6 ordering invariant #1: runs BEFORE CoInitialize.
-        # No-op on non-Windows. Refuses while Project is open, rather
-        # than ending it (app.parsers.zombie_cleanup).
-        self._sweep()
-
-        # ------------------------------------------------------------
-        # P1 — COM unavailable: dispatch raises COMUnavailableError.
-        # ------------------------------------------------------------
-        self._co_initialize()
-        self._co_initialized = True
-        try:
-            self._app = self._dispatch("MSProject.Application")
-        except COMUnavailableError:
-            raise
-        except Exception as exc:
-            raise COMUnavailableError(
-                "Failed to instantiate MSProject.Application. "
-                "Verify that Microsoft Project is installed and "
-                "registered on this host."
-            ) from exc
+        if self._app is None:
+            self._start()
 
         # Gotcha 2: Visible / DisplayAlerts must be set BEFORE FileOpen.
         # Assign FIRST so MS Project does not render its splash
@@ -334,8 +360,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         project = safe_get(self._app, "ActiveProject")
         # Checked before the block whose ``finally`` closes the active
         # project without saving: that must only ever be this file.
-        active = safe_get(project, "FullName")
-        if active and _file_name(active) != _file_name(abs_path):
+        if not self._is_this_file(project):
             raise CorruptScheduleError(
                 f"MS Project's active project is not the file that was "
                 f"opened, {abs_path}"
@@ -354,11 +379,13 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 f"MS Project failed mid-parse on {abs_path}: {exc}"
             ) from exc
         finally:
-            # Gotcha 9: FileClose with Save=0. Wrapped because a
-            # failed FileOpen leaves nothing to close; swallow the
-            # error so the outer exception surfaces.
+            # Gotcha 9: FileClose with Save=0. It closes whatever is
+            # active, so look again: a schedule the analyst opened while
+            # this one was being read must not be closed unsaved.
+            # Errors are swallowed so the outer exception surfaces.
             try:
-                self._app.FileClose(Save=0)
+                if self._is_this_file(safe_get(self._app, "ActiveProject")):
+                    self._app.FileClose(Save=0)
             except Exception:  # noqa: BLE001
                 _logger.debug("FileClose raised; suppressed", exc_info=True)
 
@@ -372,6 +399,34 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             elapsed,
         )
         return schedule
+
+    def _start(self) -> None:
+        """Check, initialise COM, and start Microsoft Project.
+
+        Once per parser: a second file read with the same one reuses the
+        instance, and would otherwise be refused because of it.
+        """
+        # Skill §6 ordering invariant #1: runs BEFORE CoInitialize.
+        # No-op on non-Windows. Refuses while Project is open, rather
+        # than ending it (app.parsers.zombie_cleanup).
+        self._sweep()
+
+        # ------------------------------------------------------------
+        # P1 — COM unavailable: dispatch raises COMUnavailableError.
+        # ------------------------------------------------------------
+        if not self._co_initialized:
+            self._co_initialize()
+            self._co_initialized = True
+        try:
+            self._app = self._dispatch("MSProject.Application")
+        except COMUnavailableError:
+            raise
+        except Exception as exc:
+            raise COMUnavailableError(
+                "Failed to instantiate MSProject.Application. "
+                "Verify that Microsoft Project is installed and "
+                "registered on this host."
+            ) from exc
 
     # -- extraction orchestration ----------------------------------------
 
@@ -910,13 +965,33 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 # ---------------------------------------------------------------------------
 
 
+# Microsoft Project automation is single-threaded, and chat, workspaces
+# and the dashboard can each ask for a parse on a thread of their own.
+_parse_lock = threading.Lock()
+
+#: How long one parse waits for another before giving up.
+PARSE_WAIT_SECONDS = 120.0
+
+
 def parse_mpp(path: str | os.PathLike[str]) -> Schedule:
     """Parse ``path`` via a one-shot :class:`MPProjectParser`.
+
+    One at a time in this process. Without the wait, a second parse would
+    find the first one's Microsoft Project and tell the analyst to close
+    a window that is not theirs.
 
     Convenience for callers that do not need to reuse a parser. The
     context manager form (``with MPProjectParser() as p:``) is
     preferred when parsing multiple files in sequence because COM
     initialization is shared.
     """
-    with MPProjectParser() as parser:
-        return parser.parse(path)
+    if not _parse_lock.acquire(timeout=PARSE_WAIT_SECONDS):
+        raise ProjectInUseError(
+            "Another Microsoft Project file is still being read. Try again "
+            "when it has finished."
+        )
+    try:
+        with MPProjectParser() as parser:
+            return parser.parse(path)
+    finally:
+        _parse_lock.release()

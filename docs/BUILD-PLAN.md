@@ -3262,7 +3262,10 @@ sentinels to exercise every Gotcha path. No real `.mpp` fixtures.
 - `app/parser/duration.py` — minutes → working days converter.
 - `app/parser/relationships.py` — `TaskDependencies` enumerator.
 - `app/parser/zombie_cleanup.py` — `taskkill /F /IM MSPROJECT.EXE`
-  wrapper (Gotcha 8).
+  wrapper (Gotcha 8). **Superseded 2026-12-21:** Project's process is
+  `WINPROJ.EXE`, so this never ended anything, and corrected it would
+  end the analyst's own session. The module refuses to parse while
+  Project is open instead; `HANDOFF.md §8.1aj`.
 - `scripts/validate_against_msp.py` — local-only MSP-UI diff harness.
 - `tests/test_parser_gotchas.py` — one test per Gotcha (1–10).
 - `tests/test_parser_status_date.py` — sentinel handling matrix.

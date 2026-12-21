@@ -20,13 +20,14 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 961c9f0
-git rev-list --count origin/main          # expect: 164
+git rev-parse origin/main                 # expect: 6a12a85
+git rev-list --count origin/main          # expect: 165
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
 ls app/reconcile/                         # expect: engine, model, products, totals, tolerance
 ls app/documents/xlsx_cache.py            # expect: present; absent means the cached-blank commit has not merged
+ls app/documents/mpp.py                   # expect: present; absent means the native .mpp commit has not merged
 ls tests/test_xlsx_unreliable_zero.py     # expect: present; absent means the stored-zero commit has not merged
 ```
 
@@ -4306,3 +4307,118 @@ Central to obtain two real `.mpp` files, and auditors created virtual
 environments under the scratchpad. Nothing was installed system-wide and
 nothing was written to the repository except a git-ignored `.coverage`
 file, since removed. A fresh container has none of it.
+
+### 8.1aj Session of 2026-12-21, second — `.mpp` reaches chat and workspaces
+
+Head on arrival: `main @ 6a12a85` (165 commits), one ordinary commit
+past what `§0` expected. Branch `claude/youthful-galileo-15rrv5`
+(harness-designated, `CLAUDE.md §3`). The operator's prompt carried the
+seven questions of `AUDIT §2.3` **with every answer blank**, so this is
+step 3 of the plan there, the part no answer changes, plus the
+first-commit fixes. **MPXJ is untouched and still needs a ruling.**
+
+#### What landed
+
+- `app/documents/schedule_text.py`: a `Schedule` as prompt text. Summary,
+  seven checks, one self-describing line per task, resources.
+- `app/documents/mpp.py`: the extractor, with an injectable reader. The
+  only reader is Microsoft Project through `parse_mpp`, behind the
+  existing `SCHEDULE_PARSER_ENABLED`. Off by default; without it an
+  `.mpp` is refused with what to do instead. Chat, workspaces and zip
+  members all go through it, and the three tests that pinned the old
+  refusal are gone.
+- `app/documents/scratch.py`: one way to delete an upload's temporary
+  copy. Windows refuses to delete a file another program holds; before
+  this, that was a 500 in chat and a silently stranded file in a
+  workspace.
+- The launcher makes a session key when none is set, `-Port` works, and
+  nothing advertises a Java reader any more.
+
+#### The audit was wrong about the parser, twice over
+
+**It has read real files.** `BUILD-PLAN.md §2.29` and `§2.30`:
+2026-05-28 and 2026-06-01, on the operator's workstation, Microsoft
+Project installed, two real 144-task schedules, critical path 41/41 and
+37/37 against Project, 20 separate processes. `AUDIT §2.1` said no
+session ever had. **So question 1 is half answered**: Project was there
+in mid-2026. Grep the build plan before asserting that something never
+happened.
+
+**And it was still wrong in ways 55 green tests could not show.** The
+parser asked Project for `MinutesPerWeek`, `DefaultCalendarName` and
+`Calendars`. None is in Microsoft's object model reference. `safe_get`
+turns a missing member into its default, so every file came back as a
+40-hour week on a calendar called Standard, and a "1 wk" lag was wrong
+on any other week. **The fakes offered the same three names**, because
+they were written from the parser and not from the documentation. Fixed
+to `HoursPerWeek`, `Calendar.Name` and `BaseCalendars`, in the parser
+and the fakes. Also fixed: a task with no calendar was read as having
+one called "None"; the inactive flag was read and dropped; zero units
+became one; `FileOpen` returning `False` was ignored.
+
+**The rule: a fake written from the code it tests proves the code agrees
+with itself. Write it from the vendor's reference.**
+
+#### The sweep that killed nothing, and would have killed the wrong thing
+
+`zombie_cleanup.py` ran `taskkill /F /IM MSPROJECT.EXE` before every
+parse. Microsoft Project's process is `WINPROJ.EXE`, so it never ended
+anything. Under the right name it would have force-closed the schedule
+the analyst had open. **Do not "fix" the name and bring the kill back.**
+The parser now refuses while Project is open and says so, in chat, in
+workspaces and on the dashboard (409, not a bare 500). It waits only for
+a copy it quit itself moments ago. At close it looks again, and leaves
+Project running and visible if somebody else's schedule has joined the
+instance. The parsing skill still prescribes the kill (`§3.8`); skills
+are read-only in Phase 1, so this note is the correction.
+
+#### Known and not fixed
+
+- **A percent lag (`5FS+50%`) or a cross-project predecessor refuses the
+  whole file.** Loud, by the parser's fail-fast rule, but a real
+  schedule may hold one. `TaskDependency.Lag` and `.LagType` are the
+  documented way to read lags without parsing text at all.
+- **A month of lag is always 20 days**; `Project.DaysPerMonth` exists.
+- **Task calendars never resolve** (`Calendar` has no hours-per-day
+  property; the shifts are in `WeekDays`), calendar exceptions are not
+  read, and level-of-effort, rolling-wave and margin flags are always
+  false. The text says so.
+- **The CPM engine and the metrics ignore `Task.is_active`**, which now
+  exists. An inactive task still counts on the dashboard.
+- **An elapsed lag or duration loses its unit** and reads too long. The
+  text says so and by how much.
+- **External tasks and inserted projects** are read as ordinary tasks.
+- **Uploads to the dashboard outlive the session** if the analyst stops
+  the tool without End Session. True before; the launcher's per-run key
+  makes it true of every restart. Documented, not solved: clearing the
+  folder at start would also clear a second running copy's files.
+  **Operator decision.**
+
+#### How it was checked, and what was not
+
+Two workflows. Four agents checked every Project member the parser reads
+against Microsoft's reference, then tried to refute each finding. Then
+a review of the finished unit through four lenses, each batch refuted by
+a second reviewer: 20 findings from three lenses, 19 reproduced, one
+unprovable without Microsoft Project, none refuted, all 20 fixed. The
+fourth lens mutated the code. Most of what survived was in the renderer,
+whose tests checked fragments; they now assert the rendered text of one
+fully distinct schedule word for word. **An assertion on a substring of
+generated text leaves every other word in it untested**: swapping "No
+Earlier Than" for "No Later Than" had passed.
+
+**Nothing here has run on Windows or against Microsoft Project since the
+change.** The PowerShell launcher was parsed, and its key block run, by
+PowerShell 7.4 in the container, not by Windows PowerShell 5.1. The
+first run on the workstation is the test that matters: `AUDIT §2.3`
+question 5 describes the dummy file, and it should also hold an inactive
+task, a task calendar, a percent lag, an elapsed lag, and assignments at
+50% and 0%.
+
+#### The previous pull request, from the API
+
+#124 was marked ready at `21:50:09Z` and merged at `21:50:31Z`: 22
+seconds, not the eight the operator's prompt gave. Codex finished
+reviewing it at `21:52:38Z` with no findings. `main`'s own CI run on
+`6a12a85` reads `2626 passed` in its log (job `157143518161`). `main` is
+protected as of `21:58:21Z`; `CLAUDE.md §7` has the detail.

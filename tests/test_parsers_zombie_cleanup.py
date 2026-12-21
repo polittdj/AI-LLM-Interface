@@ -26,7 +26,7 @@ def tasklist(monkeypatch):
     """Answer each process check with the next outcome; repeat the last."""
     calls: list[list[str]] = []
 
-    def install(*outcomes, grace: float = 0.0):
+    def install(*outcomes, just_quit: bool = False):
         remaining = list(outcomes)
 
         def run(command, **_kwargs):
@@ -38,7 +38,9 @@ def tasklist(monkeypatch):
 
         monkeypatch.setattr(zombie_cleanup.sys, "platform", "win32")
         monkeypatch.setattr(zombie_cleanup.subprocess, "run", run)
-        monkeypatch.setattr(zombie_cleanup, "EXIT_GRACE_SECONDS", grace)
+        monkeypatch.setattr(zombie_cleanup, "_quit_at", None)
+        if just_quit:
+            zombie_cleanup.note_project_quit()
         monkeypatch.setattr(zombie_cleanup, "_POLL_SECONDS", 0.0)
         return calls
 
@@ -57,14 +59,37 @@ class TestRequireProjectClosed:
         calls = tasklist(RUNNING)
         with pytest.raises(ProjectInUseError, match="Save your work"):
             zombie_cleanup.require_project_closed()
-        assert {c[0] for c in calls} == {"tasklist"}
+        # Once: with nothing of ours on its way out there is nothing to
+        # wait for, and a page of ten files must not wait for each.
+        assert [c[0] for c in calls] == ["tasklist"]
+
+    def test_the_wait_for_a_closing_copy_ends(self, tasklist, monkeypatch) -> None:
+        tasklist(RUNNING, just_quit=True)
+        monkeypatch.setattr(zombie_cleanup, "EXIT_GRACE_SECONDS", 0.05)
+        with pytest.raises(ProjectInUseError):
+            zombie_cleanup.require_project_closed()
 
     def test_a_copy_that_is_closing_is_waited_for(self, tasklist) -> None:
         """``Quit`` returns before the process ends, so the second of two
         files read in a row meets the first one's process."""
-        calls = tasklist(RUNNING, RUNNING, CLOSED, grace=60.0)
+        calls = tasklist(RUNNING, RUNNING, CLOSED, just_quit=True)
         zombie_cleanup.require_project_closed()
         assert len(calls) == 3
+
+    def test_the_wait_is_long_enough_to_matter_and_the_check_cannot_hang(
+        self, monkeypatch
+    ) -> None:
+        seen: dict[str, object] = {}
+
+        def run(command, **kwargs):
+            seen.update(kwargs)
+            return subprocess.CompletedProcess(command, 0, CLOSED, b"")
+
+        monkeypatch.setattr(zombie_cleanup.sys, "platform", "win32")
+        monkeypatch.setattr(zombie_cleanup.subprocess, "run", run)
+        zombie_cleanup.require_project_closed()
+        assert seen["timeout"]
+        assert zombie_cleanup._POLL_SECONDS < 2 < zombie_cleanup.EXIT_GRACE_SECONDS
 
     @pytest.mark.parametrize(
         "failure",
@@ -89,6 +114,27 @@ class TestRequireProjectClosed:
         from app.parsers.com_parser import MPProjectParser
 
         assert MPProjectParser()._sweep is zombie_cleanup.require_project_closed
+
+
+    def test_the_next_file_waits_for_the_last_ones_project(
+        self, tasklist, tmp_path
+    ) -> None:
+        """Two files in a row, with the first one's process slow to end."""
+        from app.parsers.com_parser import MPProjectParser
+        from tests.fixtures import FakeMSProjectApp
+
+        def read_one() -> None:
+            with MPProjectParser(
+                dispatch=lambda _prog_id: FakeMSProjectApp(),
+                co_initialize=lambda: None,
+                co_uninitialize=lambda: None,
+            ) as parser:
+                parser.parse(tmp_path / "x.mpp")
+
+        calls = tasklist(CLOSED, RUNNING, CLOSED)
+        read_one()
+        read_one()
+        assert len(calls) == 3
 
 
 class TestParserInvokesSweep:

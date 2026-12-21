@@ -15,8 +15,10 @@ Four choices are worth knowing before changing anything here:
   of a table without its header row is a list of unlabelled dates. For
   the same reason tasks are separated by blank lines: the chunker in
   :mod:`app.knowledge.corpus` splits on those, so a task is never cut
-  in half, and every section opens by saying what it is, because a
-  workspace stores section text without its label.
+  in half. A task with hundreds of links gets further paragraphs, each
+  naming it again. Every section opens by saying what it is, because a
+  workspace stores section text without its label, and every row of a
+  check states its own finding.
 * **A check that found nothing says so, and a check that could not run
   says that instead.** Silence would leave a model to guess which.
 * **``Schedule.name`` is never written.** Microsoft Project names a
@@ -50,6 +52,17 @@ _CONSTRAINT_WORDS: dict[ConstraintType, str] = {
 }
 
 
+#: Longest paragraph written, in characters. Below the chunker's own limit
+#: (:data:`app.knowledge.corpus.DEFAULT_MAX_CHUNK_CHARS`), so it never has
+#: to cut one.
+MAX_PARAGRAPH_CHARS = 4000
+
+
+def _number(value: float) -> str:
+    """Without rounding a quantity: ``:g`` alone keeps six digits."""
+    return f"{value:.10g}"
+
+
 def _one_line(value: str) -> str:
     """Collapse whitespace, so a name cannot start a line of its own.
 
@@ -77,7 +90,7 @@ def _is_complete(task: Task) -> bool:
 
 
 def _hours(value: float) -> str:
-    return f"{value:g}-hour"
+    return f"{_number(value)}-hour"
 
 
 class _Renderer:
@@ -86,6 +99,7 @@ class _Renderer:
         self.active = [t for t in schedule.tasks if t.is_active]
         self.detail = [t for t in self.active if not t.is_summary]
         self.open_detail = [t for t in self.detail if not _is_complete(t)]
+        self.inactive_uids = {t.unique_id for t in schedule.tasks if not t.is_active}
         self.predecessors: dict[int, list[Relation]] = defaultdict(list)
         self.successors: dict[int, list[Relation]] = defaultdict(list)
         for relation in schedule.relations:
@@ -102,9 +116,9 @@ class _Renderer:
             else:
                 text = _one_line(resource.name) or f"resource UID {resource.unique_id}"
                 if resource.resource_type is ResourceType.WORK:
-                    text += f" {assignment.units * 100:g}%"
+                    text += f" {_number(assignment.units * 100)}%"
                 elif resource.resource_type is ResourceType.MATERIAL:
-                    text += f" {assignment.units:g} units"
+                    text += f" {_number(assignment.units)} units"
             self.assigned[assignment.task_unique_id].append(text)
 
     # -- pieces ------------------------------------------------------------
@@ -123,7 +137,22 @@ class _Renderer:
             text += f" lag {self._days(relation.lag_minutes)}"
         elif relation.lag_minutes < 0:
             text += f" lead {self._days(-relation.lag_minutes)}"
+        if other_uid in self.inactive_uids:
+            text += " (inactive)"
         return text
+
+    def _is_driven(self, task: Task) -> bool:
+        """Has a predecessor that still counts: an inactive one does not."""
+        return any(
+            r.predecessor_unique_id not in self.inactive_uids
+            for r in self.predecessors[task.unique_id]
+        )
+
+    def _drives(self, task: Task) -> bool:
+        return any(
+            r.successor_unique_id not in self.inactive_uids
+            for r in self.successors[task.unique_id]
+        )
 
     @staticmethod
     def _constraint(task: Task) -> str:
@@ -150,6 +179,20 @@ class _Renderer:
         critical = sum(1 for t in self.open_detail if t.is_critical_from_msp)
         baselined = sum(1 for t in self.detail if t.baseline_finish is not None)
         hours = _hours(s.project_calendar_hours_per_day)
+        elapsed = format_days(minutes_to_days(24 * 60, s.project_calendar_hours_per_day))
+        dead_links = sum(
+            1
+            for r in s.relations
+            if r.predecessor_unique_id in self.inactive_uids
+            or r.successor_unique_id in self.inactive_uids
+        )
+        dead_assignments = sum(
+            1 for a in s.assignments if a.task_unique_id in self.inactive_uids
+        )
+
+        def of_which(count: int) -> str:
+            return f" ({count} on inactive tasks)" if count else ""
+
 
         lines = [
             "Summary of a Microsoft Project schedule, written by this tool "
@@ -175,7 +218,7 @@ class _Renderer:
                 f"tasks are milestones)"
                 + (
                     f", and {inactive} inactive, which are listed but left "
-                    f"out of every count and check below"
+                    f"out of the task counts and the checks"
                     if inactive
                     else ""
                 ),
@@ -183,8 +226,9 @@ class _Renderer:
                 f"progress, {len(self.open_detail) - started} not started",
                 f"Incomplete detail tasks Microsoft Project marks critical: {critical}",
                 f"Detail tasks with a baseline finish: {baselined} of {len(self.detail)}",
-                f"Logic links: {len(s.relations)}",
-                f"Resources: {len(s.resources)}; assignments: {len(s.assignments)}",
+                f"Logic links: {len(s.relations)}{of_which(dead_links)}",
+                f"Resources: {len(s.resources)}; assignments: "
+                f"{len(s.assignments)}{of_which(dead_assignments)}",
             ]
         lines += [
             "",
@@ -192,13 +236,15 @@ class _Renderer:
             "- UID is the task's Unique ID, which does not change when rows "
             "are added or moved. The row number does.",
             f"- Durations, slack, lag and lead are working days of {hours} "
-            f"days unless a line says otherwise. An elapsed duration cannot "
-            f"be told apart from a working one here.",
+            f"days unless a line says otherwise. An elapsed duration, lag or "
+            f"lead cannot be told apart from a working one here, and reads "
+            f"too long: one elapsed day is written as {elapsed}.",
             "- Dates are as Microsoft Project holds them, with no time zone.",
             "- Critical, start, finish and slack are Microsoft Project's own "
             "results. This tool did not recalculate them.",
-            "- A date, constraint, link or resource that a task line does not "
-            "mention was not returned by the reader.",
+            "- A task line that mentions no constraint is As Soon As "
+            "Possible. A date, link or resource it does not mention was not "
+            "returned by the reader.",
             "- FS is finish to start, SS start to start, FF finish to finish, "
             "SF start to finish.",
         ]
@@ -210,12 +256,9 @@ class _Renderer:
         label: str,
         what: str,
         tasks: Iterable[Task],
-        fact: Callable[[Task], str] | None = None,
+        fact: Callable[[Task], str],
     ) -> DocumentSection:
-        rows = [
-            _identity(t) + (f" | {fact(t)}" if fact is not None else "")
-            for t in tasks
-        ]
+        rows = [f"{_identity(t)} | {fact(t)}" for t in tasks]
         head = f"Schedule check. {what} Found: {len(rows)}."
         return DocumentSection(
             label=f"Schedule check: {label}",
@@ -261,7 +304,8 @@ class _Renderer:
             or r.successor_unique_id in summary_uids
         )
         open_note = (
-            "The first and last tasks of a schedule normally appear here."
+            "A link to an inactive task does not count. The first and last "
+            "tasks of a schedule normally appear here."
             + (
                 f" {on_summaries} link(s) in this file are on summary tasks, "
                 f"and a task driven only through its summary also appears here."
@@ -273,12 +317,22 @@ class _Renderer:
             self._check(
                 "no predecessor",
                 f"Incomplete detail tasks with no predecessor. {open_note}",
-                (t for t in self.open_detail if not self.predecessors[t.unique_id]),
+                (t for t in self.open_detail if not self._is_driven(t)),
+                lambda t: "no predecessor"
+                + (
+                    " except inactive tasks"
+                    if self.predecessors[t.unique_id]
+                    else ""
+                ),
             ),
             self._check(
                 "no successor",
                 f"Incomplete detail tasks with no successor. {open_note}",
-                (t for t in self.open_detail if not self.successors[t.unique_id]),
+                (t for t in self.open_detail if not self._drives(t)),
+                lambda t: "no successor"
+                + (
+                    " except inactive tasks" if self.successors[t.unique_id] else ""
+                ),
             ),
         ]
 
@@ -359,7 +413,7 @@ class _Renderer:
             f"day{'' if days == 1 else 's'} later"
         )
 
-    def _task_line(self, t: Task) -> str:
+    def _task_paragraphs(self, t: Task) -> list[str]:
         parts = [_identity(t)]
         if _one_line(t.wbs):
             parts.append(f"WBS {_one_line(t.wbs)}")
@@ -381,12 +435,11 @@ class _Renderer:
             parts.append(
                 f"remaining duration {self._days(t.remaining_duration_minutes, t)}"
             )
-        dates = [("start", t.start), ("finish", t.finish)]
-        if t.early_start != t.start:
-            dates.append(("early start", t.early_start))
-        if t.early_finish != t.finish:
-            dates.append(("early finish", t.early_finish))
-        dates += [
+        dates = [
+            ("start", t.start),
+            ("finish", t.finish),
+            ("early start", t.early_start),
+            ("early finish", t.early_finish),
             ("late start", t.late_start),
             ("late finish", t.late_finish),
             ("actual start", t.actual_start),
@@ -405,27 +458,39 @@ class _Renderer:
             parts.append(f"constraint {self._constraint(t)}")
         if t.deadline is not None:
             parts.append(f"deadline {_when(t.deadline)}")
-        if before := self.predecessors[t.unique_id]:
-            parts.append(
-                "predecessors: "
-                + ", ".join(self._link(r.predecessor_unique_id, r) for r in before)
-            )
-        if after := self.successors[t.unique_id]:
-            parts.append(
-                "successors: "
-                + ", ".join(self._link(r.successor_unique_id, r) for r in after)
-            )
-        if names := self.assigned[t.unique_id]:
-            parts.append("resources: " + ", ".join(names))
-        return " | ".join(parts)
+        paragraphs = [" | ".join(parts)]
+        for word, items in (
+            (
+                "predecessors",
+                [
+                    self._link(r.predecessor_unique_id, r)
+                    for r in self.predecessors[t.unique_id]
+                ],
+            ),
+            (
+                "successors",
+                [
+                    self._link(r.successor_unique_id, r)
+                    for r in self.successors[t.unique_id]
+                ],
+            ),
+            ("resources", self.assigned[t.unique_id]),
+        ):
+            for n, item in enumerate(items):
+                joint = f" | {word}: " if n == 0 else ", "
+                if len(paragraphs[-1]) + len(joint) + len(item) > MAX_PARAGRAPH_CHARS:
+                    paragraphs.append(f"{_identity(t)} (continued)")
+                    joint = f" | {word}: "
+                paragraphs[-1] += joint + item
+        return paragraphs
 
     def tasks(self) -> DocumentSection:
-        rows = [self._task_line(t) for t in self.schedule.tasks]
+        rows = [p for t in self.schedule.tasks for p in self._task_paragraphs(t)]
         head = "Tasks of the schedule in file order, one per paragraph."
         return DocumentSection(
             label="Schedule tasks",
             text="\n\n".join([head, *rows]),
-            row_count=len(rows),
+            row_count=len(self.schedule.tasks),
         )
 
     def resources(self) -> DocumentSection:

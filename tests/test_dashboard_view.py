@@ -452,3 +452,27 @@ def test_dashboard_classification_toggle_both_radios_disabled_in_step_a(
             f"unclassified radio not disabled when CUI_SAFE_MODE={cui_safe}"
         )
         assert 'aria-disabled="true"' in unclassified_radio.group(0)
+
+
+def test_an_open_microsoft_project_is_explained_not_a_500(upload_client, monkeypatch):
+    """The analyst can put this right, so the page must say how."""
+    from app.parsers.exceptions import ProjectInUseError
+    from app.web import dashboard_view
+
+    class _Busy:
+        def metrics_for(self, **_kwargs):
+            raise ProjectInUseError("Microsoft Project is running. Close Project.")
+
+    file_id = _post_file(upload_client).get_json()["file_id"]
+    monkeypatch.setattr(dashboard_view, "get_active_provider", _Busy)
+    response = upload_client.get(f"/dashboard/{file_id}")
+    assert response.status_code == 409
+    assert "Close Project" in response.get_data(as_text=True)
+
+
+def test_the_series_page_repeats_the_same_advice():
+    from app.metrics.dashboard.parser_backed_provider import _safe_error
+    from app.parsers.exceptions import MPOpenError, ProjectInUseError
+
+    assert _safe_error(ProjectInUseError("Close Project.")) == "Close Project."
+    assert "C:" not in _safe_error(MPOpenError(r"refused C:\Users\x\plan.mpp"))

@@ -45,6 +45,7 @@ from app.chat.conversation import (
 )
 from app.documents.base import DocumentError, UnsupportedDocumentError
 from app.documents.registry import default_registry
+from app.documents.scratch import delete_scratch
 from app.export import (
     SUPPORTED_FORMATS,
     ConversationExport,
@@ -328,7 +329,7 @@ def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment,
         scratch.write_bytes(payload)
         document = default_registry().extract(scratch, display_name=filename)
     finally:
-        scratch.unlink(missing_ok=True)
+        delete_scratch(scratch, filename)
 
     return (
         Attachment(

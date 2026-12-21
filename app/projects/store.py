@@ -56,6 +56,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from app.documents.registry import extract_document
+from app.documents.scratch import delete_scratch
 
 _HEX_32_RE = re.compile(r"^[0-9a-f]{32}$")
 _FORBIDDEN_PATH_TOKENS = ("/", "\\", "..", "\x00")
@@ -315,10 +316,7 @@ class ProjectStore:
                 raw.write(payload)
             extracted = extract_document(temp_path, display_name=safe_name)
         finally:
-            try:
-                os.unlink(temp_path)
-            except OSError:
-                pass
+            delete_scratch(pathlib.Path(temp_path), safe_name)
 
         text = "\n\n".join(
             section.text for section in extracted.sections if section.text

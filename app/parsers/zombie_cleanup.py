@@ -32,12 +32,21 @@ from app.parsers.exceptions import ProjectInUseError
 #: Microsoft Project's process image name. Not ``MSPROJECT.EXE``.
 PROJECT_IMAGE_NAME = "WINPROJ.EXE"
 
-#: How long a running copy is given to go away before it is reported.
-#: ``Quit`` returns before the process has ended, so the second of two
-#: files read in a row would otherwise meet the first one's process.
+#: How long after this tool quits Project a running copy is taken to be
+#: that one, still on its way out. ``Quit`` returns before the process
+#: has ended, so the second of two files read in a row would otherwise be
+#: refused because of the first.
 EXIT_GRACE_SECONDS = 10.0
 
 _POLL_SECONDS = 0.5
+
+_quit_at: float | None = None
+
+
+def note_project_quit() -> None:
+    """Record that this tool has just told its own Project to quit."""
+    global _quit_at
+    _quit_at = time.monotonic()
 
 
 def _is_running() -> bool:
@@ -60,14 +69,14 @@ def _is_running() -> bool:
 def require_project_closed() -> None:
     """Raise :class:`ProjectInUseError` unless Project is not running.
 
+    Refuses at once unless this tool quit a copy of its own a moment ago.
     A check that fails counts as "may be running", because the loss it
     guards against cannot be undone.
     """
     if sys.platform != "win32":
         return
-    deadline = time.monotonic() + EXIT_GRACE_SECONDS
     while _is_running():
-        if time.monotonic() >= deadline:
+        if _quit_at is None or time.monotonic() - _quit_at >= EXIT_GRACE_SECONDS:
             raise ProjectInUseError(
                 "Microsoft Project is running. Save your work, close Project "
                 "and try again: reading a file uses Project, and could close "
@@ -78,4 +87,9 @@ def require_project_closed() -> None:
         time.sleep(_POLL_SECONDS)
 
 
-__all__ = ["EXIT_GRACE_SECONDS", "PROJECT_IMAGE_NAME", "require_project_closed"]
+__all__ = [
+    "EXIT_GRACE_SECONDS",
+    "PROJECT_IMAGE_NAME",
+    "note_project_quit",
+    "require_project_closed",
+]

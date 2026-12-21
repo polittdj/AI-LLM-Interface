@@ -156,7 +156,12 @@ def test_the_launcher_supplies_a_session_key_before_starting() -> None:
     guard = code.index("IsNullOrWhiteSpace($env:FLASK_SECRET_KEY)")
     assigned = code.index("$env:FLASK_SECRET_KEY =")
     assert guard < assigned < code.index("$server = Start-Process")
-    assert "RandomNumberGenerator" in code
+    # Made, filled, and used: 32 bytes left unfilled are 32 zeros, which
+    # is a key everybody has.
+    made = code.index("RandomNumberGenerator]::Create()")
+    filled = code.index("$rng.GetBytes($keyBytes)")
+    assert made < filled < code.index("ToString($keyBytes)")
+    assert "ToString($keyBytes)" in code[assigned:].splitlines()[0]
     for line in code.splitlines():
         if "FLASK_SECRET_KEY" in line or "$keyBytes" in line:
             assert not any(

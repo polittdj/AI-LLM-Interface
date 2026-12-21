@@ -13,7 +13,8 @@
 > `main @ 3174b6f` (162), in the stored-zero commit, and again the same
 > day against `main @ 30ea578` (163), in the review-round commit that
 > incident #17 orphaned; refreshed 2026-12-21 against `main @ 961c9f0`
-> (164), in the audit commit.**
+> (164), in the audit commit, and again the same day against
+> `main @ 6a12a85` (165), in the native `.mpp` commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -31,13 +32,14 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 961c9f0 (164) or later
-git rev-list --count origin/main             # expect 164+
+git rev-parse origin/main                    # expect 6a12a85 (165) or later
+git rev-list --count origin/main             # expect 165+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
 ls app/projects/                             # expect __init__.py, retrieval.py, store.py
 grep -c chat_events app/ai/base.py           # expect 2+ (the never-silent unit)
+ls app/documents/mpp.py                      # expect present (the native .mpp unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
 
@@ -84,14 +86,14 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 961c9f0`**, 164 commits, and nothing was pushed between
-  2026-09-24 and 2026-12-21. Package root `app/`, version `0.1.0`. PRs
-  #95–#123 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ 6a12a85`**, 165 commits, plus the native `.mpp` pull request
+  this refresh is part of. Package root `app/`, version `0.1.0`. PRs
+  #95–#124 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. **Operator ruling 2026-12-21: sessions now do the
   merging, under the gate in `CLAUDE.md §7`.** The pull request that
   carried this file was the first merged that way.
-- **Baseline at the head that carries this file: `2626 passed`**, `ruff
-  check .` clean (2026-12-21, Python 3.13.18). It was red that morning:
+- **Baseline at the head that carries this file: `2722 passed`**, `ruff
+  check .` clean (2026-12-21, Python 3.13.18). At `6a12a85` it was 2626. It was red that morning:
   Werkzeug 3.1.9 unescapes a backslash in an upload filename where 3.1.8
   did not, and one test in `tests/test_upload_routes.py` sent one. The
   test now sends the escaped form, verified on both versions
@@ -213,47 +215,39 @@ lists what is still open around it.
   it.
 
 **Settled rulings — do not re-open:** harness branch name wins; the
-#88–#93 stream folds under M15; merge control is branch protection —
-**measured `"protected": false`, so it is written but not applied.**
+#88–#93 stream folds under M15; merge control is branch protection,
+**applied 2026-12-21**: `main` requires the `test` check, administrators
+included (`CLAUDE.md §7`).
 
-**Webhooks are dead** — the Claude GitHub App is not installed, so PR
-events never arrive. Poll directly and keep a check-in armed.
+**Webhooks were dead** until 2026-12-21, when the operator reconnected
+the Claude GitHub App. Subscribe to a pull request's activity, and if
+nothing arrives, poll.
 
 ## 2. Pick up one of these
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ THE UNIT FOR THE NEXT SESSION. The operator, 2026-12-21: *"I want
-to be able to load native .mpp files."*** This one **is** authorised as
-a goal; its design is not settled. Read `AUDIT-2026-12-21.md §2` in full
-before anything else. In short:
+**→ FINISH NATIVE `.mpp`. The operator, 2026-12-21: *"I want to be able
+to load native .mpp files."*** The part no answer changes is built:
+`HANDOFF.md §8.1aj`, read it first. An `.mpp` dropped in chat, a
+workspace or a zip is read through Microsoft Project when
+`SCHEDULE_PARSER_ENABLED` is set, and refused with instructions when it
+is not. What is left, in order:
 
-- Today `.mpp` loads only on the schedule dashboard, only through COM
-  automation of an installed Microsoft Project, and only when
-  `SCHEDULE_PARSER_ENABLED` is set, which nothing sets. Chat and project
-  workspaces refuse it on purpose. **No MPXJ code exists**, whatever the
-  README and the launcher say, and `BUILD-PLAN.md §2.3` locks MPXJ out.
-- **The missing piece is the bridge**: nothing renders an
-  `app.models.Schedule` as prompt text. That is back-end independent and
-  can be built before any question is answered.
-- MPXJ was measured reading two real `.mpp` files in the cloud container.
-  It still needs the operator's ruling, a plan amendment, and a Java the
-  workstation actually has.
-- **Order of work:** (1) the first-commit fixes below; (2) put the seven
-  questions in `AUDIT §2.3` to the operator in **one** message; (3)
-  without waiting, build the renderer, the extractor with an injectable
-  back end, its fake-backed tests, and change the three tests that pin
-  today's refusal; (4) back ends as the answers allow; (5) validate on
-  the operator's non-CUI dummy file before calling anything correct.
-- **Do not add `mpxj` to `requirements.txt`**: the launcher installs
-  that file on every start and exits on failure. **Do not commit an
-  `.mpp`** without the operator's ruling; `.gitignore` excludes them.
-
-**First-commit fixes — small, verified, none needs a decision**
-(`AUDIT §1.2`): the launcher never setting
-`FLASK_SECRET_KEY` while the README says it does; `-Port` ignored by
-`app/main.py:18`; the documents advertising an MPXJ fallback that does
-not exist. The Werkzeug test input already landed, with the audit.
+- **Run it on the workstation.** It has not met Microsoft Project since
+  the change. Set the variable, close Project, drop a non-CUI dummy file
+  (`AUDIT §2.3` question 5, plus the additions in `§8.1aj`), and compare
+  the task count, status date, links and a few dates.
+- **The operator's answers to `AUDIT §2.3`**, blank when asked. Whether
+  MPXJ is allowed is the one that decides whether there is a second
+  reader at all. The rest: is Project still installed (it was in
+  mid-2026, `BUILD-PLAN §2.29`), does the launcher switch reading on, may
+  a dummy file be committed.
+- **Then the list "Known and not fixed" in `§8.1aj`**, percent lags
+  first: one refuses a whole file.
+- **Do not add `mpxj` to `requirements.txt`**: the launcher installs that
+  file on every start and exits on failure. **Do not commit an `.mpp`**
+  without the operator's ruling; `.gitignore` excludes them.
 
 0. **THE OPERATOR'S REAL REQUIREMENT, stated 2026-09-22 — read
    `HANDOFF.md §8.1aa` before anything else in this list.** Load many
@@ -496,7 +490,7 @@ section.
   session marks it ready and squash-merges it itself**, under the gate
   in `CLAUDE.md §7`: unit whole, `test` green on the exact head with the
   count read from the job log, no question open that is the operator's,
-  then a comment saying a session merged it. Never merge on red. Never
+  **no bot review still running on that head**, then a comment saying a session merged it. Never merge on red. Never
   approve: a session cannot review itself.
 - **One workflow, one job.** `ci.yml` → `test`. Not eight checks, not
   six. Read the verdict from the job, not from a status summary.

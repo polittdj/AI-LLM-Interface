@@ -112,6 +112,9 @@ $env:FLASK_RUN_PORT = "$Port"
 # is not written to disk or printed. A restart therefore starts a fresh
 # browser session, and any data marking chosen in the old one is set
 # again. Conversations are held in memory and end with the server anyway.
+# Files uploaded to the schedule dashboard are not: use End Session there
+# before stopping, or they stay in the upload folder with no page that
+# can still delete them.
 if ([string]::IsNullOrWhiteSpace($env:FLASK_SECRET_KEY)) {
     $keyBytes = New-Object byte[] 32
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
