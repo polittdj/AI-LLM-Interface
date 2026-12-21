@@ -80,7 +80,11 @@ def test_post_upload_400_when_extension_not_mpp(upload_client: FlaskClient) -> N
 
 
 @pytest.mark.parametrize(
-    "bad_filename", ["a/b.mpp", "a\\b.mpp", "../etc.mpp"]
+    # The backslash is sent escaped. Werkzeug 3.1.9 unescapes quoted
+    # pairs in a multipart filename, so a bare backslash before "b" is
+    # consumed and the route, correctly, sees no separator. The escaped
+    # form delivers one backslash on 3.1.8 and 3.1.9 alike (measured).
+    "bad_filename", ["a/b.mpp", "a\\\\b.mpp", "../etc.mpp"]
 )
 def test_post_upload_400_when_filename_has_path_separator(
     upload_client: FlaskClient, bad_filename: str

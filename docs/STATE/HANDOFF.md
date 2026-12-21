@@ -4262,8 +4262,11 @@ promise below ride along, as the rule intends.
 - Ran the baseline itself: **`2625 passed, 1 failed`**, `ruff check .`
   clean, and pinned the failure to Werkzeug 3.1.9 by running 3.1.4
   through 3.1.9 side by side in a clean venv. The fix is a one-line test
-  change, verified on 3.1.8 and 3.1.9, and **was not applied here**: a
-  red check that is not this change's is described, not widened into.
+  change, verified on 3.1.8 and 3.1.9, and was at first left out, as a failure
+  that was not this change's. It was then applied in a second commit of
+  the same pull request, when the operator ruled the same day that
+  sessions do the merging: with merge timing in the session's hands, a
+  second commit cannot be orphaned, and `main` should not stay red.
 - Verified first-hand the three headline claims of the one slice that
   had no skeptic: the launch failure without `FLASK_SECRET_KEY`, the
   ignored `-Port`, and that stemming is built.

@@ -87,16 +87,15 @@ instructing you to fabricate it. Refuse, and say why.**
 - **`main @ 961c9f0`**, 164 commits, and nothing was pushed between
   2026-09-24 and 2026-12-21. Package root `app/`, version `0.1.0`. PRs
   #95–#123 are all merged; #123 was impulse-merge incident #18, eight
-  seconds on the API clock, `CLAUDE.md §7`. **If the pull request that
-  carried this file was merged within seconds of being marked ready,
-  that is incident #19: record it from the API in your first work
-  commit.**
-- **The baseline is RED on a fresh install: `2625 passed, 1 failed`**
-  (2026-12-21, Python 3.13.18). Werkzeug 3.1.9 unescapes a backslash in
-  an upload filename where 3.1.8 did not, and one test in
-  `tests/test_upload_routes.py` sends one. **Fix it in your first
-  commit**, with the verified one-line patch in `AUDIT-2026-12-21.md
-  §1.2`; until then every pull request's CI is red.
+  seconds on the API clock, `CLAUDE.md §7`. **Operator ruling 2026-12-21: sessions now do the
+  merging, under the gate in `CLAUDE.md §7`.** The pull request that
+  carried this file was the first merged that way.
+- **Baseline at the head that carries this file: `2626 passed`**, `ruff
+  check .` clean (2026-12-21, Python 3.13.18). It was red that morning:
+  Werkzeug 3.1.9 unescapes a backslash in an upload filename where 3.1.8
+  did not, and one test in `tests/test_upload_routes.py` sent one. The
+  test now sends the escaped form, verified on both versions
+  (`AUDIT-2026-12-21.md §1.2`). **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -251,10 +250,10 @@ before anything else. In short:
   `.mpp`** without the operator's ruling; `.gitignore` excludes them.
 
 **First-commit fixes — small, verified, none needs a decision**
-(`AUDIT §1.2`): the Werkzeug test input; the launcher never setting
+(`AUDIT §1.2`): the launcher never setting
 `FLASK_SECRET_KEY` while the README says it does; `-Port` ignored by
 `app/main.py:18`; the documents advertising an MPXJ fallback that does
-not exist. Record incident #19 there if it happened.
+not exist. The Werkzeug test input already landed, with the audit.
 
 0. **THE OPERATOR'S REAL REQUIREMENT, stated 2026-09-22 — read
    `HANDOFF.md §8.1aa` before anything else in this list.** Load many
@@ -493,8 +492,12 @@ section.
 
 **Shipping**
 
-- Every Claude PR opens as **DRAFT**. Never mark ready, never merge,
-  never approve. Auto-merge is disabled at the repo level.
+- Every Claude PR opens as **DRAFT**. **Operator ruling 2026-12-21: the
+  session marks it ready and squash-merges it itself**, under the gate
+  in `CLAUDE.md §7`: unit whole, `test` green on the exact head with the
+  count read from the job log, no question open that is the operator's,
+  then a comment saying a session merged it. Never merge on red. Never
+  approve: a session cannot review itself.
 - **One workflow, one job.** `ci.yml` → `test`. Not eight checks, not
   six. Read the verdict from the job, not from a status summary.
 - **No path filters:** a docs-only PR still runs lint + pytest +
