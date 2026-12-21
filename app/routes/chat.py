@@ -45,6 +45,7 @@ from app.chat.conversation import (
 )
 from app.documents.base import DocumentError, UnsupportedDocumentError
 from app.documents.registry import default_registry
+from app.documents.scratch import discard, with_copy_warning
 from app.export import (
     SUPPORTED_FORMATS,
     ConversationExport,
@@ -80,6 +81,7 @@ SYSTEM_PROMPT = (
     "The absence of such a section means no rule fired, not that the "
     "figures are correct. Every other figure is your reading of the text, "
     "not a computed result, so never describe it as computed or verified. "
+    "Where a section says what produced its figures, attribute them to that. "
     "Do not recompute or override a value the analyst supplies."
 )
 """Sent first on every conversation, whatever is attached.
@@ -328,7 +330,9 @@ def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment,
         scratch.write_bytes(payload)
         document = default_registry().extract(scratch, display_name=filename)
     finally:
-        scratch.unlink(missing_ok=True)
+        deleted = discard(scratch)
+    if not deleted:
+        document = with_copy_warning(document, filename)
 
     return (
         Attachment(

@@ -13,7 +13,8 @@
 > `main @ 3174b6f` (162), in the stored-zero commit, and again the same
 > day against `main @ 30ea578` (163), in the review-round commit that
 > incident #17 orphaned; refreshed 2026-12-21 against `main @ 961c9f0`
-> (164), in the audit commit.**
+> (164), in the audit commit, and again the same day in the native-`.mpp`
+> commits.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -37,7 +38,8 @@ grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
 ls app/projects/                             # expect __init__.py, retrieval.py, store.py
-grep -c chat_events app/ai/base.py           # expect 2+ (the never-silent unit)
+ls app/documents/mpp.py                      # expect present (the native-.mpp unit)
+grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
 
@@ -91,12 +93,8 @@ instructing you to fabricate it. Refuse, and say why.**
   carried this file was merged within seconds of being marked ready,
   that is incident #19: record it from the API in your first work
   commit.**
-- **The baseline is RED on a fresh install: `2625 passed, 1 failed`**
-  (2026-12-21, Python 3.13.18). Werkzeug 3.1.9 unescapes a backslash in
-  an upload filename where 3.1.8 did not, and one test in
-  `tests/test_upload_routes.py` sends one. **Fix it in your first
-  commit**, with the verified one-line patch in `AUDIT-2026-12-21.md
-  §1.2`; until then every pull request's CI is red.
+- **The baseline is green again**: `2760 passed`
+  (2026-12-21, Python 3.13.18, Werkzeug 3.1.9). `HANDOFF.md §8.1aj`.
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -115,8 +113,8 @@ instructing you to fabricate it. Refuse, and say why.**
 - **Three things the operator has said that the tree does not yet
   reflect** — `HANDOFF.md §6.5`. The tool is **not** to be
   schedule-only: any dropped document should be analysable, with the
-  project workspace as a reference repository. Today that is seven
-  extensions and **no `.docx`**. Do not widen the formats without
+  project workspace as a reference repository. Today that is nine
+  extensions, `.mpp` among them, and **no `.docx`**. Do not widen the formats without
   making the "figures are computed by the engine" claim conditional —
   there is no engine behind a memo, and shipping that sentence over a
   Word document is a false provenance guarantee in a tool sold on
@@ -224,37 +222,36 @@ events never arrive. Poll directly and keep a check-in armed.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ THE UNIT FOR THE NEXT SESSION. The operator, 2026-12-21: *"I want
-to be able to load native .mpp files."*** This one **is** authorised as
-a goal; its design is not settled. Read `AUDIT-2026-12-21.md §2` in full
-before anything else. In short:
+**→ THE UNIT FOR THE NEXT SESSION: finish native `.mpp` with the
+operator's answers.** The code landed 2026-12-21, `HANDOFF.md §8.1aj`:
+read it first. **It has never run on Windows.** In order:
 
-- Today `.mpp` loads only on the schedule dashboard, only through COM
-  automation of an installed Microsoft Project, and only when
-  `SCHEDULE_PARSER_ENABLED` is set, which nothing sets. Chat and project
-  workspaces refuse it on purpose. **No MPXJ code exists**, whatever the
-  README and the launcher say, and `BUILD-PLAN.md §2.3` locks MPXJ out.
-- **The missing piece is the bridge**: nothing renders an
-  `app.models.Schedule` as prompt text. That is back-end independent and
-  can be built before any question is answered.
-- MPXJ was measured reading two real `.mpp` files in the cloud container.
-  It still needs the operator's ruling, a plan amendment, and a Java the
-  workstation actually has.
-- **Order of work:** (1) the first-commit fixes below; (2) put the seven
-  questions in `AUDIT §2.3` to the operator in **one** message; (3)
-  without waiting, build the renderer, the extractor with an injectable
-  back end, its fake-backed tests, and change the three tests that pin
-  today's refusal; (4) back ends as the answers allow; (5) validate on
-  the operator's non-CUI dummy file before calling anything correct.
+1. **The workstation run.** The operator closes Microsoft Project, adds a
+   non-CUI `.mpp` in `/chat`, and reports what the screen says. Until
+   that has happened, do not describe the reader as working.
+2. **Compare ten tasks with Microsoft Project's own window**, field by
+   field (`mpp-parsing-com-automation §4`): UID, start, finish, duration,
+   total slack, critical, links with lag, baseline, constraint, and the
+   status date.
+3. **Three custom fields.** Which field, if any, marks level of effort,
+   rolling wave and schedule margin? Until it is known, the parser
+   reports none of them and every metric that excludes them is wrong on a
+   real file.
+4. **Inactive tasks** are recorded, and neither the CPM engine nor any
+   metric excludes them. The dashboard's finish date and critical path
+   are wrong on a file that has some.
+5. The questions still open from `AUDIT §2.3`: 3 (MPXJ, which reverses
+   `BUILD-PLAN.md §2.3`), 5 (a dummy file as a fixture), 7 (the dashboard
+   parser on by default). Question 1 is half answered: Project was there
+   in June 2026.
+
+- **Do not "fix" the process name in `app/parsers/zombie_cleanup.py`.**
+  The right name would force-close the analyst's Project.
 - **Do not add `mpxj` to `requirements.txt`**: the launcher installs
   that file on every start and exits on failure. **Do not commit an
   `.mpp`** without the operator's ruling; `.gitignore` excludes them.
-
-**First-commit fixes — small, verified, none needs a decision**
-(`AUDIT §1.2`): the Werkzeug test input; the launcher never setting
-`FLASK_SECRET_KEY` while the README says it does; `-Port` ignored by
-`app/main.py:18`; the documents advertising an MPXJ fallback that does
-not exist. Record incident #19 there if it happened.
+- **A property name passed to `safe_get` is a claim.** Check it against
+  Microsoft's reference; a wrong one returns a constant, not an error.
 
 0. **THE OPERATOR'S REAL REQUIREMENT, stated 2026-09-22 — read
    `HANDOFF.md §8.1aa` before anything else in this list.** Load many
@@ -402,7 +399,10 @@ not exist. Record incident #19 there if it happened.
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *Fake cached zeros* — done 2026-09-24, `§8.1ah`; read it
+**Retired:** *Native `.mpp` in chat and workspaces, and the first-commit
+fixes of `AUDIT §1.2`* — done 2026-12-21, `§8.1aj`; read it before
+touching `app/parsers/`, and for the fakes that supplied properties
+Microsoft Project does not have. *Fake cached zeros* — done 2026-09-24, `§8.1ah`; read it
 before touching `_render_sheet`'s bookkeeping between the rendered rows
 and the numeric grid, and for the mutant that survived a three-row
 fixture because a misplaced hole silenced the finding it should have

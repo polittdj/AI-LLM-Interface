@@ -47,6 +47,7 @@ on Linux CI per AC A2.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
@@ -62,6 +63,14 @@ from app.parsers.exceptions import CorruptScheduleError
 # accepts both comma and semicolon as separators (the latter on
 # locales whose decimal separator is the comma).
 _TOKEN_SPLIT: Final[re.Pattern[str]] = re.compile(r"[,;]")
+
+# A lag written with a decimal comma: "7FS+1,5 days". Splitting on that
+# comma gives a one-day lag and a stray "5 days". Project always writes a
+# unit after a lag, so digits, comma, digits and a word that is not a link
+# type can only be a decimal; "7FS+1 day,5FS+2 days" does not match.
+_DECIMAL_COMMA: Final[re.Pattern[str]] = re.compile(
+    r"([+-]\s*\d+),(\d+)(?=\s*(?!(?:FS|SS|FF|SF)\b)[A-Za-z%])", re.IGNORECASE
+)
 
 # Captures the three logical groups of one token. Whitespace is
 # tolerated between every group to absorb the casual hand-typed
@@ -191,6 +200,7 @@ def parse_predecessor_string(
     successor_unique_id: int,
     id_map: dict[int, int],
     units: CalendarUnits | None = None,
+    on_unreadable: Callable[[str], None] | None = None,
 ) -> list[Relation]:
     """Parse a predecessor string into :class:`Relation` records.
 
@@ -213,6 +223,13 @@ def parse_predecessor_string(
     units
         Calendar conversion factors. Defaults to MS Project's
         Standard calendar (8 h day, 5 d week).
+    on_unreadable
+        Called with the text of each link this parser cannot turn into a
+        :class:`Relation`, which is then left out. ``None``, the default,
+        keeps the fail-fast behaviour the CPM engine depends on: a
+        silently missing link gives a wrong critical path. A reader that
+        only *shows* the schedule can pass a callable, and must then say
+        which links are missing.
 
     Returns
     -------
@@ -234,50 +251,63 @@ def parse_predecessor_string(
     units = units or CalendarUnits()
     relations: list[Relation] = []
 
-    for token in _TOKEN_SPLIT.split(raw):
+    for token in _TOKEN_SPLIT.split(_DECIMAL_COMMA.sub(r"\1.\2", raw)):
         cleaned = token.strip()
         if not cleaned:
             continue
 
-        match = _TOKEN_PATTERN.match(cleaned)
-        if match is None:
-            raise CorruptScheduleError(
-                f"unparseable predecessor token: {cleaned!r}"
-            )
-
-        task_id = int(match.group("task_id"))
-        if task_id not in id_map:
-            raise CorruptScheduleError(
-                "predecessor references Task ID "
-                f"{task_id} with no matching task in this schedule"
-            )
-
-        rel_mnemonic = (match.group("rel") or "FS").upper()
-        relation_type = _RELATION_BY_MNEMONIC[rel_mnemonic]
-
-        sign = match.group("sign")
-        num = match.group("num")
-        unit = match.group("unit")
-        if unit is not None:
-            canonical = _UNIT_NORMALIZATION.get(unit.lower())
-            if canonical is None:
-                raise CorruptScheduleError(
-                    f"unparseable predecessor token: {cleaned!r}"
-                )
-            unit = canonical
-        if num is None:
-            lag_minutes = 0
-        else:
-            magnitude = _lag_to_minutes(float(num), unit, units)
-            lag_minutes = -magnitude if sign == "-" else magnitude
-
-        relations.append(
-            Relation(
-                predecessor_unique_id=id_map[task_id],
-                successor_unique_id=successor_unique_id,
-                relation_type=relation_type,
-                lag_minutes=lag_minutes,
-            )
-        )
+        try:
+            relation = _parse_token(cleaned, successor_unique_id, id_map, units)
+        except (CorruptScheduleError, ValueError):
+            # ValueError is the model refusing the link, a task that
+            # precedes itself being the case G4 names.
+            if on_unreadable is None:
+                raise
+            on_unreadable(cleaned)
+            continue
+        relations.append(relation)
 
     return relations
+
+
+def _parse_token(
+    cleaned: str,
+    successor_unique_id: int,
+    id_map: dict[int, int],
+    units: CalendarUnits,
+) -> Relation:
+    """One predecessor token as a :class:`Relation`, or raise."""
+    match = _TOKEN_PATTERN.match(cleaned)
+    if match is None:
+        raise CorruptScheduleError(f"unparseable predecessor token: {cleaned!r}")
+
+    task_id = int(match.group("task_id"))
+    if task_id not in id_map:
+        raise CorruptScheduleError(
+            "predecessor references Task ID "
+            f"{task_id} with no matching task in this schedule"
+        )
+
+    rel_mnemonic = (match.group("rel") or "FS").upper()
+    relation_type = _RELATION_BY_MNEMONIC[rel_mnemonic]
+
+    sign = match.group("sign")
+    num = match.group("num")
+    unit = match.group("unit")
+    if unit is not None:
+        canonical = _UNIT_NORMALIZATION.get(unit.lower())
+        if canonical is None:
+            raise CorruptScheduleError(f"unparseable predecessor token: {cleaned!r}")
+        unit = canonical
+    if num is None:
+        lag_minutes = 0
+    else:
+        magnitude = _lag_to_minutes(float(num), unit, units)
+        lag_minutes = -magnitude if sign == "-" else magnitude
+
+    return Relation(
+        predecessor_unique_id=id_map[task_id],
+        successor_unique_id=successor_unique_id,
+        relation_type=relation_type,
+        lag_minutes=lag_minutes,
+    )

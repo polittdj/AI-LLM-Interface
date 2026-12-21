@@ -14,6 +14,19 @@ is implemented in :meth:`app.parsers.com_parser.MPProjectParser.close`.
 This module is the secondary defense per skill §3.8: "consider a
 startup check that kills orphaned processes."
 
+The image name is wrong, and must not simply be corrected
+---------------------------------------------------------
+
+Microsoft Project runs as ``WINPROJ.EXE``
+(https://learn.microsoft.com/office/vba/api/project.application.path),
+so this sweep matches nothing and has never ended an orphan. Found
+2026-12-21. Correcting the name alone would be worse than leaving it:
+``taskkill /F /IM`` matches every Project process, so each parse would
+force-close the window the analyst has open and discard their work.
+:func:`app.parsers.parse_mpp` does not use this sweep; it refuses to run
+beside an open Project and ends only an instance it started
+(:mod:`app.parsers.msproject_session`).
+
 Platform
 --------
 

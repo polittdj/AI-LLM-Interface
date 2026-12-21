@@ -63,26 +63,7 @@ if (-not $pythonCmd) {
 }
 
 # ---------------------------------------------------------------- #
-# 2. Java — a warning, deliberately not an error
-# ---------------------------------------------------------------- #
-# Java is needed only by the MPXJ fallback that reads .mpp files.
-# Excel, PDF, XER and schedule XML need none of it, and neither does
-# the chat interface. Refusing to start over a missing dependency the
-# session may never touch would be wrong.
-try {
-    $javaOut = & cmd /c "java -version 2>&1"
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "  Java present (.mpp fallback available)" -ForegroundColor Green
-    } else {
-        throw "java exited non-zero"
-    }
-} catch {
-    Write-Host "  Java not on PATH - .mpp fallback unavailable." -ForegroundColor Yellow
-    Write-Host "  Excel, PDF, XER and XML are unaffected." -ForegroundColor Yellow
-}
-
-# ---------------------------------------------------------------- #
-# 3. Virtual environment and dependencies
+# 2. Virtual environment and dependencies
 # ---------------------------------------------------------------- #
 $venvPath   = Join-Path $repoRoot ".venv"
 $venvPython = Join-Path $venvPath "Scripts\python.exe"
@@ -107,7 +88,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # ---------------------------------------------------------------- #
-# 4. Port check
+# 3. Port check
 # ---------------------------------------------------------------- #
 # A busy port is common on a managed workstation. Saying so beats a
 # stack trace, and beats opening a browser onto somebody else's server.
@@ -121,9 +102,24 @@ if ($inUse) {
 }
 
 # ---------------------------------------------------------------- #
-# 5. Start the server
+# 4. Start the server
 # ---------------------------------------------------------------- #
 $env:FLASK_RUN_PORT = "$Port"
+
+# The server refuses to start without FLASK_SECRET_KEY, which signs the
+# browser's session cookie. A key already set on this machine is used as
+# it is. Otherwise one is generated for this run only: it lives in this
+# process, is never written to disk and is never printed. A new key means
+# a new browser session. Conversations end with the server anyway, but a
+# file uploaded to the schedule dashboard stays on disk until "End
+# Session" is clicked, and a new session cannot see an old one's files:
+# end the dashboard session before stopping the server.
+if ([string]::IsNullOrWhiteSpace($env:FLASK_SECRET_KEY)) {
+    $keyBytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($keyBytes) } finally { $rng.Dispose() }
+    $env:FLASK_SECRET_KEY = [BitConverter]::ToString($keyBytes).Replace("-", "").ToLower()
+}
 
 Write-Host ""
 Write-Host "Starting on http://127.0.0.1:$Port  (this machine only)" -ForegroundColor Cyan
@@ -136,7 +132,7 @@ $server = Start-Process -FilePath $venvPython `
     -NoNewWindow
 
 # ---------------------------------------------------------------- #
-# 6. Wait for it to answer before opening a browser
+# 5. Wait for it to answer before opening a browser
 # ---------------------------------------------------------------- #
 # Opening the browser immediately races the server and shows the
 # analyst a connection error on a tool that started correctly.

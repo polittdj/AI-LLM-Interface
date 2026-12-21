@@ -382,4 +382,4 @@ def test_a_zip_attached_to_a_conversation_reaches_the_model(client, monkeypatch)
 def test_the_upload_accept_list_offers_zip():
     """The template's accept list is hardcoded, not derived."""
     markup = Path("app/web/templates/chat.html").read_text(encoding="utf-8")
-    assert markup.count('accept=".pdf,.pmxml,.pptx,.xer,.xlsm,.xlsx,.xml,.zip"') == 2
+    assert markup.count('accept=".mpp,.pdf,.pmxml,.pptx,.xer,.xlsm,.xlsx,.xml,.zip"') == 2

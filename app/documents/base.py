@@ -5,8 +5,7 @@ package is the Phase 1 forensic pipeline: it reads a Microsoft Project
 ``.mpp`` via COM into a :class:`app.models.Schedule` for the CPM and
 manipulation engines, and its contracts are locked by BUILD-PLAN M3 and
 M13 acceptance criteria. This package answers a different question —
-"what text does this file contain that a model can reason over?" — for
-formats the forensic engine does not consume.
+"what text does this file contain that a model can reason over?"
 
 Nothing here parses a schedule into a computable structure. An extractor
 returns labelled text with provenance, so that any claim a model makes
@@ -16,7 +15,10 @@ to an undifferentiated blob.
 CUI posture: extracted text inherits the classification of its source
 file per ``cui-compliance-constraints §2a``. Extractors are pure local
 computation — they open no sockets, write no temporary files outside a
-caller-supplied path, and shell out to nothing. Per §2d they log
+caller-supplied path, and shell out to nothing, with one exception:
+``.mpp`` has no reader but Microsoft Project, so
+:mod:`app.documents.mpp` drives the copy installed on this machine
+through :mod:`app.parsers`. Per §2d they log
 nothing; diagnostics travel as :attr:`ExtractedDocument.warnings` so the
 caller decides what is safe to surface.
 """

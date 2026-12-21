@@ -13,19 +13,23 @@ the parsed `Schedule` and stays parser-agnostic.
 ## Public API
 
 ```python
-from app.parsers import MPProjectParser, parse_mpp
+from app.parsers import parse_mpp
 
-# One-shot:
 schedule = parse_mpp("C:/Tool/schedules/baseline.mpp")
-
-# Reusable:
-with MPProjectParser() as parser:
-    a = parser.parse("C:/Tool/schedules/period_a.mpp")
-    b = parser.parse("C:/Tool/schedules/period_b.mpp")
 ```
 
-Both entry points return `app.models.Schedule`. Errors are all
-`ParserError` subclasses so callers can catch broadly.
+`parse_mpp` is the entry point to use. It refuses to run while the
+analyst has Microsoft Project open, runs one read at a time and gives up
+after five minutes (`msproject_session.py`). `MPProjectParser` on its own
+has none of those protections; it is there for the tests and for
+`parse_mpp` to build on.
+
+`strict_links=False` leaves out a predecessor link the parser cannot
+read, and records it in `Schedule.reader_notes`, instead of refusing the
+file. Only a caller that shows the schedule may use it: a critical path
+computed with a link missing is wrong.
+
+Errors are all `ParserError` subclasses so callers can catch broadly.
 
 ### Errors
 
@@ -35,8 +39,10 @@ Both entry points return `app.models.Schedule`. Errors are all
 | `MPOpenError` | `FileOpen` rejected the path — not found, locked, wrong format (P2) |
 | `CorruptScheduleError` | MS Project opened the file but extraction failed (P3, P7, model validation failures) |
 | `UnsupportedVersionError` | File vintage pre-dates the supported COM surface |
+| `ProjectBusyError` | Microsoft Project is open, or another read holds it. The text is for the analyst |
+| `ProjectTimeoutError` | The deadline passed. The text is for the analyst |
 
-All four descend from `ParserError`.
+All descend from `ParserError`.
 
 ## Design Contract
 
@@ -67,7 +73,7 @@ All four descend from `ParserError`.
 
 | Gotcha | Chosen behavior | Rationale |
 |---|---|---|
-| **P7** — predecessor references a non-existent Task ID | **Raise** `CorruptScheduleError` | Silently dropping a logic link would corrupt the CPM result and hide a manipulation signal. Fail-fast matches "no analysis before parser validated" (skill §4). |
+| **P7** — predecessor references a non-existent Task ID | **Raise** `CorruptScheduleError` (unless `strict_links=False`) | Silently dropping a logic link would corrupt the CPM result and hide a manipulation signal. Fail-fast matches "no analysis before parser validated" (skill §4). |
 | **P12** — deleted / ghost task rows | Skip when `UniqueID is None` OR (`Name is None` AND `Duration is None`) | Tolerates the two field-vintage combinations observed in the wild while still rejecting a row with a present UniqueID and otherwise-null fields. |
 | **P15** — schedules with 10k+ tasks | Iterate by `Count` + `Item(i)` rather than materializing `Tasks` | Real-COM target is <5 min on 10k tasks (unmockable in CI). The mocked fixture asserts the parse completes in <30 s. |
 

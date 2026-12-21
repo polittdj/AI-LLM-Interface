@@ -135,19 +135,80 @@ def test_launcher_opens_the_chat_interface() -> None:
     )
 
 
-def test_missing_java_is_a_warning_not_a_failure() -> None:
-    """Java is needed only by the .mpp fallback.
+def test_launcher_does_not_advertise_a_reader_that_does_not_exist() -> None:
+    """The banner said "Java present (.mpp fallback available)".
 
-    Excel, PDF, XER and XML need none of it, and neither does chat.
-    Refusing to start over a dependency the session may never touch
-    would block the workflows this launcher exists to reach.
+    There is no such fallback: ``BUILD-PLAN.md §2.3`` locks MPXJ out and
+    nothing under ``app/`` imports it. An analyst told a reader is
+    available spends the afternoon looking for why it does not read.
+    If a Java reader is ever built, this test changes in that commit.
     """
-    text = _text(LAUNCHER)
-    java_at = text.index("java -version")
-    venv_at = text.index("Creating virtual environment")
-    java_block = text[java_at:venv_at]
-    assert "exit 1" not in java_block, "a missing JRE must not stop startup"
-    assert "Excel, PDF, XER and XML are unaffected" in java_block
+    text = _text(LAUNCHER).lower()
+    for absent in ("java", "mpxj", "fallback"):
+        assert absent not in text, f"the launcher mentions {absent!r}"
+
+
+def test_launcher_supplies_the_secret_key_the_server_refuses_to_start_without() -> None:
+    """``create_app()`` raises without ``FLASK_SECRET_KEY``.
+
+    Until 2026-12-21 no script set it while the README said the launcher
+    did, so a stock desktop launch ended at "the server stopped during
+    startup". The key must be set before the process that needs it is
+    started, must not replace one the operator already set, and must not
+    be written or printed.
+    """
+    code = _code(LAUNCHER)
+    guard = "if ([string]::IsNullOrWhiteSpace($env:FLASK_SECRET_KEY)) {"
+    assert guard in code
+    body = code.split(guard, 1)[1].split("\n}", 1)[0]
+    assert "RandomNumberGenerator" in body
+    assert "$env:FLASK_SECRET_KEY =" in body
+    assert code.count("$env:FLASK_SECRET_KEY =") == 1, "set outside the guard"
+    assert code.index(guard) < code.index("Start-Process -FilePath $venvPython")
+    for leak in ("Write-Host", "Out-File", "Set-Content", "Add-Content"):
+        assert leak not in body, f"the key block uses {leak}"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, 5000), ("", 5000), ("  ", 5000), ("5001", 5001), (" 5001 ", 5001)],
+)
+def test_server_binds_the_port_the_launcher_names(
+    monkeypatch: pytest.MonkeyPatch, value: str | None, expected: int
+) -> None:
+    """``-Port`` reaches ``app.run``, not only the launcher's own probe.
+
+    Asserted on the call, not on the resolver: the resolver existing
+    proves nothing if ``main`` goes on passing a literal.
+    """
+    import app.main as entry
+
+    if value is None:
+        monkeypatch.delenv("FLASK_RUN_PORT", raising=False)
+    else:
+        monkeypatch.setenv("FLASK_RUN_PORT", value)
+    bound: dict[str, object] = {}
+
+    class _App:
+        def run(self, **kwargs: object) -> None:
+            bound.update(kwargs)
+
+    monkeypatch.setattr(entry, "create_app", _App)
+    entry.main()
+    assert bound["port"] == expected
+    assert bound["host"] == "127.0.0.1"
+
+
+@pytest.mark.parametrize("value", ["abc", "0", "65536", "-1", "50.5", "²"])
+def test_a_port_that_is_not_one_stops_the_start(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    import app.main as entry
+
+    monkeypatch.setenv("FLASK_RUN_PORT", value)
+    with pytest.raises(SystemExit) as excinfo:
+        entry.resolve_port()
+    assert "not a port number" in str(excinfo.value)
 
 
 def test_launcher_reports_a_busy_port_rather_than_crashing() -> None:

@@ -55,7 +55,10 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
+from app.documents.base import DocumentSection
 from app.documents.registry import extract_document
+from app.documents.scratch import discard, with_copy_warning
+from app.documents.zip_archive import ZipExtractor
 
 _HEX_32_RE = re.compile(r"^[0-9a-f]{32}$")
 _FORBIDDEN_PATH_TOKENS = ("/", "\\", "..", "\x00")
@@ -182,6 +185,34 @@ class StoredDocument:
             "warnings": list(self.warnings),
             "characters": len(self.text),
         }
+
+
+_RELABEL_EVERY_CHARS = 1000
+"""Most text between two mentions of the archive member it came from.
+
+Well under one retrieval passage (``DEFAULT_MAX_CHUNK_CHARS``), so a run
+of short paragraphs is named as surely as one long table.
+"""
+
+
+def _name_the_member(section: DocumentSection) -> str:
+    """A zip member's text, with the member named throughout.
+
+    Labels are not stored, and an archive's label is the only thing that
+    says which member a passage came from. Retrieval cuts text at blank
+    lines, so naming the member once would leave every later passage of a
+    long section anonymous: two revisions of one schedule in one archive
+    would answer the same question with two dates and no way to tell
+    which was which.
+    """
+    blocks: list[str] = []
+    unnamed = _RELABEL_EVERY_CHARS
+    for block in section.text.split("\n\n"):
+        if unnamed + len(block) >= _RELABEL_EVERY_CHARS:
+            block, unnamed = f"[{section.label}]\n{block}", 0
+        unnamed += len(block)
+        blocks.append(block)
+    return "\n\n".join(blocks)
 
 
 class ProjectStore:
@@ -315,13 +346,15 @@ class ProjectStore:
                 raw.write(payload)
             extracted = extract_document(temp_path, display_name=safe_name)
         finally:
-            try:
-                os.unlink(temp_path)
-            except OSError:
-                pass
+            deleted = discard(temp_path)
+        if not deleted:
+            extracted = with_copy_warning(extracted, safe_name)
 
+        archived = extracted.kind == ZipExtractor.kind
         text = "\n\n".join(
-            section.text for section in extracted.sections if section.text
+            _name_the_member(section) if archived else section.text
+            for section in extracted.sections
+            if section.text
         )
         document = StoredDocument(
             document_id=uuid.uuid4().hex,

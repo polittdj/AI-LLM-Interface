@@ -61,7 +61,9 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections import defaultdict
 from contextlib import AbstractContextManager
+from pathlib import PureWindowsPath
 from types import TracebackType
 from typing import Any
 
@@ -92,9 +94,28 @@ from app.parsers.exceptions import (
     MPOpenError,
     ParserError,
 )
+from app.parsers.msproject_session import run_exclusively
 from app.parsers.zombie_cleanup import sweep_orphan_msproject
 
 _logger = logging.getLogger(__name__)
+
+# Office's MsoAutomationSecurity and Project's PjPoolOpen and PjSaveType,
+# by value: late-bound COM carries no type library to name them from.
+_MACROS_FORCE_DISABLED = 3  # msoAutomationSecurityForceDisable
+_DO_NOT_OPEN_POOL = 4  # pjDoNotOpenPool
+_DO_NOT_SAVE = 0  # pjDoNotSave
+
+# Task.Calendar is a string, and this text is its value when the task has
+# no calendar of its own
+# (https://learn.microsoft.com/office/vba/api/project.task.calendar).
+_NO_TASK_CALENDAR = "None"
+
+_UNREADABLE = object()
+"""What ``safe_get`` returns when a property *raised*, as against being empty."""
+
+_UIDS_PER_NOTE = 400
+"""UIDs one reader note names. The rest go in further notes, each saying
+what it is about, so that no passage is a bare list of numbers."""
 
 
 # ---------------------------------------------------------------------------
@@ -176,13 +197,24 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         co_initialize: Any = None,
         co_uninitialize: Any = None,
         sweep: Any = None,
+        strict_links: bool = True,
     ) -> None:
         self._dispatch = dispatch or _default_dispatch
         self._co_initialize = co_initialize or _default_co_initialize
         self._co_uninitialize = co_uninitialize or _default_co_uninitialize
         self._sweep = sweep or sweep_orphan_msproject
+        # Strict is what the CPM engine needs: a link left out gives a
+        # wrong critical path. A caller that only shows the schedule may
+        # pass False, and each link left out is then in ``reader_notes``.
+        self._strict_links = strict_links
+        self._notes: list[str] = []
+        self._defaulted: dict[str, list[int]] = defaultdict(list)
+        self._unreadable_rows = 0
+        self._unreadable_items: dict[str, int] = defaultdict(int)
         self._app: Any = None
         self._co_initialized: bool = False
+        # True once the active project is not the file this parser opened.
+        self._taken_over: bool = False
 
     # -- context manager protocol -----------------------------------------
 
@@ -211,7 +243,13 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         self._app = None
         if app is not None:
             try:
-                app.Quit()
+                # Quit exits the application, not one file. Unless
+                # Project says plainly that nobody else is using this
+                # instance, it may be the analyst's.
+                if self._is_ours(app):
+                    # The default asks about unsaved projects, on a
+                    # window nobody can see.
+                    app.Quit(SaveChanges=_DO_NOT_SAVE)
             except Exception:  # noqa: BLE001 — COM cleanup must not re-raise
                 _logger.debug("MSProject.Application.Quit raised; suppressed", exc_info=True)
         if self._co_initialized:
@@ -220,6 +258,27 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             except Exception:  # noqa: BLE001
                 _logger.debug("CoUninitialize raised; suppressed", exc_info=True)
             self._co_initialized = False
+
+    def _is_ours(self, app: Any) -> bool:
+        """Is this instance still ours to close files in and to quit?"""
+        return not self._taken_over and safe_get(app, "UserControl") is False
+
+    def _is_active(self, abs_path: str) -> bool:
+        """Is the file this parser opened the one Project has active?
+
+        ``FileClose`` takes no file: it closes the active project, and
+        ``Save=0`` discards its changes. If the analyst opened something
+        into this instance during a read, that is what it would close.
+        Compared by name without extension, because the folder may come
+        back in its long or its short form.
+        """
+        full_name = safe_get(safe_get(self._app, "ActiveProject"), "FullName")
+        if not isinstance(full_name, str) or not full_name:
+            return True
+        return (
+            PureWindowsPath(full_name).stem.casefold()
+            == PureWindowsPath(abs_path).stem.casefold()
+        )
 
     # -- public entry point ----------------------------------------------
 
@@ -264,7 +323,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         self._co_initialized = True
         try:
             self._app = self._dispatch("MSProject.Application")
-        except COMUnavailableError:
+        except ParserError:
             raise
         except Exception as exc:
             raise COMUnavailableError(
@@ -284,11 +343,26 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 "Failed to configure MS Project headless mode"
             ) from exc
 
+        # A schedule under review came from someone else and may carry
+        # macros. Project's default follows the Trust Center setting; this
+        # turns them off for files opened by automation, without a prompt.
+        # A Project that refuses the property keeps its own setting.
+        try:
+            self._app.AutomationSecurity = _MACROS_FORCE_DISABLED
+        except Exception:  # noqa: BLE001
+            _logger.debug("AutomationSecurity refused; suppressed", exc_info=True)
+
         # ------------------------------------------------------------
         # P2 / P3 — FileOpen
         # ------------------------------------------------------------
         try:
-            self._app.FileOpen(abs_path, ReadOnly=True)
+            opened = self._app.FileOpen(
+                abs_path,
+                ReadOnly=True,
+                NoAuto=True,
+                openPool=_DO_NOT_OPEN_POOL,
+                IgnoreReadOnlyRecommended=True,
+            )
         except Exception as exc:
             if not os.path.exists(abs_path):
                 raise MPOpenError(
@@ -297,6 +371,10 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             raise MPOpenError(
                 f"MS Project refused to open {abs_path}: {exc}"
             ) from exc
+        if opened is False:
+            # Documented as a Boolean with no word on what False means.
+            # Reading on would take whatever project is active instead.
+            raise MPOpenError(f"MS Project did not open {abs_path}")
 
         try:
             project = safe_get(self._app, "ActiveProject")
@@ -304,6 +382,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 raise CorruptScheduleError(
                     f"MS Project reported no active project after opening {abs_path}"
                 )
+            if not self._is_active(abs_path):
+                raise MPOpenError(f"MS Project has another file active, not {abs_path}")
             schedule = self._extract_schedule(project)
         except ParserError:
             raise
@@ -316,7 +396,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             # failed FileOpen leaves nothing to close; swallow the
             # error so the outer exception surfaces.
             try:
-                self._app.FileClose(Save=0)
+                self._taken_over = self._taken_over or not self._is_active(abs_path)
+                if self._is_ours(self._app):
+                    self._app.FileClose(Save=_DO_NOT_SAVE)
             except Exception:  # noqa: BLE001
                 _logger.debug("FileClose raised; suppressed", exc_info=True)
 
@@ -344,20 +426,32 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
            into :class:`Relation` objects, translating Task IDs to
            UniqueIDs via the ``id_map`` built in pass 1.
         """
+        self._notes = []
+        self._defaulted = defaultdict(list)
+        self._unreadable_rows = 0
+        self._unreadable_items = defaultdict(int)
+
         # Calendar conversion factors for the predecessor-lag parser.
+        # Project has HoursPerWeek and no MinutesPerWeek; this read the
+        # latter until 2026-12-21 and so reported 40 hours for every file.
         hours_per_day = float(safe_get(project, "HoursPerDay", 8.0) or 8.0)
         minutes_per_week = int(
-            safe_get(project, "MinutesPerWeek", 5 * 8 * 60) or (5 * 8 * 60)
+            round(float(safe_get(project, "HoursPerWeek", 40.0) or 40.0) * 60)
         )
-        working_days_per_week = max(
-            1, int(round(minutes_per_week / (hours_per_day * 60.0)))
+        default_calendar_name = (
+            safe_get(safe_get(project, "Calendar"), "Name") or "Standard"
+        )
+        # The two settings are independent, and a round-the-clock project
+        # left at 8 hours a day works out to more days than a week has.
+        working_days_per_week = min(
+            7, max(1, int(round(minutes_per_week / (hours_per_day * 60.0))))
         )
         cal_units = CalendarUnits(
             hours_per_day=hours_per_day,
             working_days_per_week=working_days_per_week,
         )
 
-        # Build a name→hours_per_day lookup from the project's Calendars
+        # Build a name→hours_per_day lookup from the project's BaseCalendars
         # collection so per-task calendar overrides can be resolved during
         # the first pass without a second COM walk. Populated lazily; an
         # empty dict means "no calendars iterable available".
@@ -395,21 +489,35 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             tasks.append(task)
             id_map[task.task_id] = task.unique_id
             raw_predecessors.append(
-                (task.unique_id, safe_get(raw_task, "Predecessors"))
+                (
+                    task.unique_id,
+                    self._read(raw_task, task.unique_id, "Predecessors"),
+                )
             )
 
         # ------------------------------------------------------------
         # Pass 2 — relations (via Predecessors string + id_map)
         # ------------------------------------------------------------
         relations: list[Relation] = []
+        unread_links: list[int] = []
         for successor_uid, pred_string in raw_predecessors:
+            unread: list[str] = []
             relations.extend(
                 parse_predecessor_string(
                     pred_string,
                     successor_unique_id=successor_uid,
                     id_map=id_map,
                     units=cal_units,
+                    on_unreadable=None if self._strict_links else unread.append,
                 )
+            )
+            if unread:
+                unread_links.append(successor_uid)
+            self._notes.extend(
+                f"UID {successor_uid} has a predecessor link that was not read "
+                f"and is missing from the task list. Microsoft Project writes "
+                f"it, by row ID and not by UID, as: {text}"
+                for text in unread
             )
 
         # ------------------------------------------------------------
@@ -421,7 +529,11 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         # Calendars
         # ------------------------------------------------------------
         calendars = self._extract_calendars(
-            project, hours_per_day, working_days_per_week, minutes_per_week
+            project,
+            default_calendar_name,
+            hours_per_day,
+            working_days_per_week,
+            minutes_per_week,
         )
 
         try:
@@ -434,21 +546,58 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 project_finish=coerce_datetime_to_utc(
                     safe_get(project, "ProjectFinish")
                 ),
-                default_calendar_name=safe_get(
-                    project, "DefaultCalendarName", "Standard"
-                )
-                or "Standard",
+                default_calendar_name=default_calendar_name,
                 project_calendar_hours_per_day=hours_per_day,
                 tasks=tasks,
                 relations=relations,
                 resources=resources,
                 assignments=assignments,
                 calendars=calendars,
+                reader_notes=[*self._notes, *self._default_notes()],
+                tasks_with_unread_links=unread_links,
             )
         except ValueError as exc:
             raise CorruptScheduleError(
                 f"Schedule failed cross-model validation: {exc}"
             ) from exc
+
+    def _default_notes(self) -> list[str]:
+        """One note per kind of value that was replaced, naming the tasks."""
+        rows = (
+            [
+                f"{self._unreadable_rows} row(s) of the task table were blank "
+                f"or could not be read, and are not in the task list"
+            ]
+            if self._unreadable_rows
+            else []
+        )
+        notes = rows + [
+            f"{count} {what}(s) could not be read and are left out"
+            for what, count in self._unreadable_items.items()
+        ]
+        for what, uids in self._defaulted.items():
+            ordered = sorted(uids)
+            for start in range(0, len(ordered), _UIDS_PER_NOTE):
+                named = ordered[start : start + _UIDS_PER_NOTE]
+                scope = f"{len(ordered)} task(s)"
+                if len(ordered) > _UIDS_PER_NOTE:
+                    scope += f", {start + 1} to {start + len(named)} of them here"
+                notes.append(f"{what}, for {scope}: UID {', '.join(map(str, named))}")
+        return notes
+
+    def _read(self, raw: Any, unique_id: int, prop: str, default: Any = None) -> Any:
+        """``raw.prop``, recording the task when Project would not give it.
+
+        ``safe_get`` alone turns a failed read into the default, and "0 %
+        complete" or "no predecessor" is then stated as the file's own.
+        """
+        value = safe_get(raw, prop, _UNREADABLE)
+        if value is not _UNREADABLE:
+            return value
+        self._defaulted[
+            f"{prop} could not be read and is shown as blank or zero"
+        ].append(unique_id)
+        return default
 
     # -- task iteration (P15) --------------------------------------------
 
@@ -475,7 +624,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             try:
                 yield raw.Item(i)
             except Exception:  # noqa: BLE001
-                # A blank row may raise on Item access; treat as null.
+                # A blank row may raise on Item access; treat as null. A
+                # real failure looks the same from here, so it is counted.
+                self._unreadable_rows += 1
                 yield None
 
     # -- task building ---------------------------------------------------
@@ -496,46 +647,55 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         """
         # Identification
         unique_id = int(safe_get(raw, "UniqueID"))  # Task.UniqueID (skill §5)
-        task_id = int(safe_get(raw, "ID", 0) or 0)  # Task.ID (skill §5)
-        name = safe_get(raw, "Name", "") or ""  # Task.Name (skill §3.4)
-        wbs = safe_get(raw, "WBS", "") or ""  # Task.WBS
-        outline_level = int(safe_get(raw, "OutlineLevel", 0) or 0)
+        task_id = int(self._read(raw, unique_id, "ID", 0) or 0)  # Task.ID (skill §5)
+        name = self._read(raw, unique_id, "Name", "") or ""  # Task.Name (skill §3.4)
+        wbs = self._read(raw, unique_id, "WBS", "") or ""  # Task.WBS
+        outline_level = int(self._read(raw, unique_id, "OutlineLevel", 0) or 0)
 
         # Dates — Gotcha 10 + audit Minor #3: tz-aware UTC at boundary.
         # (skill §3.10 amendment AM1 this PR)
-        start = coerce_datetime_to_utc(safe_get(raw, "Start"))
-        finish = coerce_datetime_to_utc(safe_get(raw, "Finish"))
-        early_start = coerce_datetime_to_utc(safe_get(raw, "EarlyStart"))
-        early_finish = coerce_datetime_to_utc(safe_get(raw, "EarlyFinish"))
-        late_start = coerce_datetime_to_utc(safe_get(raw, "LateStart"))
-        late_finish = coerce_datetime_to_utc(safe_get(raw, "LateFinish"))
-        baseline_start = coerce_datetime_to_utc(safe_get(raw, "BaselineStart"))
-        baseline_finish = coerce_datetime_to_utc(safe_get(raw, "BaselineFinish"))
-        actual_start = coerce_datetime_to_utc(safe_get(raw, "ActualStart"))
-        actual_finish = coerce_datetime_to_utc(safe_get(raw, "ActualFinish"))
-        deadline = coerce_datetime_to_utc(safe_get(raw, "Deadline"))
+        start = coerce_datetime_to_utc(self._read(raw, unique_id, "Start"))
+        finish = coerce_datetime_to_utc(self._read(raw, unique_id, "Finish"))
+        early_start = coerce_datetime_to_utc(self._read(raw, unique_id, "EarlyStart"))
+        early_finish = coerce_datetime_to_utc(self._read(raw, unique_id, "EarlyFinish"))
+        late_start = coerce_datetime_to_utc(self._read(raw, unique_id, "LateStart"))
+        late_finish = coerce_datetime_to_utc(self._read(raw, unique_id, "LateFinish"))
+        baseline_start = coerce_datetime_to_utc(self._read(raw, unique_id, "BaselineStart"))
+        baseline_finish = coerce_datetime_to_utc(self._read(raw, unique_id, "BaselineFinish"))
+        actual_start = coerce_datetime_to_utc(self._read(raw, unique_id, "ActualStart"))
+        actual_finish = coerce_datetime_to_utc(self._read(raw, unique_id, "ActualFinish"))
+        deadline = coerce_datetime_to_utc(self._read(raw, unique_id, "Deadline"))
 
-        # Durations / slack — Gotcha 5, minutes (skill §3.5).
-        duration_minutes = cast_minutes(safe_get(raw, "Duration"))
-        remaining_duration_minutes = cast_minutes(
-            safe_get(raw, "RemainingDuration")
-        )
-        actual_duration_minutes = cast_minutes(safe_get(raw, "ActualDuration"))
+        # Durations / slack — Gotcha 5, minutes (skill §3.5). cast_minutes
+        # turns anything that is not a number into 0, and a zero slack
+        # reads as critical, so the substitution is recorded.
+        minutes = {
+            prop: self._read(raw, unique_id, prop, 0)
+            for prop in ("Duration", "RemainingDuration", "TotalSlack", "FreeSlack")
+        }
+        for prop, value in minutes.items():
+            if not isinstance(value, (int, float)):
+                self._defaulted[f"{prop} is not a number and is shown as 0"].append(
+                    unique_id
+                )
+        duration_minutes = cast_minutes(minutes["Duration"])
+        remaining_duration_minutes = cast_minutes(minutes["RemainingDuration"])
+        actual_duration_minutes = cast_minutes(self._read(raw, unique_id, "ActualDuration"))
         baseline_duration_minutes = cast_minutes(
-            safe_get(raw, "BaselineDuration")
+            self._read(raw, unique_id, "BaselineDuration")
         )
         total_slack_minutes = cast_minutes(
-            safe_get(raw, "TotalSlack"), allow_negative=True
+            minutes["TotalSlack"], allow_negative=True
         )
         free_slack_minutes = cast_minutes(
-            safe_get(raw, "FreeSlack"), allow_negative=True
+            minutes["FreeSlack"], allow_negative=True
         )
 
         # Constraint — Task.ConstraintType / Task.ConstraintDate.
         # Parser gotcha P9: ASAP / ALAP must null out the constraint
         # date before model construction even if COM hands one back.
-        constraint_type = map_constraint_type(safe_get(raw, "ConstraintType"))
-        constraint_date = coerce_datetime_to_utc(safe_get(raw, "ConstraintDate"))
+        constraint_type = map_constraint_type(self._read(raw, unique_id, "ConstraintType"))
+        constraint_date = coerce_datetime_to_utc(self._read(raw, unique_id, "ConstraintDate"))
         if constraint_type in (
             ConstraintType.AS_SOON_AS_POSSIBLE,
             ConstraintType.AS_LATE_AS_POSSIBLE,
@@ -548,15 +708,19 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             # Date-bearing constraint without a date is a corrupt COM
             # row — Pydantic G7 would reject it. Fall back to ASAP
             # so the overall parse does not hard-fail on one row.
+            self._defaulted[
+                f"Constraint {constraint_type.name.replace('_', ' ').lower()} "
+                f"had no readable date and is shown as As Soon As Possible"
+            ].append(unique_id)
             constraint_type = ConstraintType.AS_SOON_AS_POSSIBLE
 
         # Percent complete — clamp [0, 100] (model G8).
-        percent_complete = float(safe_get(raw, "PercentComplete", 0.0) or 0.0)
+        percent_complete = float(self._read(raw, unique_id, "PercentComplete", 0.0) or 0.0)
         percent_complete = max(0.0, min(100.0, percent_complete))
 
         # Task scheduling type — Task.Type (PjTaskFixedType).
         try:
-            task_type_raw = int(safe_get(raw, "Type", 0) or 0)
+            task_type_raw = int(self._read(raw, unique_id, "Type", 0) or 0)
         except (TypeError, ValueError):
             task_type_raw = 0
         task_type = (
@@ -566,47 +730,54 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         )
 
         # Booleans.
-        is_milestone = bool(safe_get(raw, "Milestone", False))
-        is_summary = bool(safe_get(raw, "Summary", False))
-        is_critical = bool(safe_get(raw, "Critical", False))
+        is_milestone = bool(self._read(raw, unique_id, "Milestone", False))
+        is_summary = bool(self._read(raw, unique_id, "Summary", False))
+        is_critical = bool(self._read(raw, unique_id, "Critical", False))
         # Inactive tasks (parser gotcha P13): flag preserved, still parsed.
-        _active = safe_get(raw, "Active", True)
+        is_active = bool(self._read(raw, unique_id, "Active", True))
         # ``is_loe`` / ``is_rolling_wave`` / ``is_schedule_margin`` are
         # custom MSP fields with no uniform COM surface. Default False.
         is_loe = bool(safe_get(raw, "IsLevelOfEffort", False))
         is_rolling_wave = bool(safe_get(raw, "IsRollingWave", False))
         is_schedule_margin = bool(safe_get(raw, "IsScheduleMargin", False))
+        if safe_get(raw, "ExternalTask") is True:
+            self._defaulted[
+                "The row stands for a task in another project's file and is "
+                "listed and counted here as if it were this file's own"
+            ].append(unique_id)
 
-        # Task-specific calendar override — COM typically exposes
-        # ``Calendar`` (a Calendar COM object) or ``CalendarName``
-        # (a string). If neither is present, the task inherits the
-        # project default and we leave calendar_hours_per_day=None.
+        # Task-specific calendar override. ``Task.Calendar`` is the
+        # calendar's name as a string, and the text "None" when the task
+        # inherits the project default, in which case
+        # calendar_hours_per_day stays None.
         task_calendar_hours_per_day: float | None = None
         task_calendar_name: str | None = None
-        cal_obj = safe_get(raw, "Calendar")
+        cal_obj = self._read(raw, unique_id, "Calendar")
         if cal_obj is not None:
-            # Calendar may be a COM object with a Name property, or a
-            # string in fixture tests.
+            # An object with a Name is accepted as well as the string.
             if isinstance(cal_obj, str):
                 task_calendar_name = cal_obj or None
             else:
                 task_calendar_name = safe_get(cal_obj, "Name")
-        if task_calendar_name is None:
-            task_calendar_name = safe_get(raw, "CalendarName")
-        if task_calendar_name:
+        if task_calendar_name and task_calendar_name != _NO_TASK_CALENDAR:
             hours = (calendar_hours or {}).get(task_calendar_name)
             if hours is None:
+                # The name is file content and stays out of the log
+                # (cui-compliance-constraints §2d). It used to be in it.
                 _logger.warning(
-                    "task calendar %r did not resolve for UniqueID=%s; "
+                    "task calendar did not resolve for UniqueID=%s; "
                     "falling back to project default",
-                    task_calendar_name,
                     unique_id,
                 )
+                self._defaulted[
+                    f"Task calendar {task_calendar_name!r} was not read, so "
+                    f"its working hours are not reflected"
+                ].append(unique_id)
             else:
                 task_calendar_hours_per_day = hours
 
         # Resource count — len(Task.Assignments). COM exposes Count.
-        assignments = safe_get(raw, "Assignments")
+        assignments = self._read(raw, unique_id, "Assignments")
         if assignments is None:
             resource_count = 0
         else:
@@ -649,6 +820,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             is_milestone=is_milestone,
             is_summary=is_summary,
             is_critical_from_msp=is_critical,
+            is_active=is_active,
             is_loe=is_loe,
             is_rolling_wave=is_rolling_wave,
             is_schedule_margin=is_schedule_margin,
@@ -671,7 +843,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         resources: list[Resource] = []
         raw_resources = safe_get(project, "Resources")
         if raw_resources is not None:
-            for raw in self._iter_collection(raw_resources):
+            for raw in self._iter_collection(raw_resources, "resource"):
                 if raw is None:
                     continue
                 rid = safe_get(raw, "UniqueID")
@@ -713,7 +885,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 raw_assigns = safe_get(raw_task, "Assignments")
                 if raw_assigns is None:
                     continue
-                for raw_a in self._iter_collection(raw_assigns):
+                for raw_a in self._iter_collection(raw_assigns, "resource assignment"):
                     if raw_a is None:
                         continue
                     ruid = safe_get(raw_a, "ResourceUniqueID")
@@ -744,7 +916,14 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
     # -- calendar hours map (task-level override lookup) -----------------
 
     def _build_calendar_hours_map(self, project: Any) -> dict[str, float]:
-        """Return a name→hours_per_day map from ``project.Calendars``.
+        """Return a name→hours_per_day map from ``project.BaseCalendars``.
+
+        **Empty on a real file.** Project's ``Calendar`` object documents
+        no ``HoursPerDay``; its hours are only in ``WeekDays`` and
+        ``WorkWeeks``, which nothing here reads yet. The lookup stays so
+        that a reader able to supply the figure has somewhere to put it,
+        and a task whose calendar does not resolve is recorded in
+        ``reader_notes``.
 
         Used by :meth:`_build_task` to resolve a task-specific calendar
         assignment into a concrete ``calendar_hours_per_day`` value
@@ -754,7 +933,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         project default per Block 2 §4.2(3).
         """
         out: dict[str, float] = {}
-        raw_calendars = safe_get(project, "Calendars")
+        raw_calendars = safe_get(project, "BaseCalendars")
         if raw_calendars is None:
             return out
         for raw in self._iter_collection(raw_calendars):
@@ -779,6 +958,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
     def _extract_calendars(
         self,
         project: Any,
+        default_calendar_name: str,
         hours_per_day: float,
         working_days_per_week: int,
         minutes_per_week: int,
@@ -793,14 +973,13 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         reads ``hours_per_day`` per BUILD-PLAN §2.6).
         """
         calendars: list[Calendar] = []
-        raw_calendars = safe_get(project, "Calendars")
+        raw_calendars = safe_get(project, "BaseCalendars")
         if raw_calendars is None:
             # Fallback: synthesize a single default calendar so
             # downstream consumers always have at least one.
             calendars.append(
                 Calendar(
-                    name=safe_get(project, "DefaultCalendarName", "Standard")
-                    or "Standard",
+                    name=default_calendar_name,
                     hours_per_day=hours_per_day,
                     working_days_per_week=working_days_per_week,
                     minutes_per_week=minutes_per_week,
@@ -827,8 +1006,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         if not calendars:
             calendars.append(
                 Calendar(
-                    name=safe_get(project, "DefaultCalendarName", "Standard")
-                    or "Standard",
+                    name=default_calendar_name,
                     hours_per_day=hours_per_day,
                     working_days_per_week=working_days_per_week,
                     minutes_per_week=minutes_per_week,
@@ -838,10 +1016,12 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 
     # -- generic COM iterator --------------------------------------------
 
-    def _iter_collection(self, raw: Any) -> Any:
+    def _iter_collection(self, raw: Any, counted_as: str | None = None) -> Any:
         """Iterate a COM collection by index when ``Count`` exists.
 
-        Falls back to plain Python iteration for fixture paths.
+        Falls back to plain Python iteration for fixture paths. An item
+        that raises is yielded as ``None``, and counted under
+        ``counted_as`` when the caller has not already counted it.
         """
         count = safe_get(raw, "Count")
         if count is None:
@@ -851,6 +1031,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             try:
                 yield raw.Item(i)
             except Exception:  # noqa: BLE001
+                if counted_as is not None:
+                    self._unreadable_items[counted_as] += 1
                 yield None
 
 
@@ -859,13 +1041,26 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 # ---------------------------------------------------------------------------
 
 
-def parse_mpp(path: str | os.PathLike[str]) -> Schedule:
-    """Parse ``path`` via a one-shot :class:`MPProjectParser`.
+def parse_mpp(
+    path: str | os.PathLike[str], *, strict_links: bool = True
+) -> Schedule:
+    """Parse ``path`` in a Microsoft Project instance of its own.
 
-    Convenience for callers that do not need to reuse a parser. The
-    context manager form (``with MPProjectParser() as p:``) is
-    preferred when parsing multiple files in sequence because COM
-    initialization is shared.
+    The one entry point both the dashboard and the document path use.
+    It never runs beside a Project the analyst has open, never runs two
+    reads at once, and gives up after a deadline
+    (:func:`~app.parsers.msproject_session.run_exclusively`). The
+    image-name sweep is switched off for the same reason: see
+    :mod:`app.parsers.zombie_cleanup`.
+
+    Raises :class:`ParserError` subclasses, as :meth:`MPProjectParser.parse`
+    does, plus :class:`ProjectBusyError` and :class:`ProjectTimeoutError`.
     """
-    with MPProjectParser() as parser:
-        return parser.parse(path)
+
+    def work(dispatch: Any) -> Schedule:
+        with MPProjectParser(
+            dispatch=dispatch, sweep=lambda: None, strict_links=strict_links
+        ) as parser:
+            return parser.parse(path)
+
+    return run_exclusively(work, _default_dispatch)

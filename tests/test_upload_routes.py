@@ -80,7 +80,7 @@ def test_post_upload_400_when_extension_not_mpp(upload_client: FlaskClient) -> N
 
 
 @pytest.mark.parametrize(
-    "bad_filename", ["a/b.mpp", "a\\b.mpp", "../etc.mpp"]
+    "bad_filename", ["a/b.mpp", "a\\\\b.mpp", "../etc.mpp"]
 )
 def test_post_upload_400_when_filename_has_path_separator(
     upload_client: FlaskClient, bad_filename: str

@@ -444,3 +444,30 @@ class TestUnknownWordUnitFailsFast:
                 successor_unique_id=999,
                 id_map=WORD_FORM_ID_MAP,
             )
+
+
+class TestDecimalComma:
+    """A decimal comma split as a separator gave a one-day lag from 1.5."""
+
+    @pytest.mark.parametrize(
+        ("raw", "lags"),
+        [
+            ("7FS+1,5 days", [720]),
+            ("7FS+0,5 days", [240]),
+            ("7FS-1,25 days;8FS+2,5 days", [-600, 1200]),
+            ("7FS+1 day,8FS+2 days", [480, 960]),
+            ("7,8", [0, 0]),
+            ("7FS+1.5 days,8", [720, 0]),
+        ],
+    )
+    def test_lags(self, raw: str, lags: list[int]) -> None:
+        found = parse_predecessor_string(raw, successor_unique_id=1, id_map={7: 70, 8: 80})
+        assert [r.lag_minutes for r in found] == lags
+
+    def test_a_percent_lag_is_left_out_whole(self) -> None:
+        unread: list[str] = []
+        found = parse_predecessor_string(
+            "7FS+12,5%", successor_unique_id=1, id_map={7: 70}, on_unreadable=unread.append
+        )
+        assert found == []
+        assert unread == ["7FS+12.5%"]

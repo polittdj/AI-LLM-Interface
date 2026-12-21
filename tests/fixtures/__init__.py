@@ -75,8 +75,7 @@ class FakeTask(_ComObject):
         active: bool = True,
         predecessors: str = "",
         assignments: list[FakeAssignment] | None = None,
-        calendar: Any = None,
-        calendar_name: str | None = None,
+        calendar: Any = "None",
     ) -> None:
         super().__init__(
             UniqueID=unique_id,
@@ -112,7 +111,6 @@ class FakeTask(_ComObject):
             Predecessors=predecessors,
             Assignments=assignments or [],
             Calendar=calendar,
-            CalendarName=calendar_name,
         )
 
 
@@ -173,7 +171,14 @@ class FakeCalendar(_ComObject):
 
 
 class FakeProject(_ComObject):
-    """Stand-in for an MS Project ``Project`` COM object."""
+    """Stand-in for an MS Project ``Project`` COM object.
+
+    Only members Microsoft documents on ``Project``
+    (https://learn.microsoft.com/office/vba/api/project.project). This
+    double used to supply ``MinutesPerWeek``, ``DefaultCalendarName`` and
+    ``Calendars``, none of which exists, so the parser read invented
+    values in every test and a default in every real file.
+    """
 
     def __init__(
         self,
@@ -186,7 +191,7 @@ class FakeProject(_ComObject):
         resources: list[FakeResource] | None = None,
         calendars: list[FakeCalendar] | None = None,
         hours_per_day: float = 8.0,
-        minutes_per_week: int = 5 * 8 * 60,
+        hours_per_week: float = 40.0,
         default_calendar_name: str = "Standard",
     ) -> None:
         super().__init__(
@@ -196,11 +201,11 @@ class FakeProject(_ComObject):
             ProjectFinish=project_finish,
             Tasks=tasks or [],
             Resources=resources or [],
-            Calendars=calendars
+            BaseCalendars=calendars
             or [FakeCalendar(name=default_calendar_name)],
+            Calendar=FakeCalendar(name=default_calendar_name),
             HoursPerDay=hours_per_day,
-            MinutesPerWeek=minutes_per_week,
-            DefaultCalendarName=default_calendar_name,
+            HoursPerWeek=hours_per_week,
         )
 
 
@@ -217,37 +222,50 @@ class FakeMSProjectApp:
         project: FakeProject | None = None,
         *,
         file_open_should_raise: BaseException | None = None,
+        user_control: bool = False,
     ) -> None:
         self._project = project or FakeProject()
         self._file_open_should_raise = file_open_should_raise
         self.call_log: list[str] = []
         self.Visible: bool = True
         self.DisplayAlerts: bool = True
+        self.AutomationSecurity: int = 2
+        self.UserControl: bool = user_control
         self.ActiveProject: FakeProject | None = None
         self._closed: bool = False
         self._quit: bool = False
 
     def __setattr__(self, name: str, value: object) -> None:
-        if name in ("Visible", "DisplayAlerts"):
-            # Track the order of these two writes via the call log.
+        if name in ("Visible", "DisplayAlerts", "AutomationSecurity"):
+            # Track the order of these writes via the call log.
             super().__setattr__(name, value)
             log = self.__dict__.setdefault("call_log", [])
             log.append(f"set:{name}={value}")
             return
         super().__setattr__(name, value)
 
-    def FileOpen(self, path: str, ReadOnly: bool = False) -> None:
-        self.call_log.append(f"FileOpen:{path}:ReadOnly={ReadOnly}")
+    def FileOpen(
+        self,
+        path: str,
+        ReadOnly: bool = False,
+        NoAuto: bool = False,
+        openPool: int = 0,
+        IgnoreReadOnlyRecommended: bool = False,
+    ) -> bool:
+        self.call_log.append(
+            f"FileOpen:{path}:ReadOnly={ReadOnly}:NoAuto={NoAuto}:openPool={openPool}"
+        )
         if self._file_open_should_raise is not None:
             raise self._file_open_should_raise
         self.ActiveProject = self._project
+        return True
 
     def FileClose(self, Save: int = 0) -> None:
         self.call_log.append(f"FileClose:Save={Save}")
         self._closed = True
 
-    def Quit(self) -> None:
-        self.call_log.append("Quit")
+    def Quit(self, SaveChanges: int = 2) -> None:
+        self.call_log.append(f"Quit:SaveChanges={SaveChanges}")
         self._quit = True
 
     @property
