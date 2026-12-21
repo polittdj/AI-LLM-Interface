@@ -960,6 +960,14 @@ class TestDocumentedNames:
         project.Tasks[1].Predecessors = "1FS+1 wk"
         assert self._schedule(project).relations[0].lag_minutes == 2880
 
+    @pytest.mark.parametrize("hours_per_week", [60.0, 168.0])
+    def test_a_week_longer_than_seven_of_its_days_still_reads(self, hours_per_week) -> None:
+        """The two settings are independent: 168 hours a week at 8 a day."""
+        project = make_minimal_project()
+        project.HoursPerWeek = hours_per_week
+        calendar = self._schedule(project).calendars[0]
+        assert calendar.working_days_per_week == 7
+
     def test_the_word_none_is_not_a_calendar(self, caplog) -> None:
         project = make_minimal_project()
         project.Tasks[0].Calendar = "None"

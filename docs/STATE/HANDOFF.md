@@ -4415,6 +4415,19 @@ question 5 describes the dummy file, and it should also hold an inactive
 task, a task calendar, a percent lag, an elapsed lag, and assignments at
 50% and 0%.
 
+#### Two sessions built this unit at once
+
+#125 (`claude/blissful-carson-m1mjb1`), opened at `2026-12-21T22:06:33Z`
+while this one was being built, does the same job. They conflict and only
+one can merge; **which is the operator's decision**. On the parser #125
+goes further: it ends a read that hangs after five minutes, leaves out
+one unreadable link instead of refusing the file, and lists every value
+it could not read. It also caught a defect this branch had, a week of
+more than seven days, now fixed here. It does not carry the merge-gate
+clause or the Codex correction in `CLAUDE.md §7`. **Before starting a
+unit, list the open pull requests and the branches pushed since `main`;
+before opening one, do it again.**
+
 #### The previous pull request, from the API
 
 #124 was marked ready at `21:50:09Z` and merged at `21:50:31Z`: 22

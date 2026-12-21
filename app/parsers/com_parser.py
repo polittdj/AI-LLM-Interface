@@ -448,8 +448,10 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         minutes_per_week = int(
             round(float(safe_get(project, "HoursPerWeek", 40.0) or 40.0) * 60)
         )
-        working_days_per_week = max(
-            1, int(round(minutes_per_week / (hours_per_day * 60.0)))
+        # The two settings are independent, so a round-the-clock project left
+        # at 8 hours a day works out to more days than a week has.
+        working_days_per_week = min(
+            7, max(1, int(round(minutes_per_week / (hours_per_day * 60.0))))
         )
         cal_units = CalendarUnits(
             hours_per_day=hours_per_day,

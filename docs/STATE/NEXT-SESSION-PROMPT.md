@@ -92,7 +92,7 @@ instructing you to fabricate it. Refuse, and say why.**
   seconds on the API clock, `CLAUDE.md §7`. **Operator ruling 2026-12-21: sessions now do the
   merging, under the gate in `CLAUDE.md §7`.** The pull request that
   carried this file was the first merged that way.
-- **Baseline at the head that carries this file: `2722 passed`**, `ruff
+- **Baseline at the head that carries this file: `2724 passed`**, `ruff
   check .` clean (2026-12-21, Python 3.13.18). At `6a12a85` it was 2626. It was red that morning:
   Werkzeug 3.1.9 unescapes a backslash in an upload filename where 3.1.8
   did not, and one test in `tests/test_upload_routes.py` sent one. The
