@@ -93,7 +93,7 @@ not modify them.
   `cui-compliance-constraints §6`; it does not evade them.
 - Auto-merge is disabled at the repo level (confirmed by user
   settings check). Every Claude Code PR opens as **DRAFT**.
-- **Seventeen impulse-merge incidents are recorded.** The first six:
+- **Eighteen impulse-merge incidents are recorded.** The first six:
   Sessions 2, 6, 17/18,
   two on 2026-09-21 — PR #95, marked ready at `19:40:04Z` and merged at
   `19:40:07Z` (three seconds); and PR #96, marked ready at `20:15:41Z`
@@ -181,8 +181,12 @@ not modify them.
   third clock. **#13 said no session tool reads the PR timeline. That
   was wrong:** the REST API returns it to `curl` from the managed
   container — whose proxy authenticates the request as the repository
-  owner; the repository is private, and an unauthenticated call gets
-  404 (corrected 2026-09-24; this line once said "unauthenticated"). On that one clock all eleven incidents with a PR number
+  owner; the repository was private then, and an unauthenticated call got
+  404 (corrected 2026-09-24; this line once said "unauthenticated").
+  **Measured 2026-12-21T21:12:07Z: the repository is now public**
+  (`GET /repos/polittdj/AI-LLM-Interface` reads `"visibility":
+  "public"`, `updated_at` `2026-12-21T20:40:30Z`), so the timeline no
+  longer needs the proxy. On that one clock all eleven incidents with a PR number
   compare, as #13's rule requires: #95 4, #96 4, #100 8, #101 5, #103
   6, #114 8, #115 4, #116 4, #117 4, #118 4 and #119 **3** seconds — a
   mean of 4.9, and #119 the fastest. **The ready and merge times
@@ -273,9 +277,33 @@ not modify them.
   `pulls/122/reviews` is empty; no human or bot reviewed it. Codex's
   quota notice was created at `05:55:07Z`, **three seconds before**
   `merged_at`.
+- **Eighteenth incident, 2026-09-24: PR #123, marked ready at
+  `06:59:11Z` and merged at `06:59:19Z` — eight seconds, both times the
+  API's** (`issues/123/events` `ready_for_review`; `pulls/123`
+  `merged_at`; the squash commit `961c9f0` is dated `06:59:18Z`).
+  **PR #123 was the pull request that recorded incident #17** — the
+  sixth time the record of one incident has become the next. Its body
+  opened **"DRAFT."** and said, in bold, *"One more follow-up commit is
+  planned … Do not mark ready until it lands"* — the sentence #122
+  carried. Nothing was orphaned this time, and only because the commit
+  it announced was never written: the review it waited on was stopped
+  after the merge, so `HANDOFF.md §8.1ah`'s promise of a skeptics'
+  record stood unkept until the commit recording this struck it. On
+  the one clock, all fifteen incidents with a PR number: #95 4, #96 4,
+  #100 8, #101 5, #103 6, #114 8, #115 4, #116 4, #117 4, #118 4, #119
+  3, #120 5, #121 6, #122 6 and #123 **8** seconds — 79 over fifteen, a
+  mean of 5.3. CI had finished green before the merge, as on all
+  fourteen before it: both `test` jobs on head `e4aa600` report
+  `2626 passed` in their logs — job `107515328857` completed at
+  `06:09:30Z`, job `107515339181` at `06:09:46Z`, the later of the two
+  **49 minutes 33 seconds** before `merged_at` — and the job on the
+  merge commit, `107528396316`, reports the same count (all three logs
+  re-read 2026-12-21). Green is not reviewed: `pulls/123/reviews` is
+  empty; no human or bot reviewed it. Codex's quota notice was created
+  at `06:59:15Z`, **four seconds before** `merged_at`.
 - **The Codex reviewer being out of quota is not bad luck, it is the
-  steady state.** Fourteen for fourteen across #95, #96, #100, #101,
-  #103, #114, #115, #116, #117, #118, #119, #120, #121 and #122. A report that #119 had no
+  steady state.** Fifteen for fifteen across #95, #96, #100, #101,
+  #103, #114, #115, #116, #117, #118, #119, #120, #121, #122 and #123. A report that #119 had no
   Codex comment at all was true until `00:23:12Z` and false after it.
   **An absence holds only as of the moment it was checked — record the
   moment with it, and re-read before relying on it.**
@@ -327,6 +355,10 @@ not modify them.
   endpoint). Thirteen incidents, #5 through #17, now post-date the
   ruling, and the fourth of them to orphan a commit did so against a
   pull-request body that said, in its first line, not to.
+- **Measured again 2026-12-21T21:11:44Z, after incident #18:
+  `main @ 961c9f0` (164 commits) is `"protected": false`** (same
+  endpoint). Fourteen incidents, #5 through #18, now post-date the
+  ruling. Nothing was pushed to `main` in the 88 days between.
 - Stream-idle timeouts have been observed on long Write tool calls.
   Documents exceeding ~3,000 words are written via the chunked
   bash-heredoc append pattern (the same pattern used to author
