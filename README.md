@@ -134,6 +134,9 @@ XML. What to expect:
 - **Close Microsoft Project first.** The tool will not read a schedule
   while Project is open, because finishing the read could close your
   window. It says so and leaves your window alone.
+- **If a file is refused, the message says at which step.** To find out
+  more, close Project and run
+  `.\.venv\Scripts\python.exe -m app.parsers.check` in the tool's folder.
 - **It reads, and does not recalculate.** Dates, slack and the critical
   flag are Project's own. The model receives the task list with links,
   baselines, constraints and resources by name, and a short list of

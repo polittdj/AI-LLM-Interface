@@ -36,7 +36,7 @@ Errors are all `ParserError` subclasses so callers can catch broadly.
 | Class | When it is raised |
 |---|---|
 | `COMUnavailableError` | `win32com` absent or MS Project not registered (parser gotcha P1) |
-| `MPOpenError` | `FileOpen` rejected the path — not found, locked, wrong format (P2) |
+| `MPOpenError` | Project did not open the file (P2). `reason` says which of four things happened |
 | `CorruptScheduleError` | MS Project opened the file but extraction failed (P3, P7, model validation failures) |
 | `UnsupportedVersionError` | File vintage pre-dates the supported COM surface |
 | `ProjectBusyError` | Microsoft Project is open, or another read holds it. The text is for the analyst |
@@ -44,15 +44,33 @@ Errors are all `ParserError` subclasses so callers can catch broadly.
 | `MacroSecurityError` | Project would not turn macros off, so the file was not opened. The text is for the analyst |
 
 All descend from `ParserError`. The last three share `ReadRefusedError`,
-whose text a surface may show as it is; every other message may carry a
-path or file content.
+whose text a surface may show as it is. Every other message may carry a
+path or file content; what a surface may show, and what the log gets, is
+`reason_of(exc)`.
+
+### When a file is refused
+
+On the workstation, from the repository folder, with Project closed:
+
+```
+.\.venv\Scripts\python.exe -m app.parsers.check
+```
+
+It opens a copy as the reader does, and if that works reads all of it and
+prints the counts and the time. If not, it tries the original file and the
+fewest options, and then lets Project show its own message. The output is
+fixed sentences, numbers and exception class names, so it can be pasted.
 
 ## Design Contract
 
-* **Read-only.** `FileOpen(..., ReadOnly=True)` and `FileClose(Save=0)`
+* **No named arguments, on any call to Project.** Its object takes none
+  when it was wrapped while Project was starting, and pywin32 otherwise
+  drops every argument after the first one left out, without an error.
+  `FileOpenEx` goes through `open_arguments`.
+* **Read-only.** `ReadOnly` is given and the file is closed unsaved
   (skill §3.9 / Gotcha 9). The parser never mutates the source file.
 * **Headless.** `Visible = False` and `DisplayAlerts = False` are
-  assigned **before** `FileOpen` to suppress MS Project modal dialogs
+  assigned **before** `FileOpenEx` to suppress MS Project modal dialogs
   (skill §3.2 / Gotcha 2).
 * **Tz-aware UTC at the boundary.** COM returns naive locale-formatted
   datetimes (skill §3.10 / Gotcha 10). The parser attaches UTC at

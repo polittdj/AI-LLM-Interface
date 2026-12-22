@@ -50,9 +50,9 @@ _SCRATCH = re.compile(r"[0-9a-f]{32}|\btmp[a-z0-9_]{6,}")
 class _NamesTheFileItOpened(FakeMSProjectApp):
     """``Project.Name`` is the name of the file on disk, as in Project."""
 
-    def FileOpen(self, path: str, **kwargs: object) -> bool:  # type: ignore[override]
+    def FileOpenEx(self, path: str, /, *args: object) -> bool:
         self._project.Name = pathlib.Path(path).name
-        return super().FileOpen(path, **kwargs)  # type: ignore[arg-type]
+        return super().FileOpenEx(path, *args)
 
 
 @pytest.fixture()
@@ -295,13 +295,31 @@ def test_something_else_named_mpp_never_starts_microsoft_project(
 SECRET = r"C:\Users\jdoe\AppData\Local\Temp\x.mpp task 'Classified widget' failed"
 
 
+class _HasAReasonOfItsOwn(Exception):
+    """As ``UnicodeError`` and ``URLError`` do. Nothing vouches for it."""
+
+    reason = SECRET
+
+
 @pytest.mark.parametrize(
     ("error", "expected", "says"),
     [
         (COMUnavailableError(SECRET), ExtractorUnavailableError, "Save As > XML Format"),
-        (MPOpenError(SECRET), MalformedDocumentError, "would not open it"),
+        (MPOpenError(SECRET), MalformedDocumentError, "would not open it. If you"),
         (CorruptScheduleError(SECRET), MalformedDocumentError, "(CorruptScheduleError)"),
         (RuntimeError(SECRET), MalformedDocumentError, "(RuntimeError)"),
+        (
+            COMUnavailableError(SECRET, reason="step 1"),
+            ExtractorUnavailableError,
+            "could not start it on this computer: step 1.",
+        ),
+        (MPOpenError(SECRET, reason="step 2"), MalformedDocumentError, "open it: step 2."),
+        (
+            CorruptScheduleError(SECRET, reason="step 3"),
+            MalformedDocumentError,
+            "completely: step 3 (CorruptScheduleError)",
+        ),
+        (_HasAReasonOfItsOwn(SECRET), MalformedDocumentError, "completely (_HasAReason"),
     ],
 )
 def test_a_failure_is_plain_words_without_the_path_or_the_content(
@@ -315,6 +333,7 @@ def test_a_failure_is_plain_words_without_the_path_or_the_content(
     assert says in message
     assert "jdoe" not in message
     assert "Classified" not in message
+    assert "damaged" not in message and "password" not in message, "a cause nobody checked"
 
 
 @pytest.mark.parametrize("kind", [ProjectBusyError, ProjectTimeoutError, MacroSecurityError])

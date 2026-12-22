@@ -53,6 +53,7 @@ from app.parsers.exceptions import (
     COMUnavailableError,
     MPOpenError,
     ReadRefusedError,
+    reason_of,
 )
 
 if TYPE_CHECKING:
@@ -98,7 +99,8 @@ def failure_message(exc: Exception) -> str:
     ``ScheduleSnapshot.error``: the COM parser is handed the absolute
     ``.mpp`` path, so its exception text — and a ``FileNotFoundError``'s —
     can carry that path (and potentially other local detail). Only the
-    exception *category* (never its message) reaches ``error``
+    exception *category* and a parser error's ``reason``, which carries
+    neither (never its message), reach ``error``
     (cui-compliance-constraints §§2a, 2b; CLAUDE.md §8).
     Full detail, if ever needed, is the parser's own local-only concern.
     """
@@ -106,22 +108,23 @@ def failure_message(exc: Exception) -> str:
         # Fixed sentences written for the analyst: they say what to do,
         # and carry no path and no file content.
         return str(exc)
+    reason = reason_of(exc)
+    because = f": {reason}" if reason else ""
     if isinstance(exc, COMUnavailableError):
         return (
             "This schedule was not read. A .mpp file is read through Microsoft "
-            "Project, and this tool could not start it on this computer."
+            f"Project, and this tool could not start it on this computer{because}."
         )
     if isinstance(exc, MPOpenError):
         return (
-            "This schedule was not read. Microsoft Project would not open it. It "
-            "may be damaged, protected by a password, or saved by a newer "
-            "version than the one installed here."
+            "This schedule was not read. Microsoft Project would not open it"
+            f"{because}."
         )
     if isinstance(exc, FileNotFoundError):
         return "The uploaded file could not be located in local storage."
     if isinstance(exc, ValueError):
         return "The file reference was rejected as malformed."
-    return f"The schedule could not be parsed or analysed ({type(exc).__name__})."
+    return f"The schedule could not be parsed or analysed{because} ({type(exc).__name__})."
 
 
 def _default_file_store() -> FileStore:

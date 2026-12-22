@@ -60,6 +60,7 @@ def _run(work: Any, processes: _Processes, **kwargs: Any) -> Any:
 @pytest.fixture(autouse=True)
 def _fast_poll(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(session, "_POLL_SECONDS", 0.001)
+    monkeypatch.setattr(session, "ANSWER_SECONDS", 0.05)
     monkeypatch.setattr(session, "_stranded", None)
 
 
@@ -89,8 +90,9 @@ def test_a_project_opened_between_the_check_and_the_start_is_refused() -> None:
     assert processes.ended == []
 
 
-def test_an_owner_that_cannot_be_read_is_taken_for_the_analyst() -> None:
-    """A Project that is starting, or showing a question, rejects the call."""
+@pytest.mark.parametrize("seen", [True, False])
+def test_a_project_that_never_answers_is_ended_only_if_nobody_can_see_it(seen: bool) -> None:
+    """Left hidden, it would have every later read refused as "Project is open"."""
     processes = _Processes()
     app = FakeMSProjectApp()
     del app.UserControl
@@ -99,10 +101,54 @@ def test_an_owner_that_cannot_be_read_is_taken_for_the_analyst() -> None:
         processes.running.add(7)
         return app
 
+    with pytest.raises(ProjectBusyError, match="got no answer from it"):
+        _run(
+            lambda d: d("MSProject.Application"),
+            processes,
+            dispatch=dispatch,
+            in_view=lambda _pid: seen,
+        )
+    assert processes.ended == ([] if seen else [7])
+    assert app.quit_called is False
+
+
+def test_a_project_that_never_answers_beside_another_is_left_alone() -> None:
+    processes = _Processes()
+    app = FakeMSProjectApp()
+    del app.UserControl
+
+    def dispatch(_prog_id: str) -> FakeMSProjectApp:
+        processes.running |= {7, 8}
+        return app
+
     with pytest.raises(ProjectBusyError):
         _run(lambda d: d("MSProject.Application"), processes, dispatch=dispatch)
     assert processes.ended == []
-    assert app.quit_called is False
+
+
+def test_ctrl_c_during_a_read_ends_the_hidden_project_first() -> None:
+    """It used to be seen at the deadline, and to skip the clean-up."""
+    processes = _Processes()
+    released = threading.Event()
+
+    def work(dispatch: Any) -> None:
+        dispatch("MSProject.Application")
+        released.wait(10)
+
+    looks = iter(range(20))
+
+    class Interrupted(threading.Thread):
+        def join(self, timeout: float | None = None) -> None:
+            if next(looks, None) == 5:
+                raise KeyboardInterrupt
+            super().join(timeout)
+
+    began = time.monotonic()
+    with patch.object(session.threading, "Thread", Interrupted), pytest.raises(KeyboardInterrupt):
+        _run(work, processes, timeout=60.0, exit_wait=0.05)
+    assert time.monotonic() - began < 5
+    released.set()
+    assert processes.ended == [100]
 
 
 def test_an_owner_that_answers_on_the_second_try_is_believed() -> None:

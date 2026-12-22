@@ -25,6 +25,8 @@ Conversions implemented here:
 * ``safe_get`` — wraps ``getattr`` so a missing COM property
   (older MS Project vintages) returns the default rather than
   raising ``AttributeError``.
+* ``failure_code`` — names a COM failure by class and number, leaving
+  out its text, which may carry a file path.
 
 Per audit H7 / AC A7 the parser is the *only* package that imports
 ``win32com``; this module does not. It receives the values that
@@ -215,3 +217,26 @@ def safe_get(obj: Any, name: str, default: Any = None) -> Any:
         return getattr(obj, name)
     except Exception:
         return default
+
+
+def failure_code(exc: BaseException) -> str:
+    """``exc`` as its class and its numbers, without any of its text.
+
+    A ``pywintypes.com_error`` holds ``hresult`` and an ``excepinfo``
+    tuple whose first and last items are the server's own error numbers.
+    The items between are free text written by Microsoft Project, which
+    can name the file, so they are left out.
+    """
+    numbers = [getattr(exc, "hresult", None)]
+    details = getattr(exc, "excepinfo", None)
+    if isinstance(details, tuple) and details:
+        numbers += [details[0], details[-1]]
+    if isinstance(exc, OSError):
+        numbers += [exc.errno, getattr(exc, "winerror", None)]
+    codes = dict.fromkeys(
+        # HRESULTs arrive as signed integers and are documented in hex.
+        f"0x{number & 0xFFFFFFFF:08X}" if number < 0 else str(number)
+        for number in numbers
+        if isinstance(number, int) and number != 0
+    )
+    return " ".join([type(exc).__name__, *codes])

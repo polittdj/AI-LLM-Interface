@@ -8,8 +8,12 @@ platform (covers parser gotcha P1's CI-skip strategy).
 
 from __future__ import annotations
 
+import ast
+import pathlib
+
 import pytest
 
+import app.parsers
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
@@ -66,3 +70,37 @@ class TestParserErrorHierarchy:
         """Callers can catch on ParserError without importing win32com."""
         with pytest.raises(ParserError):
             raise COMUnavailableError("MS Project not installed")
+
+
+def test_no_reason_is_built_from_a_path_an_error_or_file_content() -> None:
+    """``reason`` goes to the screen and the log, and the promise is general.
+
+    So every ``reason=`` in the package is read, including the ones whose
+    failure no test provokes. An exception may enter only through
+    ``failure_code``, which keeps its class and its numbers.
+    """
+    allowed = {"failure_code", "unique_id", "successor_unique_id", "task", "tuid", "kind", "self"}
+    seen = 0
+    for source in pathlib.Path(app.parsers.__file__).parent.glob("*.py"):
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.keyword) or node.arg != "reason":
+                continue
+            seen += 1
+            inside = {
+                id(name)
+                for call in ast.walk(node.value)
+                if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "failure_code"
+                for name in ast.walk(call)
+            } | {
+                id(name)
+                for call in ast.walk(node.value)
+                if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "_absent"
+                for name in ast.walk(call)
+            }
+            names = {
+                name.id
+                for name in ast.walk(node.value)
+                if isinstance(name, ast.Name) and id(name) not in inside
+            }
+            assert names <= allowed, f"{source.name}:{node.value.lineno} uses {names - allowed}"
+    assert seen > 12

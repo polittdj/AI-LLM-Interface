@@ -20,11 +20,13 @@ from app.models.enums import ConstraintType, RelationType, ResourceType
 from app.parsers._com_helpers import (
     cast_minutes,
     coerce_datetime_to_utc,
+    failure_code,
     map_constraint_type,
     map_relation_type,
     map_resource_type,
     safe_get,
 )
+from tests.fixtures import FakeComError
 
 
 class TestCoerceDatetimeToUtc:
@@ -221,3 +223,27 @@ class TestMapResourceTypeEdgeCases:
     def test_unparseable_defaults_to_work(self) -> None:
         assert map_resource_type("garbage") is ResourceType.WORK
         assert map_resource_type(object()) is ResourceType.WORK
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (
+            FakeComError(
+                -2147352567,
+                "Exception occurred.",
+                (0, "Project", r"Cannot open 'C:\Users\jdoe\x.mpp'.", None, 0, -2146827284),
+            ),
+            "FakeComError 0x80020009 0x800A03EC",
+        ),
+        (
+            FakeComError(-2147352567, "Exception occurred.", (1100, "", "x.mpp", None, 0, 0)),
+            "FakeComError 0x80020009 1100",
+        ),
+        (FakeComError(-2147418111, "Call was rejected by callee."), "FakeComError 0x80010001"),
+        (PermissionError(13, "denied", r"C:\Users\jdoe\x.mpp"), "PermissionError 13"),
+        (TypeError("FileOpen() got an unexpected keyword"), "TypeError"),
+    ],
+)
+def test_a_failure_code_is_a_class_and_numbers(error: Exception, expected: str) -> None:
+    assert failure_code(error) == expected

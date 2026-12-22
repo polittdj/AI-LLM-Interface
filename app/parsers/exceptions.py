@@ -7,11 +7,10 @@ every documented failure mode rather than leaking ``pywintypes`` /
 ``ParserError`` and surface a specification-grade message to the
 analyst per the Milestone 13 tool-to-user voice (``CLAUDE.md §8``).
 
-All messages are CUI-safe by construction: the parser may only
-reference file paths, file names, and aggregate counts in error text
-per ``cui-compliance-constraints §2d``. Task names, WBS labels, and
-resource names must never appear here or in any log line raised from
-this module.
+An error's *message* may carry the file path, with the Windows user name
+in it, and fragments of file content, so it stays off the screen and out
+of the log. Its ``reason`` may be shown and logged: see
+:class:`ParserError`.
 """
 
 from __future__ import annotations
@@ -25,7 +24,17 @@ class ParserError(Exception):
     the COM library being importable on the caller's platform (the
     parser is the only module that imports ``win32com``; see audit
     H7).
+
+    ``reason`` says which step failed: sentences fixed in this package,
+    exception class names, numeric codes and UniqueIDs, never a path and
+    never file content. Until 2026-12-22 there was nothing of the kind,
+    and four different failures to open a file reached the analyst as one
+    sentence guessing at three causes (``HANDOFF.md §8.1ao``).
     """
+
+    def __init__(self, *args: object, reason: str = "") -> None:
+        super().__init__(*args)
+        self.reason = reason
 
 
 class COMUnavailableError(ParserError):
@@ -41,13 +50,12 @@ class COMUnavailableError(ParserError):
 
 
 class MPOpenError(ParserError):
-    """Raised when ``app.FileOpen`` rejects the path.
+    """Raised when Microsoft Project did not open the file.
 
-    Distinct from :class:`CorruptScheduleError`: this signals "the
-    file did not open" (not found, locked, wrong extension), not "the
-    file opened but its contents are unreadable." Includes the
-    absolute path the parser attempted to open so the analyst can
-    confirm it matches the file in MS Project's recent-files list.
+    Distinct from :class:`CorruptScheduleError`, where the file opened
+    and its contents could not be read. Four things end here, and
+    ``reason`` says which: the call raised, the file was not on disk, the
+    call answered ``False``, or another file was active afterwards.
     """
 
 
@@ -108,3 +116,13 @@ class MacroSecurityError(ReadRefusedError):
     The file is not opened. A project can carry code that runs when it is
     opened, and the file came from someone else.
     """
+
+
+def reason_of(exc: BaseException) -> str:
+    """The part of a failure that may be shown, or "" when there is none.
+
+    Only a :class:`ParserError` makes that promise. Python's own
+    ``UnicodeError`` also has a ``reason``, and other libraries put
+    whatever they like in theirs.
+    """
+    return exc.reason if isinstance(exc, ParserError) else ""

@@ -48,8 +48,9 @@ Parser gotcha chosen behaviors
 CUI discipline
 --------------
 
-Log lines emitted from this module carry file paths, absolute task
-counts, and parse duration only — never task names, WBS labels, or
+Log lines emitted from this module carry file paths, counts, parse
+duration, UniqueIDs and, when a read fails, the exception class, its
+numbers and its ``reason`` — never task names, WBS labels, or
 resource names (``cui-compliance-constraints §2d``). The parser
 returns the model; the model carries CUI fields which are
 sanitized by the Milestone 12 ``DataSanitizer`` before any AI
@@ -62,7 +63,8 @@ import logging
 import os
 import time
 from collections import defaultdict
-from contextlib import AbstractContextManager
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import PureWindowsPath
 from types import TracebackType
 from typing import Any
@@ -80,6 +82,7 @@ from app.models.enums import ConstraintType, TaskType
 from app.parsers._com_helpers import (
     cast_minutes,
     coerce_datetime_to_utc,
+    failure_code,
     map_constraint_type,
     map_resource_type,
     safe_get,
@@ -94,8 +97,9 @@ from app.parsers.exceptions import (
     MacroSecurityError,
     MPOpenError,
     ParserError,
+    reason_of,
 )
-from app.parsers.msproject_session import run_exclusively
+from app.parsers.msproject_session import PARSE_TIMEOUT_SECONDS, run_exclusively
 from app.parsers.zombie_cleanup import sweep_orphan_msproject
 
 _logger = logging.getLogger(__name__)
@@ -111,6 +115,44 @@ _MACROS_NOT_DISABLED = (
 )
 _DO_NOT_OPEN_POOL = 4  # pjDoNotOpenPool
 _DO_NOT_SAVE = 0  # pjDoNotSave
+
+OPEN_OPTIONS: dict[str, Any] = {
+    "ReadOnly": True,
+    "NoAuto": True,
+    "openPool": _DO_NOT_OPEN_POOL,
+    "IgnoreReadOnlyRecommended": True,
+    "DoNotLoadFromEnterprise": True,
+}
+"""What every read asks of ``FileOpenEx``. ``app.parsers.check`` starts
+from the same options, so what it tries first is what the reader does."""
+
+# Everything FileOpenEx takes after the file name, in order
+# (https://learn.microsoft.com/office/vba/api/project.application.fileopenex).
+OPEN_ORDER = (
+    "ReadOnly",
+    "Merge",
+    "TaskInformation",
+    "Table",
+    "Sheet",
+    "NoAuto",
+    "UserID",
+    "DatabasePassWord",
+    "FormatID",
+    "Map",
+    "openPool",
+    "Password",
+    "WriteResPassword",
+    "IgnoreReadOnlyRecommended",
+    "XMLName",
+    "DoNotLoadFromEnterprise",
+)
+
+_METHODS = ("FileOpenEx", "FileClose", "Quit")
+
+# RPC_E_CALL_REJECTED and RPC_E_SERVERCALL_RETRYLATER: Project was busy and
+# did not carry out the call, so asking again is safe.
+_BUSY = (-2147418111, -2147417846)
+_BUSY_SECONDS = 60.0
 
 # Task.Calendar is a string, and this text is its value when the task has
 # no calendar of its own
@@ -148,7 +190,8 @@ def _default_dispatch(prog_id: str) -> Any:
         raise COMUnavailableError(
             "win32com is not available on this host. "
             "Microsoft Project must be installed on the same "
-            "workstation as the tool to parse .mpp files."
+            "workstation as the tool to parse .mpp files.",
+            reason="the Windows automation package this tool uses is not installed",
         ) from exc
     return win32com.client.Dispatch(prog_id)
 
@@ -169,6 +212,33 @@ def _default_co_uninitialize() -> None:
     except ImportError:
         return
     pythoncom.CoUninitialize()
+
+
+def _left_out() -> Any:
+    """What stands for an optional argument that is not being given."""
+    try:
+        import pythoncom  # noqa: PLC0415
+    except ImportError:
+        return None
+    return pythoncom.Empty
+
+
+def open_arguments(options: dict[str, Any]) -> list[Any]:
+    """``options`` as the arguments that follow the file name, in order.
+
+    **By position, because names fail in two ways**, both reproduced with
+    pywin32 312 on 2026-12-22 (``HANDOFF.md §8.1ao``):
+
+    * An object wrapped while Project was still starting has no type
+      information, for good, and takes no named argument at all: the first
+      one raises ``TypeError`` and Project is never asked to open anything.
+    * With type information, whatever nobody named is sent as
+      ``pythoncom.Missing``, and ``PyIDispatch::InvokeTypes`` stops at the
+      first one. ``Merge`` is never given, so every option after
+      ``ReadOnly`` was dropped without an error.
+    """
+    last = max(OPEN_ORDER.index(name) for name in options)
+    return [options.get(name, _left_out()) for name in OPEN_ORDER[: last + 1]]
 
 
 # ---------------------------------------------------------------------------
@@ -205,7 +275,10 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         co_uninitialize: Any = None,
         sweep: Any = None,
         strict_links: bool = True,
+        visible: bool = False,
     ) -> None:
+        # Only for a person at the screen who wants to see what Project says.
+        self._visible = visible
         self._dispatch = dispatch or _default_dispatch
         self._co_initialize = co_initialize or _default_co_initialize
         self._co_uninitialize = co_uninitialize or _default_co_uninitialize
@@ -256,7 +329,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 if self._is_ours(app):
                     # The default asks about unsaved projects, on a
                     # window nobody can see.
-                    app.Quit(SaveChanges=_DO_NOT_SAVE)
+                    app.Quit(_DO_NOT_SAVE)
             except Exception:  # noqa: BLE001 — COM cleanup must not re-raise
                 _logger.debug("MSProject.Application.Quit raised; suppressed", exc_info=True)
         if self._co_initialized:
@@ -279,13 +352,72 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         Compared by name without extension, because the folder may come
         back in its long or its short form.
         """
-        full_name = safe_get(safe_get(self._app, "ActiveProject"), "FullName")
-        if not isinstance(full_name, str) or not full_name:
+        full_name = self._active_name()
+        if full_name is None:
             return True
         return (
             PureWindowsPath(full_name).stem.casefold()
             == PureWindowsPath(abs_path).stem.casefold()
         )
+
+    def start(self) -> Any:
+        """Start Project, unattended and with macros off, opening nothing.
+
+        Raises :class:`COMUnavailableError` or :class:`MacroSecurityError`.
+        """
+        # Skill §6 ordering invariant #1: orphan MSPROJECT.EXE sweep
+        # runs BEFORE CoInitialize. No-op on non-Windows; secondary
+        # defense to the mandatory finally-Quit() in close().
+        self._sweep()
+
+        # ------------------------------------------------------------
+        # P1 — COM unavailable: dispatch raises COMUnavailableError.
+        # ------------------------------------------------------------
+        self._co_initialize()
+        self._co_initialized = True
+        try:
+            self._app = self._dispatch("MSProject.Application")
+        except ParserError:
+            raise
+        except Exception as exc:
+            raise COMUnavailableError(
+                "Failed to instantiate MSProject.Application. "
+                "Verify that Microsoft Project is installed and "
+                "registered on this host.",
+                reason=f"Windows would not start it ({failure_code(exc)})",
+            ) from exc
+
+        # Gotcha 2: Visible / DisplayAlerts must be set BEFORE the open.
+        try:
+            self._app.Visible = self._visible
+            self._app.DisplayAlerts = self._visible
+        except Exception as exc:  # noqa: BLE001
+            raise COMUnavailableError(
+                "Failed to configure MS Project headless mode",
+                reason=f"it started and would not take this tool's settings "
+                f"({failure_code(exc)})",
+            ) from exc
+
+        # An object without type information cannot tell a method from a
+        # property, and pywin32 finds out by asking Project for FileOpenEx
+        # with no arguments, which is documented as showing the Open dialog.
+        # Declaring the methods avoids that. The calls work without it.
+        flag = getattr(self._app, "_FlagAsMethod", None)
+        if flag is not None:
+            with suppress(Exception):
+                flag(*_METHODS)
+
+        # A schedule under review came from someone else and may carry
+        # code that runs when it is opened. Project's default follows the
+        # Trust Center, which may allow all macros; this turns them off
+        # without a prompt. If it does not take, the file is not opened.
+        try:
+            self._app.AutomationSecurity = _MACROS_FORCE_DISABLED
+        except Exception as exc:  # noqa: BLE001
+            raise MacroSecurityError(_MACROS_NOT_DISABLED) from exc
+        if safe_get(self._app, "AutomationSecurity") != _MACROS_FORCE_DISABLED:
+            raise MacroSecurityError(_MACROS_NOT_DISABLED)
+        return self._app
 
     # -- public entry point ----------------------------------------------
 
@@ -307,8 +439,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             ``win32com`` cannot be imported or MS Project is not
             registered with the host OS (parser gotcha P1).
         MPOpenError
-            ``FileOpen`` rejected the path — not found, locked, or
-            permission denied (parser gotcha P2).
+            Project did not open the file (parser gotcha P2). Its
+            ``reason`` says which of four things happened.
         CorruptScheduleError
             MS Project opened the file but the schedule could not be
             extracted cleanly (parser gotcha P3, P7, validation
@@ -318,98 +450,16 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         started_at = time.monotonic()
         _logger.info("mpp.parse.begin path=%s", abs_path)
 
-        # Skill §6 ordering invariant #1: orphan MSPROJECT.EXE sweep
-        # runs BEFORE CoInitialize. No-op on non-Windows; secondary
-        # defense to the mandatory finally-Quit() in close().
-        self._sweep()
-
-        # ------------------------------------------------------------
-        # P1 — COM unavailable: dispatch raises COMUnavailableError.
-        # ------------------------------------------------------------
-        self._co_initialize()
-        self._co_initialized = True
-        try:
-            self._app = self._dispatch("MSProject.Application")
-        except ParserError:
-            raise
-        except Exception as exc:
-            raise COMUnavailableError(
-                "Failed to instantiate MSProject.Application. "
-                "Verify that Microsoft Project is installed and "
-                "registered on this host."
-            ) from exc
-
-        # Gotcha 2: Visible / DisplayAlerts must be set BEFORE FileOpen.
-        # Assign FIRST so MS Project does not render its splash
-        # screen or modal dialogs when the file-open call fires.
-        try:
-            self._app.Visible = False
-            self._app.DisplayAlerts = False
-        except Exception as exc:  # noqa: BLE001
-            raise CorruptScheduleError(
-                "Failed to configure MS Project headless mode"
-            ) from exc
-
-        # A schedule under review came from someone else and may carry
-        # code that runs when it is opened. Project's default follows the
-        # Trust Center, which may allow all macros; this turns them off
-        # without a prompt. If it does not take, the file is not opened.
-        try:
-            self._app.AutomationSecurity = _MACROS_FORCE_DISABLED
-        except Exception as exc:  # noqa: BLE001
-            raise MacroSecurityError(_MACROS_NOT_DISABLED) from exc
-        if safe_get(self._app, "AutomationSecurity") != _MACROS_FORCE_DISABLED:
-            raise MacroSecurityError(_MACROS_NOT_DISABLED)
-
-        # ------------------------------------------------------------
-        # P2 / P3 — FileOpen
-        # ------------------------------------------------------------
-        try:
-            opened = self._app.FileOpen(
-                abs_path,
-                ReadOnly=True,
-                NoAuto=True,
-                openPool=_DO_NOT_OPEN_POOL,
-                IgnoreReadOnlyRecommended=True,
-            )
-        except Exception as exc:
-            if not os.path.exists(abs_path):
-                raise MPOpenError(
-                    f"File not found: {abs_path}"
-                ) from exc
-            raise MPOpenError(
-                f"MS Project refused to open {abs_path}: {exc}"
-            ) from exc
-        if opened is False:
-            # Documented as a Boolean with no word on what False means.
-            # Reading on would take whatever project is active instead.
-            raise MPOpenError(f"MS Project did not open {abs_path}")
-
-        try:
-            project = safe_get(self._app, "ActiveProject")
-            if project is None:
-                raise CorruptScheduleError(
-                    f"MS Project reported no active project after opening {abs_path}"
-                )
-            if not self._is_active(abs_path):
-                raise MPOpenError(f"MS Project has another file active, not {abs_path}")
-            schedule = self._extract_schedule(project)
-        except ParserError:
-            raise
-        except Exception as exc:
-            raise CorruptScheduleError(
-                f"MS Project failed mid-parse on {abs_path}: {exc}"
-            ) from exc
-        finally:
-            # Gotcha 9: FileClose with Save=0. Wrapped because a
-            # failed FileOpen leaves nothing to close; swallow the
-            # error so the outer exception surfaces.
+        with self.opened(abs_path) as project:
             try:
-                self._taken_over = self._taken_over or not self._is_active(abs_path)
-                if self._is_ours(self._app):
-                    self._app.FileClose(Save=_DO_NOT_SAVE)
-            except Exception:  # noqa: BLE001
-                _logger.debug("FileClose raised; suppressed", exc_info=True)
+                schedule = self._extract_schedule(project)
+            except ParserError:
+                raise
+            except Exception as exc:
+                raise CorruptScheduleError(
+                    f"MS Project failed mid-parse on {abs_path}: {exc}",
+                    reason=f"the read stopped part way ({failure_code(exc)})",
+                ) from exc
 
         elapsed = time.monotonic() - started_at
         _logger.info(
@@ -421,6 +471,95 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             elapsed,
         )
         return schedule
+
+    @contextmanager
+    def opened(
+        self, path: str | os.PathLike[str], options: dict[str, Any] | None = None
+    ) -> Iterator[Any]:
+        """Start Project, open ``path``, hand over its project, close it.
+
+        A file somebody else opened in this instance is neither closed nor
+        quit over, whether the open worked or was refused.
+        """
+        abs_path = os.path.abspath(os.fspath(path))
+        self.start()
+        # Project may have an empty project of its own open from the start.
+        before = self._active_name()
+        try:
+            self._open(abs_path, OPEN_OPTIONS if options is None else options)
+        except ParserError:
+            self._look_for_another_file(abs_path, before)
+            raise
+        try:
+            project = safe_get(self._app, "ActiveProject")
+            if project is None:
+                raise CorruptScheduleError(
+                    f"MS Project reported no active project after opening {abs_path}",
+                    reason="Project reported no open file after opening it",
+                )
+            if not self._is_active(abs_path):
+                raise MPOpenError(
+                    f"MS Project has another file active, not {abs_path}",
+                    reason="Project reported success, and then a different file "
+                    "as the one open",
+                )
+            yield project
+        finally:
+            # Gotcha 9: closed unsaved. Swallowed, so that a failure here
+            # does not replace the one on its way out.
+            try:
+                self._look_for_another_file(abs_path, before)
+                if self._is_ours(self._app):
+                    self._app.FileClose(_DO_NOT_SAVE)
+            except Exception:  # noqa: BLE001
+                _logger.debug("FileClose raised; suppressed", exc_info=True)
+
+    def _active_name(self) -> str | None:
+        name = safe_get(safe_get(self._app, "ActiveProject"), "FullName")
+        return name if isinstance(name, str) and name else None
+
+    def _look_for_another_file(self, abs_path: str, before: str | None) -> None:
+        """From here on, leave this instance alone if it holds one."""
+        if self._active_name() != before and not self._is_active(abs_path):
+            self._taken_over = True
+
+    def _open(self, abs_path: str, options: dict[str, Any]) -> None:
+        """Ask Project to open the file, and say which way it did not.
+
+        Each way out carries its own ``reason``. One sentence for all of
+        them is why the first failure on a workstation could not be told
+        from the other three.
+        """
+        deadline = time.monotonic() + _BUSY_SECONDS
+        while True:
+            try:
+                opened = self._app.FileOpenEx(abs_path, *open_arguments(options))
+                break
+            except Exception as exc:
+                busy = getattr(exc, "hresult", None) in _BUSY
+                if busy and time.monotonic() < deadline:
+                    time.sleep(0.25)
+                    continue
+                raise MPOpenError(
+                    f"MS Project refused to open {abs_path}: {exc}",
+                    reason=self._absent(abs_path)
+                    or f"the request failed ({failure_code(exc)})",
+                ) from exc
+        if opened is False:
+            # Documented as a Boolean with no word on what False means.
+            # Reading on would take whatever project is active instead.
+            raise MPOpenError(
+                f"MS Project did not open {abs_path}",
+                reason=self._absent(abs_path)
+                or "Project answered that it did not open it, and gave no cause",
+            )
+
+    @staticmethod
+    def _absent(abs_path: str) -> str:
+        """Why the open failed, if the file is simply not there."""
+        if os.path.exists(abs_path):
+            return ""
+        return "the file was not on disk when this tool looked, after the attempt"
 
     # -- extraction orchestration ----------------------------------------
 
@@ -493,7 +632,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 task = self._build_task(raw_task, task_calendar_hours)
             except ValueError as exc:
                 raise CorruptScheduleError(
-                    f"Task UniqueID={unique_id} failed model validation: {exc}"
+                    f"Task UniqueID={unique_id} failed model validation: {exc}",
+                    reason=f"UID {unique_id} holds a value this tool cannot use",
                 ) from exc
 
             tasks.append(task)
@@ -507,7 +647,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 if self._strict_links:
                     raise CorruptScheduleError(
                         f"MS Project would not give the predecessor list of "
-                        f"UniqueID={task.unique_id}"
+                        f"UniqueID={task.unique_id}",
+                        reason=f"the predecessors of UID {task.unique_id} could "
+                        f"not be read",
                     )
                 unread_links.append(task.unique_id)
                 predecessors = None
@@ -575,7 +717,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             )
         except ValueError as exc:
             raise CorruptScheduleError(
-                f"Schedule failed cross-model validation: {exc}"
+                f"Schedule failed cross-model validation: {exc}",
+                reason="the tasks, links and resources do not agree with each other",
             ) from exc
 
     def _default_notes(self) -> list[str]:
@@ -884,7 +1027,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                     )
                 except ValueError as exc:
                     raise CorruptScheduleError(
-                        f"Resource UniqueID={rid} failed validation: {exc}"
+                        f"Resource UniqueID={rid} failed validation: {exc}",
+                        reason="a resource holds a value this tool cannot use",
                     ) from exc
 
         # Assignments are walked via each task's Assignments collection
@@ -925,7 +1069,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                     except ValueError as exc:
                         raise CorruptScheduleError(
                             f"Assignment (resource={ruid}, task={tuid}) "
-                            f"failed validation: {exc}"
+                            f"failed validation: {exc}",
+                            reason=f"a resource assignment on UID {tuid} holds a "
+                            f"value this tool cannot use",
                         ) from exc
 
         return resources, assignments
@@ -1018,7 +1164,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 )
             except ValueError as exc:
                 raise CorruptScheduleError(
-                    f"Calendar failed validation: {exc}"
+                    f"Calendar failed validation: {exc}",
+                    reason="a calendar holds a value this tool cannot use",
                 ) from exc
         if not calendars:
             calendars.append(
@@ -1059,7 +1206,10 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 
 
 def parse_mpp(
-    path: str | os.PathLike[str], *, strict_links: bool = True
+    path: str | os.PathLike[str],
+    *,
+    strict_links: bool = True,
+    timeout: float = PARSE_TIMEOUT_SECONDS,
 ) -> Schedule:
     """Parse ``path`` in a Microsoft Project instance of its own.
 
@@ -1080,4 +1230,10 @@ def parse_mpp(
         ) as parser:
             return parser.parse(path)
 
-    return run_exclusively(work, _default_dispatch)
+    try:
+        return run_exclusively(work, _default_dispatch, timeout=timeout)
+    except Exception as exc:
+        # The one line a failed read leaves in the launcher's window. The
+        # exception's own text can carry the path, so it is not in it.
+        _logger.warning("mpp.parse.failed %s: %s", failure_code(exc), reason_of(exc))
+        raise

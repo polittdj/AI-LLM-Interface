@@ -33,6 +33,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.models.enums import ConstraintType, RelationType
+from app.parsers import com_parser
 from app.parsers.com_parser import MPProjectParser, parse_mpp
 from app.parsers.exceptions import (
     COMUnavailableError,
@@ -40,9 +41,11 @@ from app.parsers.exceptions import (
     MacroSecurityError,
     MPOpenError,
 )
+from app.parsers.msproject_session import run_exclusively
 from tests.fixtures import (
     FakeAssignment,
     FakeCalendar,
+    FakeComError,
     FakeMSProjectApp,
     FakeProject,
     FakeResource,
@@ -132,6 +135,58 @@ class TestFileOpenErrors:
         with _parser_with(app) as parser, pytest.raises(MPOpenError):
             parser.parse(mpp)
 
+    def test_each_way_of_not_opening_gives_its_own_reason(self, tmp_path) -> None:
+        """All four were one sentence guessing at three causes.
+
+        On 2026-12-22 the first file ever dropped on a workstation failed
+        in one of them, and nothing said which.
+        """
+        mpp = tmp_path / "Classified widget.mpp"
+        mpp.write_bytes(b"")
+        theirs = make_minimal_project()
+        theirs.FullName = r"C:\Work\Theirs.mpp"
+        refuses = FakeMSProjectApp()
+        refuses.FileOpenEx = lambda path, *_: False  # type: ignore[method-assign]
+        said = f"Cannot open '{mpp}'."
+        cases = {
+            "0x80020009 0x800A03EC": FakeMSProjectApp(
+                file_open_should_raise=FakeComError(
+                    -2147352567, "Exception occurred.", (0, "P", said, None, 0, -2146827284)
+                )
+            ),
+            "(TypeError)": FakeMSProjectApp(file_open_should_raise=TypeError(said)),
+            "answered that it did not open it": refuses,
+            "a different file as the one open": FakeMSProjectApp(theirs),
+        }
+        reasons = []
+        for expected, app in cases.items():
+            with _parser_with(app) as parser, pytest.raises(MPOpenError) as exc:
+                parser.parse(mpp)
+            assert expected in exc.value.reason
+            reasons.append(exc.value.reason)
+        for app in (refuses, FakeMSProjectApp(file_open_should_raise=OSError("gone"))):
+            with _parser_with(app) as parser, pytest.raises(MPOpenError) as exc:
+                parser.parse(tmp_path / "absent.mpp")
+            assert "was not on disk" in exc.value.reason
+            reasons.append(exc.value.reason)
+        assert len(set(reasons)) == len(cases) + 1
+        assert not [r for r in reasons if "widget" in r or "Theirs" in r or str(tmp_path) in r]
+
+    def test_the_log_says_why_and_not_which_file(self, tmp_path, monkeypatch, caplog) -> None:
+        """At WARNING, the level that reaches the launcher's window unasked."""
+        mpp = tmp_path / "Classified widget.mpp"
+        mpp.write_bytes(b"")
+        app = FakeMSProjectApp(
+            file_open_should_raise=FakeComError(-2147467259, f"rejected {mpp}")
+        )
+        monkeypatch.setattr(com_parser, "_default_dispatch", lambda _prog_id: app)
+        monkeypatch.setitem(run_exclusively.__kwdefaults__, "list_pids", frozenset)
+        with caplog.at_level("WARNING"), pytest.raises(MPOpenError):
+            parse_mpp(mpp)
+        (record,) = caplog.records
+        assert "MPOpenError: the request failed (FakeComError 0x80004005)" in record.getMessage()
+        assert "widget" not in caplog.text
+
 
 # ---------------------------------------------------------------------------
 # P3 — corrupt schedule / mid-parse COM error
@@ -146,7 +201,7 @@ class TestCorruptSchedule:
 
         app = FakeMSProjectApp()
         # Force ActiveProject to remain None after FileOpen.
-        app.FileOpen = lambda path, **_: True  # type: ignore[method-assign]
+        app.FileOpenEx = lambda path, *_: True  # type: ignore[method-assign]
         with _parser_with(app) as parser, pytest.raises(CorruptScheduleError):
             parser.parse(mpp)
 
@@ -193,7 +248,7 @@ class TestHeadlessOrdering:
 
         # Both writes land before the FileOpen entry in the call log.
         fileopen_idx = next(
-            i for i, s in enumerate(app.call_log) if s.startswith("FileOpen:")
+            i for i, s in enumerate(app.call_log) if s.startswith("FileOpenEx:")
         )
         visible_idx = next(
             i for i, s in enumerate(app.call_log) if s == "set:Visible=False"
@@ -214,9 +269,7 @@ class TestHeadlessOrdering:
         with _parser_with(app) as parser:
             parser.parse(mpp)
 
-        assert any(
-            "ReadOnly=True" in s for s in app.call_log if s.startswith("FileOpen")
-        )
+        assert [options["ReadOnly"] for _, options in app.opened] == [True]
 
     def test_fileclose_save_zero(self, tmp_path) -> None:
         """Gotcha 9 — FileClose with Save=0 so source is never mutated."""
@@ -1114,10 +1167,127 @@ class TestUnattendedOpen:
         app = FakeMSProjectApp(make_minimal_project())
         with _parser_with(app) as parser:
             _parse_with(parser, app._project)
-        opened = next(i for i, s in enumerate(app.call_log) if s.startswith("FileOpen:"))
+        opened = next(i for i, s in enumerate(app.call_log) if s.startswith("FileOpenEx:"))
         assert app.call_log.index("set:AutomationSecurity=3") < opened
-        assert app.call_log[opened].endswith("NoAuto=True:openPool=4")
+        ((_, options),) = app.opened
+        assert options == {
+            "ReadOnly": True,
+            "NoAuto": True,
+            "openPool": 4,
+            "IgnoreReadOnlyRecommended": True,
+            "DoNotLoadFromEnterprise": True,
+        }
         assert "Quit:SaveChanges=0" in app.call_log
+
+    def test_the_gaps_are_what_pywin32_sends_as_not_given(self, monkeypatch) -> None:
+        """``None`` would arrive as a value, and ``Missing`` ends the list.
+
+        Run against the Windows ``pywin32`` 312 with a stand-in for
+        Project, 2026-12-22: ``Empty`` arrives as "parameter not found"
+        and everything after it still arrives.
+        """
+        pythoncom = MagicMock()
+        monkeypatch.setitem(sys.modules, "pythoncom", pythoncom)
+        arguments = com_parser.open_arguments(com_parser.OPEN_OPTIONS)
+        assert len(arguments) == len(com_parser.OPEN_ORDER)
+        given = dict(zip(com_parser.OPEN_ORDER, arguments, strict=True))
+        gaps = {name for name, value in given.items() if value is pythoncom.Empty}
+        assert gaps == set(com_parser.OPEN_ORDER) - set(com_parser.OPEN_OPTIONS)
+        assert com_parser.open_arguments({"ReadOnly": True}) == [True]
+
+    def test_the_order_is_the_documented_one(self) -> None:
+        """Copied from Microsoft's page for ``FileOpenEx``, 2026-12-22.
+
+        Written out here because the fake takes its order from the parser,
+        and would agree with a wrong one.
+        """
+        documented = (
+            "Name, ReadOnly, Merge, TaskInformation, Table, Sheet, NoAuto, UserID, "
+            "DatabasePassWord, FormatID, Map, openPool, Password, WriteResPassword, "
+            "IgnoreReadOnlyRecommended, XMLName, DoNotLoadFromEnterprise"
+        )
+        assert ("Name", *com_parser.OPEN_ORDER) == tuple(documented.split(", "))
+
+    def test_the_fake_takes_no_named_argument(self) -> None:
+        """Neither does Project's object, when it was wrapped too early.
+
+        That is how the first two workstation reads failed: ``TypeError``
+        on ``ReadOnly``, reported as a file Project would not open.
+        """
+        app = FakeMSProjectApp()
+        for call in (app.FileOpenEx, app.FileClose, app.Quit):
+            with pytest.raises(TypeError):
+                call("x.mpp", ReadOnly=True)
+
+    @pytest.mark.parametrize("accepted", [True, False])
+    def test_methods_are_declared_before_anything_is_opened(self, accepted: bool) -> None:
+        """pywin32 otherwise asks for ``FileOpenEx`` with no arguments."""
+
+        class WithoutTypeInformation(FakeMSProjectApp):
+            def _FlagAsMethod(self, *names: str) -> None:
+                self.call_log.append(f"methods:{names}")
+                if not accepted:
+                    raise FakeComError(-2147352570, "Unknown name.")
+
+        app = WithoutTypeInformation(make_minimal_project())
+        with _parser_with(app) as parser:
+            parser.parse("x.mpp")
+        declared = app.call_log.index("methods:('FileOpenEx', 'FileClose', 'Quit')")
+        assert declared < app.call_log.index(
+            next(entry for entry in app.call_log if entry.startswith("FileOpenEx:"))
+        )
+
+    @pytest.mark.parametrize("code", [-2147418111, -2147417846])
+    def test_a_call_project_was_too_busy_for_is_made_again(self, monkeypatch, code: int) -> None:
+        monkeypatch.setattr(com_parser.time, "sleep", lambda _seconds: None)
+
+        class Busy(FakeMSProjectApp):
+            refusals = 3
+
+            def FileOpenEx(self, path: str, /, *args: object) -> bool:
+                if self.refusals:
+                    self.refusals -= 1
+                    raise FakeComError(code, "busy")
+                return super().FileOpenEx(path, *args)
+
+        with _parser_with(Busy(make_minimal_project())) as parser:
+            assert len(parser.parse("x.mpp").tasks) == 2
+
+    def test_a_project_that_stays_busy_is_not_waited_for_without_end(self, monkeypatch) -> None:
+        monkeypatch.setattr(com_parser, "_BUSY_SECONDS", 0.0)
+        app = FakeMSProjectApp(file_open_should_raise=FakeComError(-2147418111, "busy"))
+        with _parser_with(app) as parser, pytest.raises(MPOpenError):
+            parser.parse("x.mpp")
+        assert len(app.opened) == 1
+
+    @pytest.mark.parametrize("answer", ["raises", "false"])
+    def test_a_refused_open_does_not_quit_over_somebody_elses_file(self, answer: str) -> None:
+        """They opened it in this instance while ours was being refused."""
+        theirs = make_minimal_project()
+        theirs.FullName = r"C:\Work\Theirs.mpp"
+
+        class Interrupted(FakeMSProjectApp):
+            def FileOpenEx(self, path: str, /, *args: object) -> bool:
+                self.ActiveProject = theirs
+                if answer == "raises":
+                    raise FakeComError(-2147352567, "no")
+                return False
+
+        app = Interrupted()
+        with _parser_with(app) as parser, pytest.raises(MPOpenError):
+            parser.parse("x.mpp")
+        assert app.quit_called is False
+        assert app.closed is False
+
+    def test_a_refused_open_does_quit_over_projects_own_empty_project(self) -> None:
+        """Left running, it would have every later read refused."""
+        blank = make_minimal_project()
+        blank.FullName = "Project1"
+        app = FakeMSProjectApp(file_open_should_raise=FakeComError(-2147352567, "no"))
+        app.ActiveProject = blank
+        with _parser_with(app) as parser, pytest.raises(MPOpenError):
+            parser.parse("x.mpp")
+        assert app.quit_called is True
 
     @pytest.mark.parametrize("how", ["raises", "ignores"])
     def test_nothing_is_opened_unless_macros_are_off(self, how: str) -> None:
@@ -1143,6 +1313,21 @@ class TestUnattendedOpen:
         assert not [entry for entry in app.call_log if entry.startswith("FileOpen")]
         assert app.quit_called is True
 
+    def test_a_project_that_keeps_its_window_is_not_blamed_on_the_file(self) -> None:
+        """It was "opened, but its contents could not be read". It had not."""
+
+        class ShowsItself(FakeMSProjectApp):
+            def __setattr__(self, name: str, value: object) -> None:
+                if name == "Visible" and value is False:
+                    raise FakeComError(-2147467259, "Unspecified error")
+                super().__setattr__(name, value)
+
+        app = ShowsItself(make_minimal_project())
+        with _parser_with(app) as parser, pytest.raises(COMUnavailableError) as exc:
+            parser.parse("x.mpp")
+        assert "this tool's settings (FakeComError 0x80004005)" in exc.value.reason
+        assert not [entry for entry in app.call_log if entry.startswith("FileOpen")]
+
     def test_nothing_is_closed_when_nothing_opened(self) -> None:
         """``FileClose`` would then close whatever else is active."""
         app = FakeMSProjectApp(file_open_should_raise=OSError("locked"))
@@ -1156,7 +1341,7 @@ class TestUnattendedOpen:
         mpp.write_bytes(b"")
         app = FakeMSProjectApp()
         app.ActiveProject = make_minimal_project()
-        app.FileOpen = lambda path, **_: False  # type: ignore[method-assign]
+        app.FileOpenEx = lambda path, *_: False  # type: ignore[method-assign]
         with _parser_with(app) as parser, pytest.raises(MPOpenError):
             parser.parse(mpp)
 
