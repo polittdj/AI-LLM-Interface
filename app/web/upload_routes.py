@@ -141,9 +141,11 @@ def delete_session_file(file_id: str) -> Response | tuple[Response, int]:
 def delete_session() -> tuple[Response, int]:
     session_id = get_session_id()
     store = _file_store()
-    file_ids = [r.file_id for r in store.list_for_session(session_id)]
-    deleted = store.delete_session(session_id)
-    forget_uploads(file_ids)
+    file_ids = store.stored_file_ids(session_id)
+    try:
+        deleted = store.delete_session(session_id)
+    finally:
+        forget_uploads(file_ids)
     clear_session()
     return jsonify({"deleted_files": deleted}), 200
 

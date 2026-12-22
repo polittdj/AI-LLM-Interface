@@ -86,9 +86,11 @@ def end_session_form() -> Response:
     """
     session_id = get_session_id()
     store = _file_store()
-    file_ids = [r.file_id for r in store.list_for_session(session_id)]
-    store.delete_session(session_id)
-    forget_uploads(file_ids)
+    file_ids = store.stored_file_ids(session_id)
+    try:
+        store.delete_session(session_id)
+    finally:
+        forget_uploads(file_ids)
     clear_session()
     return redirect(url_for("upload_view.index"), code=303)
 

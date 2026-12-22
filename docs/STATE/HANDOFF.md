@@ -4566,12 +4566,18 @@ dashboard's cache kept the parsed schedule after "End session and delete
 all files", so with the reader on, a CUI task list outlived its file. Every
 route that deletes an upload now calls `forget_uploads`, and a read that
 finishes after its file is gone is not kept. And a page reloaded while it
-was loading started Microsoft Project a second time; there is now one lock
-per upload. **Turning a feature on by default is a review of everything
+was loading started Microsoft Project a second time; requests for the same
+upload now share one read. **Turning a feature on by default is a review of everything
 behind the switch**: both were there before, and neither could happen while
 the switch was off.
 
-Suite: **`2861 passed`**, `ruff` clean. Thirteen deliberate breakages, all
+**Its second pass found two more, in those fixes.** The wipe listed the
+files through their records first, so one damaged record would have left
+every file on disk; it now goes by file name. And requests waiting on a
+read that failed each tried again, five minutes apiece; they now share the
+failure, and a later request retries.
+
+Suite: **`2866 passed`**, `ruff` clean. Fifteen deliberate breakages, all
 caught. The launcher block was not executed: it copies the shape of the
 `FLASK_SECRET_KEY` block, which was.
 

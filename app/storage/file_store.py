@@ -154,6 +154,16 @@ class FileStore:
         records.sort(key=lambda r: r.upload_timestamp)
         return records
 
+    def stored_file_ids(self, session_id: str) -> list[str]:
+        """The ids of the stored files, from their names alone.
+
+        For the wipe paths. :meth:`list_for_session` reads every sidecar and
+        raises on a damaged one, and a damaged record must not be what keeps
+        a CUI file on disk.
+        """
+        _validate_hex_id(session_id, label="session_id")
+        return sorted(p.stem for p in self._session_dir(session_id).glob("*.mpp"))
+
     def delete_one(self, *, session_id: str, file_id: str) -> bool:
         """Delete one file + its sidecar. Return True on success."""
         _validate_hex_id(session_id, label="session_id")

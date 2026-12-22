@@ -43,6 +43,7 @@ import collections
 import re
 import sys
 import threading
+from concurrent.futures import Future
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -55,7 +56,6 @@ from app.parsers.exceptions import (
 )
 
 if TYPE_CHECKING:
-    import pathlib
     from collections.abc import Callable, Iterable, Sequence
 
     from app.contracts.series_comparison import SeriesComparison
@@ -63,6 +63,8 @@ if TYPE_CHECKING:
     from app.engine.result import CPMResult
     from app.models.schedule import Schedule
     from app.storage.file_store import FileStore
+
+    _Analysis = tuple[datetime | None, DashboardMetrics, Schedule, CPMResult]
 
 __all__ = ["ParserBackedMetricsProvider", "failure_message"]
 
@@ -207,12 +209,13 @@ class ParserBackedMetricsProvider:
             tuple[str, str],
             tuple[datetime | None, DashboardMetrics, Schedule, CPMResult],
         ] = collections.OrderedDict()
-        # The server answers on several threads. The first lock guards the
-        # cache and the second table; that table holds one lock per upload,
-        # so a page reloaded while it loads waits for the first read instead
-        # of starting Microsoft Project again.
+        # The server answers on several threads. The lock guards the cache
+        # and the table of reads under way, by upload and display name: a
+        # page reloaded while it loads waits for the first read, and shares
+        # its result or its failure, instead of starting Microsoft Project
+        # again.
         self._lock = threading.Lock()
-        self._reading: dict[tuple[str, str], threading.Lock] = {}
+        self._reading: dict[tuple[str, str, str], Future[_Analysis]] = {}
 
     def forget(self, file_ids: Iterable[str]) -> None:
         """Drop everything read from these uploads.
@@ -223,9 +226,8 @@ class ParserBackedMetricsProvider:
         """
         gone = set(file_ids)
         with self._lock:
-            for table in (self._parse_cache, self._reading):
-                for key in [k for k in table if k[0] in gone]:
-                    del table[key]
+            for key in [k for k in self._parse_cache if k[0] in gone]:
+                del self._parse_cache[key]
 
     def is_available(self) -> bool:
         """Return ``True`` iff real COM parsing is possible on this host.
@@ -544,30 +546,11 @@ class ParserBackedMetricsProvider:
                 f"active session"
             )
 
+        # Mirror metrics_for's on-disk layout exactly:
+        # <upload_root>/<session_id>/<file_id>.mpp.
+        mpp_path = file_store.upload_root / session_id / record.stored_filename
         cache_key = (file_id, record.content_sha256)
-        with self._lock:
-            reading = self._reading.setdefault(cache_key, threading.Lock())
-        with reading:
-            return self._cached_or_read(
-                cache_key=cache_key,
-                original_filename=original_filename,
-                mpp_path=file_store.upload_root / session_id / record.stored_filename,
-                parse_fn=parse_fn,
-                compute_fn=compute_fn,
-                build_fn=build_fn,
-            )
-
-    def _cached_or_read(
-        self,
-        *,
-        cache_key: tuple[str, str],
-        original_filename: str,
-        mpp_path: pathlib.Path,
-        parse_fn: Callable[[str], Schedule],
-        compute_fn: Callable[..., CPMResult],
-        build_fn: Callable[..., DashboardMetrics],
-    ) -> tuple[datetime | None, DashboardMetrics, Schedule, CPMResult]:
-        """The cached analysis of one upload, or a new one. One at a time."""
+        reading_key = (*cache_key, original_filename)
         with self._lock:
             cached = self._parse_cache.get(cache_key)
             # Reuse the cache only when the display filename also matches:
@@ -579,26 +562,37 @@ class ParserBackedMetricsProvider:
                 # survives eviction ahead of colder entries.
                 self._parse_cache.move_to_end(cache_key)
                 return cached
+            under_way = self._reading.get(reading_key)
+            if under_way is None:
+                mine: Future[_Analysis] = Future()
+                self._reading[reading_key] = mine
+        if under_way is not None:
+            return under_way.result()
 
-        # Mirror metrics_for's on-disk layout exactly:
-        # <upload_root>/<session_id>/<file_id>.mpp.
-        if not mpp_path.exists():
-            # Path-free on purpose — never surface the absolute
-            # on-disk path (see failure_message / CLAUDE.md §8).
-            raise FileNotFoundError(
-                "the uploaded .mpp is missing from local storage"
+        try:
+            if not mpp_path.exists():
+                # Path-free on purpose — never surface the absolute
+                # on-disk path (see failure_message / CLAUDE.md §8).
+                raise FileNotFoundError(
+                    "the uploaded .mpp is missing from local storage"
+                )
+            schedule = parse_fn(str(mpp_path))
+            cpm_result = compute_fn(schedule)
+            metrics = build_fn(
+                file_id=file_id,
+                original_filename=original_filename,
+                schedule=schedule,
+                cpm_result=cpm_result,
             )
-
-        schedule = parse_fn(str(mpp_path))
-        cpm_result = compute_fn(schedule)
-        metrics = build_fn(
-            file_id=cache_key[0],
-            original_filename=original_filename,
-            schedule=schedule,
-            cpm_result=cpm_result,
-        )
+        except BaseException as exc:
+            # Whoever waited gets this failure; whoever asks later tries again.
+            with self._lock:
+                del self._reading[reading_key]
+            mine.set_exception(exc)
+            raise
         entry = (schedule.status_date, metrics, schedule, cpm_result)
         with self._lock:
+            del self._reading[reading_key]
             # A read takes minutes. If the upload was deleted meanwhile, its
             # contents are not kept.
             if mpp_path.exists():
@@ -610,6 +604,7 @@ class ParserBackedMetricsProvider:
                 self._parse_cache.move_to_end(cache_key)
                 while len(self._parse_cache) > _MAX_PARSE_CACHE_ENTRIES:
                     self._parse_cache.popitem(last=False)
+        mine.set_result(entry)
         return entry
 
     @staticmethod
