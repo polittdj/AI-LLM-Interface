@@ -32,6 +32,7 @@ from app.parsers import com_parser
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
+    LevelingError,
     MacroSecurityError,
     MPOpenError,
     ProjectBusyError,
@@ -336,7 +337,9 @@ def test_a_failure_is_plain_words_without_the_path_or_the_content(
     assert "damaged" not in message and "password" not in message, "a cause nobody checked"
 
 
-@pytest.mark.parametrize("kind", [ProjectBusyError, ProjectTimeoutError, MacroSecurityError])
+@pytest.mark.parametrize(
+    "kind", [ProjectBusyError, ProjectTimeoutError, MacroSecurityError, LevelingError]
+)
 def test_what_the_analyst_must_do_reaches_the_analyst(
     tmp_path: pathlib.Path, kind: type[Exception]
 ) -> None:

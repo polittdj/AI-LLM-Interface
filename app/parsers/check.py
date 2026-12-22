@@ -93,6 +93,11 @@ def _opens(
             return (
                 f"OPENED, {safe_get(safe_get(project, 'Tasks'), 'Count')} rows, by "
                 f"Microsoft Project {safe_get(app, 'Version')} build {safe_get(app, 'Build')}"
+                + (
+                    ", automatic leveling switched off for the read"
+                    if parser.leveling_was_on
+                    else ""
+                )
             )
 
     print(f"- {label}: ", end="", flush=True)
@@ -145,6 +150,7 @@ def _reads(copy: Path, *, compare: bool = False) -> None:
     for part, seconds in timings.items():
         print(f"  {part}: {seconds:.1f} s")
     print(f"  resource assignments read: {len(schedule.assignments)}")
+    print(f"  tasks delayed by leveling: {len(schedule.tasks_delayed_by_leveling)}")
     print(_agreement(schedule))
     if took > PARSE_TIMEOUT_SECONDS:
         print(f"The tool itself gives up after {PARSE_TIMEOUT_SECONDS:.0f} s.")

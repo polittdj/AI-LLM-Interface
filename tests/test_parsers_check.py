@@ -143,6 +143,21 @@ def test_nothing_is_compared_when_part_of_the_network_is_missing(
     assert "disagree on" not in out
 
 
+def test_it_says_when_leveling_had_to_be_switched_off(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    app._project.Tasks.Item(2).LevelingDelay = 480
+    assert _run(app, file, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "tasks delayed by leveling: 1" in out
+    assert "leveling switched off" not in out
+    app._auto_level = True
+    assert _run(app, file, monkeypatch) == 0
+    assert "build 16.0.1, automatic leveling switched off for the read (" in capsys.readouterr().out
+    assert app.AutoLevel is True
+
+
 def test_a_summary_row_is_not_a_disagreement(file: pathlib.Path, monkeypatch, capsys) -> None:
     """Longer than the work under it, it would move this tool's finish."""
     app = _App()

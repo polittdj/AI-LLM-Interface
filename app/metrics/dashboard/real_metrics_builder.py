@@ -466,6 +466,12 @@ def _build_notices(
             f"and manipulation scores in a comparison of versions rest on the "
             f"same calculation."
         )
+    if schedule.tasks_delayed_by_leveling:
+        notices.append(
+            f"Resource leveling stored in the file delays "
+            f"{len(schedule.tasks_delayed_by_leveling)} task(s). Their dates and "
+            f"slack include that delay."
+        )
     notices.extend(f"{said}." for said in schedule.reader_summary)
     return tuple(notices)
 

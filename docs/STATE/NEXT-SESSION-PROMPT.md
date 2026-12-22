@@ -19,7 +19,8 @@
 > `main @ c4112af` (168), in the dashboard-reader commit, against
 > `main @ 0603d84` (169), in the Stop-icon commit, and against
 > `main @ 3ad6f77` (170), in the open-options commit, and against
-> `main @ a6c6b95` (171), in the Project-slack commit.**
+> `main @ a6c6b95` (171), in the Project-slack commit, and against
+> `main @ 7df7a56` (172), in the leveling commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -37,8 +38,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect a6c6b95 (171) or later
-git rev-list --count origin/main             # expect 171+
+git rev-parse origin/main                    # expect 7df7a56 (172) or later
+git rev-list --count origin/main             # expect 172+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -47,6 +48,7 @@ ls app/documents/mpp.py                      # expect present (the native-.mpp u
 ls app/engine/network.py                     # expect present (the inactive-task unit)
 ls app/parsers/check.py                      # expect present (the open-options unit)
 ls app/engine/project_result.py              # expect present (the Project-slack unit)
+ls tests/test_parsers_leveling.py            # expect present (the leveling unit)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
@@ -94,12 +96,12 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ a6c6b95`**, 171 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#130 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ 7df7a56`**, 172 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#131 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `2979 passed`**, `ruff
-  check .` clean (2026-12-22, Python 3.13.18). `HANDOFF.md §8.1ap`. **Re-baseline; do not carry the number.**
+- **Baseline at the head that carries this file: `2994 passed`**, `ruff
+  check .` clean (2026-12-22, Python 3.13.18). `HANDOFF.md §8.1aq`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -233,8 +235,9 @@ Nothing here is pre-authorised. Confirm with the operator first.
 
 **→ THE UNIT FOR THE NEXT SESSION: finish native `.mpp` with the
 operator's answers.** The code landed 2026-12-21, `HANDOFF.md §8.1aj`.
-**It opened and read the operator's file on 2026-12-22**, `§8.1ap`: read
-that first. In order:
+**It opened and read the operator's file on 2026-12-22**, `§8.1ap`, **and
+got slack and dates wrong until leveling was switched off**, `§8.1aq`: read
+both first. In order:
 
 0. ~~Does the file open?~~ **Yes**, 2125 tasks in 123 s.
 1. **The dashboard, on the workstation.** The chat accepted the file; no
@@ -244,7 +247,8 @@ that first. In order:
    quarter of the task table took. The second answers the proposal about the
    five-minute limit in `§8.1ap`, **which is not approved**.
 2. **Compare ten tasks with Microsoft Project's own window**
-   (`python -m app.parsers.check --compare` prints them), field by
+   (`python -m app.parsers.check --compare` prints them). Task 1 was done
+   and found the leveling defect; do all ten again on the fix. Field by
    field (`mpp-parsing-com-automation §4`): UID, start, finish, duration,
    total slack, critical, links with lag, baseline, constraint, and the
    status date.

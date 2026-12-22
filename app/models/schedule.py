@@ -118,6 +118,11 @@ class Schedule(BaseModel):
     """UniqueIDs whose predecessor list had a link the reader left out.
     Such a task may look like an open end and not be one."""
 
+    tasks_delayed_by_leveling: list[int] = Field(default_factory=list)
+    """UniqueIDs of active tasks with a resource-leveling delay stored in
+    the file (COM property: ``Task.LevelingDelay``). Their dates include
+    it, and no link or constraint explains it."""
+
     @field_validator("status_date", "project_start", "project_finish")
     @classmethod
     def _tz_aware(cls, v: datetime | None) -> datetime | None:

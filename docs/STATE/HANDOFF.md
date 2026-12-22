@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: a6c6b95
-git rev-list --count origin/main          # expect: 171
+git rev-parse origin/main                 # expect: 7df7a56
+git rev-list --count origin/main          # expect: 172
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -4813,3 +4813,49 @@ summary rows.
 Read the calendars, working hours and holidays both, and give the engine
 those, actual dates and the status date. Until then `/series` rests on a
 calculation that the dashboard now declines to use.
+
+### 8.1aq Session of 2026-12-22 (sixth unit) — the first of ten tasks did not match
+
+`§8.1ap` merged as #131, `7df7a56`, under the gate. The operator then held
+the first of the ten tasks from `--compare` against Project's window. Ten
+fields matched. **Total slack was months in the window and negative from the
+reader, and critical was the other way round.** The reader read what Project
+told it; Project had leveled the file while opening it. `BUILD-PLAN.md §2.34`
+has the defect, how it was settled and the fix.
+
+**A value the reader brings is Project's own only if Project was asked the
+way the analyst asks it.** `§2.33` had just put that slack on the dashboard,
+with every test green, two reviews by Codex and four findings fixed. No test
+here could have caught it: the fake does not schedule.
+
+- **The hint was a dialog.** One test opened the file with Project visible, and
+  the operator photographed the question the reader had been hiding.
+- **The first theory was wrong.** The file had been saved between two reads, and
+  that was blamed until the same bytes gave both answers.
+- **The operator said this test file is not CUI.** That does not clear its
+  contents for this repository, which is public.
+
+**Two launches failed with `0x80080005`** before all this and each left a hidden
+Project running, which then has to be ended by hand. After the operator opened
+and closed Project once it started normally. The cause is not known, and the
+reader does not clean up after itself there.
+
+**The five-minute limit.** A second timed read took 122 s, and its quarters
+were 26.3, 26.8, 19.4 and 18.8 s against 19.1, 19.7, 23.1 and 29.0 s in the
+first. So time does not grow with the row number, and at this speed the limit
+is near 5,300 to 5,600 tasks. The proposal in `§8.1ap` stands and is **not
+approved**. One more saving was seen: the second walk over every task, for its
+resource assignments, took 15 to 23 s to fetch 197 of them.
+
+On that file the tool's own critical path and Project's differed on 41 of 1018
+unfinished tasks. **That was measured on the leveled dates**; measure it again.
+
+Suite: **`2994 passed`**, `ruff` clean. Nine deliberate breakages: eight
+caught, one gap closed.
+The fix itself has not run on the workstation; the calls it makes have, in a
+script.
+
+**The operator has since set leveling to Manual** in Project and saved the file.
+A run there will now read right with or without this fix, so it does not test
+it: `check` says "automatic leveling switched off for the read" only when it
+had to.
