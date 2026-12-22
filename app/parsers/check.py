@@ -27,6 +27,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -134,14 +135,12 @@ def _check(copy: Path, original: Path) -> bool:
 
 def _remove(copy: Path) -> None:
     """Delete the copy, and wait for the person when Project still has it."""
-    for _ in range(5):
-        if discard(copy):
-            shutil.rmtree(copy.parent, ignore_errors=True)
-            return
-        try:
+    with suppress(EOFError, KeyboardInterrupt):
+        for _ in range(5):
+            if discard(copy):
+                shutil.rmtree(copy.parent, ignore_errors=True)
+                return
             input("Close Microsoft Project, then press Enter here: ")
-        except (EOFError, KeyboardInterrupt):
-            break
     print(
         "A copy of the schedule could not be deleted. Delete it yourself: it is in "
         "the asas_uploads folder of your %TEMP% folder."
