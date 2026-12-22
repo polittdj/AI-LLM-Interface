@@ -111,6 +111,35 @@ def test_removing_one_file_drops_only_that_one(
     assert _held(reader) == {kept}
 
 
+@pytest.mark.parametrize(
+    ("operation", "method", "path"),
+    [
+        ("delete_one", "delete", "/session/files/{}"),
+        ("delete_session", "delete", "/session"),
+        ("delete_session", "post", "/end-session-form"),
+    ],
+)
+def test_a_deletion_that_fails_part_way_still_drops_what_was_read(
+    client: FlaskClient,
+    reader: ParserBackedMetricsProvider,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    method: str,
+    path: str,
+) -> None:
+    """Windows refuses to remove a file something else has open."""
+    file_id = _view(client, b"one")
+
+    def refused(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(FileStore, operation, refused)
+    client.application.config["PROPAGATE_EXCEPTIONS"] = False
+    assert getattr(client, method)(path.format(file_id)).status_code == 500
+
+    assert _held(reader) == set()
+
+
 def test_deleting_works_where_no_schedule_was_ever_read(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

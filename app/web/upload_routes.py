@@ -126,8 +126,10 @@ def delete_session_file(file_id: str) -> Response | tuple[Response, int]:
     session_id = get_session_id()
     if file_id not in get_uploaded_file_ids():
         return jsonify({"error": "file not found in session"}), 404
-    removed = _file_store().delete_one(session_id=session_id, file_id=file_id)
-    forget_uploads([file_id])
+    try:
+        removed = _file_store().delete_one(session_id=session_id, file_id=file_id)
+    finally:
+        forget_uploads([file_id])
     if not removed:
         # Disk and session are out of sync — drop the orphan file_id so
         # subsequent calls don't keep returning a phantom record.

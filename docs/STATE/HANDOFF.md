@@ -4575,9 +4575,10 @@ the switch was off.
 files through their records first, so one damaged record would have left
 every file on disk; it now goes by file name. And requests waiting on a
 read that failed each tried again, five minutes apiece; they now share the
-failure, and a later request retries.
+failure, and a later request retries. Its third pass found one: deleting a
+single file kept the parsed schedule if the deletion failed part way.
 
-Suite: **`2866 passed`**, `ruff` clean. Fifteen deliberate breakages, all
+Suite: **`2869 passed`**, `ruff` clean. Fifteen deliberate breakages, all
 caught. The launcher block was not executed: it copies the shape of the
 `FLASK_SECRET_KEY` block, which was.
 
