@@ -169,24 +169,34 @@ def test_launcher_supplies_the_secret_key_the_server_refuses_to_start_without() 
         assert leak not in body, f"the key block uses {leak}"
 
 
-def test_launcher_turns_the_real_schedule_reader_on() -> None:
-    """Nothing did, so a dropped .mpp came back as made-up figures.
+def test_launcher_leaves_both_dashboard_switches_to_the_operator() -> None:
+    """Operator ruling 2026-12-22: "i don't want the legacy dashboard."
 
-    Set before the server starts, and only when the operator has not set it.
+    From #128 until then the launcher set ``SCHEDULE_PARSER_ENABLED`` when
+    it was unset, so that a schedule dropped on the dashboard was read
+    through Microsoft Project, and this test pinned that. The dashboard
+    is now off unless ``LEGACY_DASHBOARD_ENABLED`` is set, and the chat
+    reads an ``.mpp`` without either variable, so the launcher touches
+    neither: whoever wants the pages back sets both before starting it,
+    and the server inherits exactly what they set.
+
+    Each name must still be a switch the application reads, or this
+    would pass on a misspelling.
     """
     from app.config import Config
 
+    switches = {
+        "SCHEDULE_PARSER_ENABLED": Config.is_real_parser_enabled,
+        "LEGACY_DASHBOARD_ENABLED": Config.is_legacy_dashboard_enabled,
+    }
     code = _code(LAUNCHER)
-    guard = "if ([string]::IsNullOrWhiteSpace($env:SCHEDULE_PARSER_ENABLED)) {"
-    assert guard in code
-    body = code.split(guard, 1)[1].split("\n}", 1)[0].strip()
-    name, value = body.removeprefix("$env:").split(" = ")
-    assert code.count("$env:SCHEDULE_PARSER_ENABLED =") == 1, "set outside the guard"
-    assert code.index(guard) < code.index("Start-Process -FilePath $venvPython")
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv(name, value.strip('"'))
-        assert Config.is_real_parser_enabled()
+    for name, is_enabled in switches.items():
+        assert name not in code, f"the launcher sets or reads {name}"
+        with pytest.MonkeyPatch.context() as patch:
+            patch.delenv(name, raising=False)
+            assert not is_enabled()
+            patch.setenv(name, "1")
+            assert is_enabled()
 
 
 @pytest.mark.parametrize(

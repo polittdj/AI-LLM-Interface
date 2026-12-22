@@ -27,7 +27,10 @@ pytest.importorskip("playwright.sync_api")
 
 from playwright.sync_api import Page  # noqa: E402
 
-pytestmark = pytest.mark.browser
+# The modal lives on the dashboard, a legacy schedule page that a stock
+# launch no longer registers (operator ruling 2026-12-22). The marker has
+# tests/conftest.py switch those pages on before ``live_server`` is built.
+pytestmark = [pytest.mark.browser, pytest.mark.legacy_dashboard]
 
 
 def _free_port() -> int:

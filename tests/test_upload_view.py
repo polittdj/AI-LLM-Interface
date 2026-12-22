@@ -18,6 +18,12 @@ from flask.testing import FlaskClient
 
 from app import create_app
 from app.config import Config
+from app.web.upload_view import upload_view_bp
+
+# Every test here needs the legacy schedule pages, which a stock launch no
+# longer registers (operator ruling 2026-12-22). The marker has
+# tests/conftest.py switch them on for each ``create_app()`` below.
+pytestmark = pytest.mark.legacy_dashboard
 
 
 @pytest.fixture()
@@ -174,15 +180,32 @@ def test_post_end_session_form_accepts_form_encoded_body(
 # ---------------------------------------------------------------------
 
 
-def test_blueprint_registered_with_static_url_path(
-    upload_client: FlaskClient,
+def test_application_registered_with_static_url_path(
+    upload_app: Flask, upload_client: FlaskClient
 ) -> None:
+    """``/static`` belongs to the application, not to this blueprint.
+
+    Until 2026-12-22 this pinned ``upload_view`` as the owner. The chat
+    page's own stylesheet and script live under ``/static`` and this
+    blueprint is no longer always registered, so the application serves
+    the folder itself. One rule, not two: a second one left behind on the
+    blueprint could only show up here, where the blueprint is registered.
+    """
+    assert "upload_view" in upload_app.blueprints
+    owners = [
+        rule.endpoint
+        for rule in upload_app.url_map.iter_rules()
+        if rule.rule.startswith("/static")
+    ]
+    assert owners == ["static"], "exactly one rule, and it is the application's"
+    assert upload_view_bp.static_folder is None
+
     response = upload_client.get("/static/css/upload.css")
     assert response.status_code == 200
     assert response.headers["Content-Type"].startswith("text/css")
 
 
-def test_blueprint_registered_with_js_static(upload_client: FlaskClient) -> None:
+def test_application_registered_with_js_static(upload_client: FlaskClient) -> None:
     response = upload_client.get("/static/js/upload.js")
     assert response.status_code == 200
     content_type = response.headers["Content-Type"]

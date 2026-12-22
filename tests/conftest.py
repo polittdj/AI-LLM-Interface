@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Generator, Iterator
 from typing import Any
 
 import pytest
@@ -40,9 +40,96 @@ def _reset_real_provider() -> Iterator[None]:
     _provider_module._real_provider = None
 
 
+# ---------------------------------------------------------------------------
+# The legacy schedule pages are off unless a test asks for them
+# ---------------------------------------------------------------------------
+#
+# Operator ruling 2026-12-22: "i don't want the legacy dashboard." A stock
+# launch therefore registers no upload page, dashboard or series view
+# (``app.LEGACY_DASHBOARD_BLUEPRINTS``), and that is the application every
+# test gets unless it carries ``@pytest.mark.legacy_dashboard``.
+#
+# The switch is an environment variable read when ``create_app()`` runs, and
+# the tests turn it on the way an operator would: by setting the variable.
+# There are three ways a test reaches an application, and each is covered:
+#
+# * ``create_app()`` called by the test or by one of its fixtures.
+#   ``pytest_runtest_protocol`` below sets the variable for a marked test and
+#   removes it for every other, for the whole of the test. A hook and not an
+#   autouse fixture because pytest builds module- and session-scoped fixtures
+#   before any function-scoped one, so a fixture would set the variable after
+#   a module's live server had already been built without it.
+# * The shared ``app`` and ``client`` fixtures hand out one of two
+#   applications, each built once per session.
+# * A fixture that outlives one test, in a module where only some tests are
+#   marked, cannot go by "the test being run". It names what it wants:
+#   ``build_app(legacy_dashboard=...)``.
+#
+# Removing the variable for unmarked tests matters as much as setting it: a
+# developer who has it exported would otherwise run every chat test against
+# an application the operator never sees.
+
+LEGACY_DASHBOARD_ENV = "LEGACY_DASHBOARD_ENABLED"
+LEGACY_DASHBOARD_MARKER = "legacy_dashboard"
+
+
+def _wants_legacy_dashboard(node: pytest.Item) -> bool:
+    return node.get_closest_marker(LEGACY_DASHBOARD_MARKER) is not None
+
+
+def _set_switch(patch: pytest.MonkeyPatch, *, legacy_dashboard: bool) -> None:
+    if legacy_dashboard:
+        patch.setenv(LEGACY_DASHBOARD_ENV, "1")
+    else:
+        patch.delenv(LEGACY_DASHBOARD_ENV, raising=False)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object]:
+    """Run each test under the environment its marker describes."""
+    with pytest.MonkeyPatch.context() as patch:
+        _set_switch(patch, legacy_dashboard=_wants_legacy_dashboard(item))
+        return (yield)
+
+
+def _build_app(*, legacy_dashboard: bool) -> Flask:
+    with pytest.MonkeyPatch.context() as patch:
+        _set_switch(patch, legacy_dashboard=legacy_dashboard)
+        return create_app()
+
+
 @pytest.fixture(scope="session")
-def app() -> Flask:
-    return create_app()
+def build_app() -> Callable[..., Flask]:
+    """``build_app(legacy_dashboard=bool)``: ``create_app()`` as that launch runs it.
+
+    For a module- or session-scoped fixture in a module that mixes marked
+    and unmarked tests. Anything function-scoped calls ``create_app()``
+    and lets the test's marker decide.
+    """
+    return _build_app
+
+
+@pytest.fixture(scope="session")
+def _app_without_legacy_dashboard() -> Flask:
+    return _build_app(legacy_dashboard=False)
+
+
+@pytest.fixture(scope="session")
+def _app_with_legacy_dashboard() -> Flask:
+    return _build_app(legacy_dashboard=True)
+
+
+@pytest.fixture()
+def app(request: pytest.FixtureRequest) -> Flask:
+    """The shared application: a stock launch, or the legacy pages for a marked test.
+
+    Function-scoped only so that it can read the requesting test's
+    marker. Both applications behind it are session-scoped and built at
+    most once, the legacy one not at all unless a marked test asks.
+    """
+    if _wants_legacy_dashboard(request.node):
+        return request.getfixturevalue("_app_with_legacy_dashboard")
+    return request.getfixturevalue("_app_without_legacy_dashboard")
 
 
 @pytest.fixture()

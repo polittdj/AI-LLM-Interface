@@ -93,7 +93,7 @@ SYSTEM_PROMPT = (
 **It used to open "You are assisting a forensic schedule analyst" and
 told the model that float, critical path and variance were "computed by
 the tool's engine".** Nothing on this path computes any of them: the
-schedule engine serves the dashboard at ``/``, and a ``.xer`` attached
+schedule engine serves the legacy dashboard pages, and a ``.xer`` attached
 here reaches the model as rendered tables. The model was being told a
 figure had been checked when nothing had checked it. What this path
 *does* compute is the arithmetic reconciliation in :mod:`app.reconcile`,

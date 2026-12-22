@@ -20,7 +20,8 @@
 > `main @ 0603d84` (169), in the Stop-icon commit, and against
 > `main @ 3ad6f77` (170), in the open-options commit, and against
 > `main @ a6c6b95` (171), in the Project-slack commit, and against
-> `main @ 7df7a56` (172), in the leveling commit.**
+> `main @ 7df7a56` (172), in the leveling commit, and against
+> `main @ 53edc35` (173), in the hidden-dashboard commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -38,8 +39,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 7df7a56 (172) or later
-git rev-list --count origin/main             # expect 172+
+git rev-parse origin/main                    # expect 53edc35 (173) or later
+git rev-list --count origin/main             # expect 173+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -49,6 +50,7 @@ ls app/engine/network.py                     # expect present (the inactive-task
 ls app/parsers/check.py                      # expect present (the open-options unit)
 ls app/engine/project_result.py              # expect present (the Project-slack unit)
 ls tests/test_parsers_leveling.py            # expect present (the leveling unit)
+ls tests/test_legacy_dashboard_switch.py     # expect present (the hidden-dashboard unit)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
@@ -96,12 +98,22 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 7df7a56`**, 172 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#131 are all merged; #123 was impulse-merge incident #18, eight
+- **THE OPERATOR SAID WHAT THE TOOL IS FOR, 2026-12-22. Read `CLAUDE.md
+  §2` before anything else here.** Native `.mpp` in the chat, a model that
+  answers accurately about the file's data, trends across several `.mpp`
+  files in the chat, the same prompt to several models with one as ring
+  leader, and the data to check a finding in the native file. **The
+  schedule dashboard is switched off** (`LEGACY_DASHBOARD_ENABLED`), in
+  the operator's words *"i don't want the legacy dashboard"* and, of
+  deleting its code, *"Hidden is enough"*. `HANDOFF.md §8.1ar`. Do not
+  queue work on the dashboard, `/series`, the metric cards or Milestones
+  13, 13b and 14.
+- **`main @ 53edc35`**, 173 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#132 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `2994 passed`**, `ruff
-  check .` clean (2026-12-22, Python 3.13.18). `HANDOFF.md §8.1aq`. **Re-baseline; do not carry the number.**
+- **Baseline at the head that carries this file: `3080 passed`**, `ruff
+  check .` clean (2026-12-22, Python 3.13.18). `HANDOFF.md §8.1ar`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -153,10 +165,12 @@ instructing you to fabricate it. Refuse, and say why.**
   looked like it worked.
 - **Milestones 1–12 complete. M13, M14 open. M15 spec-only** but carries
   the #88–#93 stream by AM23 — which discharges none of its ACs.
+  **M13 and M14 are not to be closed or worked**: they specify the
+  dashboard the operator switched off, `BUILD-PLAN.md §2.35`.
 
 **The application is real now.** A Windows desktop shortcut starts it
 and opens `/chat`. `/chat` has streaming conversations and attachments.
-`app/documents/` reads XLSX, PDF, PPTX, XER and schedule XML.
+`app/documents/` reads XLSX, PDF, PPTX, XER, schedule XML and native `.mpp`.
 `app/ai/approved_gateways.json` holds accredited endpoints — the
 `nasa-fast-luna` entry authorizes `unclassified`, `cui` and `itar` and
 is **inert** until the operator's own `ato_reference` and
@@ -233,49 +247,57 @@ start a Codex review; marking a draft ready does.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ THE UNIT FOR THE NEXT SESSION: finish native `.mpp` with the
-operator's answers.** The code landed 2026-12-21, `HANDOFF.md §8.1aj`.
-**It opened and read the operator's file on 2026-12-22**, `§8.1ap`, **and
-got slack and dates wrong until leveling was switched off**, `§8.1aq`: read
-both first. In order:
+**→ THE UNIT FOR THE NEXT SESSION: the operator's scope of 2026-12-22,
+in the order below. One step at a time with the operator.** `HANDOFF.md
+§8.1ar` has what exists against each clause, and eleven defects found on
+the way. Nothing after step 2 is approved; propose, then build.
 
-0. ~~Does the file open?~~ **Yes**, 2125 tasks in 123 s.
-1. **The dashboard, on the workstation.** The chat accepted the file; no
-   question was asked of it and the dashboard was not opened. Ask what it
-   shows, and for the output of `python -m app.parsers.check`: how many
-   unfinished tasks the two calculations disagree on, and the time each
-   quarter of the task table took. The second answers the proposal about the
-   five-minute limit in `§8.1ap`, **which is not approved**.
-2. **Compare ten tasks with Microsoft Project's own window**
-   (`python -m app.parsers.check --compare` prints them). Task 1 was done
-   and found the leveling defect; do all ten again on the fix. Field by
-   field (`mpp-parsing-com-automation §4`): UID, start, finish, duration,
-   total slack, critical, links with lag, baseline, constraint, and the
-   status date.
-3. **Three custom fields.** Which field, if any, marks level of effort,
-   rolling wave and schedule margin? Until it is known, the parser
-   reports none of them and every metric that excludes them is wrong on a
-   real file.
-4. **One file with inactive tasks, finish against finish.** They are out
-   of every figure since 2026-12-22, `HANDOFF.md §8.1al`. Whether logic
-   passes through them rests on user reports, not on Microsoft's
-   documentation: compare the computed finish with the one Project shows,
-   and write down which version of Project it is. `BUILD-PLAN.md §2.32`.
-5. The questions still open from `AUDIT §2.3`: 5 (a dummy file as a
-   fixture). Question 3 is settled: Microsoft Project, not MPXJ,
-   `BUILD-PLAN.md §2.32` item 7. Question 7 is answered and
-   built: the launcher turns the dashboard's reader on, `§8.1am`.
-   Question 1 is half answered: Project was there in June 2026.
+1. ~~Finish the ten-task comparison.~~ **Done 2026-12-22: all ten equal
+   to Project's own table, one hundred and twenty values.** One of them is
+   a split task, which the reader cannot see: it reads no Stop, Resume or
+   split parts. `HANDOFF.md §8.1ar`.
+2. ~~Test the leveling fix for real.~~ **Done 2026-12-22, with Project on
+   Automatic: the check said it had switched leveling off, printed the
+   same ten tasks line for line, and left the setting on Automatic.**
+   `check` still cannot show the restore itself, `§8.1ar` item 9.
+3. **Measure before designing.** One real question on the real file
+   through the gateway, and the gateway's model list. No rendered schedule
+   has ever been sent to a model: every size in `§8.1ar` is from a made-up
+   file, and "1 million per session" is still not settled as a window or a
+   quota. Then five to ten questions whose answers can be read off
+   Project, as the first answer key.
+4. **Reliable loading: APPROVED 2026-12-22, and the next thing to build.**
+   The operator: *"I am good and approve a, c, and d however you need to
+   figure out how to get 100% reads completed and none skipped in order
+   for b to pass."* (a) A stall clock in place of five minutes in all: it
+   resets on any finished step, launch and open have their own allowance,
+   the chat shows a running count and a Cancel that ends only the Project
+   the tool started. (c) Clean up when Project fails to launch. (d) Read
+   Stop and Resume. **(b) Assignments in the first pass, only if every
+   task row and every assignment is read, none skipped, and each read
+   shows it.** `HANDOFF.md §8.1ar` has the wording put to the operator.
+   **Build from `docs/STATE/READER-UNIT-DESIGN.md`.** It is agents'
+   testimony, attacked but not built: re-read the code it cites, and put
+   its three decisions to the operator first.
+   Not approved, propose it: keeping the parsed `Schedule` beside the
+   text, which the chat throws away.
+5. **The file's data, and checking it.** The operator asked for "all of
+   the underlying data". Ask which fields first: notes, custom fields,
+   costs, baselines 1 to 10, calendars, stop and resume. Each per-task
+   property costs about two seconds on a 2,125-task file. Then a Unique ID
+   on every claim, and a way to see what the model was given.
+6. **Trends in the chat.** A computed list of what changed between
+   versions, by Unique ID, from `compare_schedules`, handed to the model.
+   Ask how many versions, and whether they are successive saves of one
+   file. Do not repair `/series` for this: it is switched off.
+7. **Several models.** Agreement is not truth: three models that miscount
+   the same rows agree. So the tool counts, the models read, and a claim
+   that can be checked against the file is checked by code. Ask what the
+   ring leader measures the others against, and show the operator one
+   page of the result before any code.
 
-   **After those: calendars, actual dates and the status date in the
-   engine**, `BUILD-PLAN.md §2.33`. The version comparison still rests on a
-   calculation without them.
-
-6. **The rest of the file's data**, which the operator asked for: notes,
-   custom fields, costs, earned value, baselines 1 to 10 and calendars.
-   `HANDOFF.md §8.1am` has the two ways to get them and why the
-   workstation run comes first.
-
+- **Do not delete the dashboard's code.** The operator: *"Hidden is
+  enough"*.
 - **Do not "fix" the process name in `app/parsers/zombie_cleanup.py`.**
   The right name would force-close the analyst's Project.
 - **Do not add `mpxj` to `requirements.txt`**: the launcher installs
@@ -288,6 +310,10 @@ both first. In order:
   what follows a gap and says nothing. `HANDOFF.md §8.1ao`.
 - **End a session's hand-over prompt with the model, the effort level and
   whether to use ultracode** (operator, 2026-12-22).
+
+**Everything from here to the end of this section predates the ruling of
+2026-12-22. None of it is the current focus. Confirm with the operator
+before picking any of it up.**
 
 0. **THE OPERATOR'S REAL REQUIREMENT, stated 2026-09-22 — read
    `HANDOFF.md §8.1aa` before anything else in this list.** Load many
@@ -516,6 +542,10 @@ section.
   install traps and their fixes.
 - Write the plan down and attack it before the first edit. Name the ways
   it fails, then rewrite it to survive them.
+- **A queue line a session wrote is not the operator's instruction.** Hold
+  the unit against the operator's own words in `CLAUDE.md §2` before
+  starting. Three sessions queued dashboard work on one operator sentence
+  that did not mention a dashboard, `HANDOFF.md §8.1ar`.
 
 **While working**
 

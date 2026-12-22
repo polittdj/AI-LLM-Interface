@@ -48,9 +48,25 @@ powershell -ExecutionPolicy Bypass -File scripts\Install-DesktopShortcut.ps1 -Po
 
 The launcher makes a new session key each time it starts, unless
 `FLASK_SECRET_KEY` is already set on your account. It is not written to
-disk. If you use the schedule dashboard, click **End Session** there
-before you stop the tool: files uploaded to the dashboard stay on disk
-until you do, and a later run cannot see them.
+disk.
+
+The schedule dashboard pages are legacy and off by default. To turn
+them on, set `LEGACY_DASHBOARD_ENABLED=1` before starting the tool, and
+`SCHEDULE_PARSER_ENABLED=1` as well for figures read from your file
+rather than sample data. The Desktop icon does not see a variable set
+in a PowerShell window, so start the launcher from that window, in the
+repository root:
+
+```powershell
+$env:LEGACY_DASHBOARD_ENABLED = "1"
+$env:SCHEDULE_PARSER_ENABLED = "1"
+powershell -ExecutionPolicy Bypass -File scripts\Start-AnalystAI.ps1
+```
+
+If you use those pages, click **End Session** there before you stop the
+tool: files uploaded to them stay in the uploads folder until you do, a
+later run cannot see them, and End Session is reachable only while the
+pages are on.
 
 ## Stopping it
 
@@ -104,8 +120,8 @@ repository folder can be deleted separately.
 
 | | |
 |---|---|
-| Chat interface | `http://127.0.0.1:5000/chat` |
-| Upload and dashboard | `http://127.0.0.1:5000/` |
+| Chat interface | `http://127.0.0.1:5000/chat` (`http://127.0.0.1:5000/` leads there) |
+| Legacy upload and dashboard pages | `http://127.0.0.1:5000/`, only when started with `LEGACY_DASHBOARD_ENABLED=1` |
 | Gateway and key settings | the **Settings** drawer inside chat |
 
 ## Connecting an approved model

@@ -20,9 +20,9 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 7df7a56
-git rev-list --count origin/main          # expect: 172
-ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
+git rev-parse origin/main                 # expect: 53edc35
+git rev-list --count origin/main          # expect: 173
+ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
 ls app/reconcile/                         # expect: engine, model, products, totals, tolerance
@@ -31,6 +31,7 @@ ls tests/test_xlsx_unreliable_zero.py     # expect: present; absent means the st
 ls app/documents/mpp.py                   # expect: present; absent means the native-.mpp commits have not merged
 ls app/engine/network.py                  # expect: present; absent means the inactive-task commit has not merged
 ls app/engine/project_result.py           # expect: present; absent means the Project-slack commit has not merged
+ls tests/test_legacy_dashboard_switch.py  # expect: present; absent means the hidden-dashboard commit has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -220,6 +221,9 @@ commit claiming completion exists and the corresponding code is present*.
 | M-Export | DOCX / XLSX / PDF exports | SPEC ONLY | introduced AM16 2026-05-19; 27 mentions in BUILD-PLAN; ~~no `app/export/` in the live tree~~ **Corrected 2026-12-21:** `app/export/` has existed since #113 and exports chat conversations; the forensic report this row specifies is unbuilt, 24 of 31 criteria not done (`AUDIT-2026-12-21.md §3.4`) |
 
 **The two open milestones are M13 and M14.** Neither has a closure commit.
+**Not to be closed or worked since 2026-12-22**: both specify the schedule
+dashboard, which the operator switched off that day (`§8.1ar`,
+`BUILD-PLAN.md §2.35`).
 
 **Audited criterion by criterion on 2026-12-21: `AUDIT-2026-12-21.md §3`.**
 This map calls M1, M4, M5, M8, M11 and M12 complete without their open
@@ -886,6 +890,11 @@ route's `egress=` argument and that test alone fails.
 
 Ordered by the ratio of value to risk. **None of these is authorised —
 the operator picks.**
+
+**Superseded as a queue on 2026-12-22.** The operator said what the tool
+is for and switched the schedule dashboard off, `§8.1ar`. Rows 1 and 5
+(closing or decomposing M13, M14 and M15) are not candidates unless the
+operator asks, and none of the others is the current focus.
 
 | # | Unit | Size | Why it is worth doing |
 |---|---|---|---|
@@ -4625,7 +4634,8 @@ ours are left alone. That is not Windows PowerShell 5.1, and the new
 script has not run on the workstation.
 
 **The reader ran on Windows for the first time, and did not open the
-file.** The operator dropped "Large Test File Inactive.mpp" in the chat on
+file.** The operator dropped their test `.mpp` (its name was printed here
+until 2026-12-22 and is in this file's history) in the chat on
 `c4112af`, twice. Both times: "Microsoft Project would not open it. It may
 be damaged, protected by a password, or saved by a newer version". That
 text is a guess printed for every `MPOpenError`, and `com_parser.parse`
@@ -4859,3 +4869,227 @@ script.
 A run there will now read right with or without this fix, so it does not test
 it: `check` says "automatic leveling switched off for the read" only when it
 had to.
+
+### 8.1ar Session of 2026-12-22 (seventh unit) — the operator said what the tool is for, and the dashboard went dark
+
+**Read `CLAUDE.md §2` first.** It now carries the operator's own statement
+of what this tool is for, word for word, and it wins over the build plan.
+`BUILD-PLAN.md §2.35` has what that does to the plan.
+
+**The rulings, all of 2026-12-22, all in the operator's words.** The scope
+paragraph quoted in `CLAUDE.md §2`. Of the dashboard, its DCMA metrics and
+its executive summary: *"i never asked for it for this tool"*; then *"i
+don't want the legacy dashboard"*; then, asked whether its code should also
+be deleted, *"Hidden is enough"*.
+
+#### Where the dashboard came from, as the record has it
+
+The operator asked why it exists. Measured, not argued:
+
+- `docs/sources/Schedule-Forensics-Claude-Code-Prompt-v3.md:276-280` asks
+  for an "Executive Dashboard (Main Results Page)", a health score and an
+  "Executive Summary". Commit `551df09`, 2026-04-17, author and committer
+  the owner's own identity. Who wrote the text cannot be told from here.
+- The build plan, merged by the owner's account the next day (`8d7e2ff`),
+  says "Scope frozen by user decision" and lists the fourteen metrics and a
+  narrative panel. The page was built in #53, 2026-05-07.
+- On 2026-09-22 the operator repositioned the product (`§6.5`, `§8.1o`).
+  Sessions left the dashboard standing and wrote that down as a ruling.
+  **No operator sentence quoted in `docs/STATE` or `CLAUDE.md` before
+  2026-12-22 mentions a dashboard, DCMA or an executive summary**, to ask
+  for them or to refuse them.
+- **The December work on it was the sessions' own.** `AUDIT §2.3`
+  question 7 asked whether the launcher should turn the dashboard's reader
+  on. The answer recorded in `§8.1am` is an operator sentence that says
+  "the program". #128 and #131 followed, and each queue line that names the
+  dashboard (`c4112af`, `0603d84`, `7df7a56`) was written by a session.
+  `AUDIT §1.5` item 8, whether the rest of the dashboard was still wanted,
+  has no recorded answer.
+
+**A sentence that does not answer the question asked is not an answer to
+it.** Quote the operator's reply, or ask again.
+
+**Comparing several models and trends inside the chat are new.** No
+document before this date records either. Nothing drifted away from them.
+
+#### What changed
+
+- **The schedule pages are off unless `LEGACY_DASHBOARD_ENABLED` is set.**
+  `create_app()` then registers no upload, upload-page, dashboard, series
+  or narrative blueprint, and their URLs are ordinary 404s. `/` goes to
+  `/chat`.
+- **The application serves `/static`.** The upload page's blueprint did,
+  so a chat without that page had no stylesheet and no script.
+- **The launcher no longer sets `SCHEDULE_PARSER_ENABLED`.**
+- **Tests run with the pages off**; a test that needs one carries the
+  `legacy_dashboard` marker.
+- **The test file's name is out of this file** (`§8.1ao` printed it). It
+  is still in the history of a public repository.
+
+Suite: **`3080 passed`**, `ruff` clean, run by this session on the tree
+that was committed. An agent built the change and four more attacked it.
+The builder reports forty-one deliberate breakages, each caught. **That is
+its account: this session ran the suite and read the application's side
+of the change, and did not repeat the forty-one.** Three reviews were in
+when this was first committed: wording to correct, nothing that breaks.
+The fourth, which runs the mutants again, was still out.
+
+#### What exists against each clause of the ruling
+
+Nine agents read one subsystem each and nine more attacked what they
+found, on made-up schedules the size of the operator's file. **None of it
+ran on the workstation, on Microsoft Project or against a model.** Lines
+marked † were re-read by this session; the rest is two agents' testimony.
+
+| The operator wants | At this head |
+|---|---|
+| Native `.mpp` in the chat | Read once at upload through Project, which must be closed (`msproject_session.py:271-272`). The text is kept on the conversation; the parsed `Schedule` is not. † `mpp.py` |
+| A model analyzes the underlying data | Four sections; one line a task, 24 columns, Project's own values (`schedule_text.py:506-535`). **Not read at all**: notes, custom fields and their names, costs, earned value, baselines 1 to 10, calendar working time and holidays, split parts, stop and resume, task mode, priority, percent work complete. `NOT_READ` declares only some of these. † |
+| Accurate answers | Instructions in a 925-character system prompt and nothing else: no tool calling, no computed answer, no check of a reply. Both prompt budgets are `None` (`conversation.py:66`, `:91`) and the one limit is a refusal above 4,000,000 characters (`chat.py:406-450`), so the whole file goes with every question: about 0.5 to 0.7 million characters at the operator's counts. No context-window figure exists anywhere. † |
+| Trends across several `.mpp` | Two files arrive as two renderings, about 1.1 to 1.24 million characters, no alignment, no difference. `compare_schedules` matches on Unique ID from the files' own values in 0.04 s at this size; its only caller is the series page, and the chat has no `Schedule` to give it. It does not compare start, percent complete, constraint date, baseline start, deadline or names, and nothing renders its result as text. |
+| The same prompt to several models | Nothing. One model per browser session. The seams: `select_client(..., model=...)` (`router.py:125-135`) and the gateway's model list (`gateway_client.py:184`). † A stored answer has no model field, the egress log no question id, and the page allows one send at a time. |
+| A ring leader, and what the models agree on | Nothing, and nothing defines it: what the leader measures the others against, what two free-text answers agreeing means, what the compiled result shows. |
+| Checking a finding in the native file | Nothing. The page prints plain text, the prompt asks for a section label and not a Unique ID (`chat.py:78-79`), and no route shows or downloads what the model was given. `check --compare` picks its ten rows by rule. † |
+
+#### Found on the way, and not fixed here
+
+Each is a unit of its own or part of one. The chat ones matter more now.
+
+1. **A question sent while an attachment is still being read is answered
+   without the file**, and nothing says so: the page blocks sending only
+   while a send is in flight (`chat.js:1033`), and the route builds the
+   request from what is attached at that instant (`chat.py:793`, `:808`).
+   A read takes two minutes.
+2. **The local size refusal is in no log and leaves the question behind**
+   (`chat.py:789-795`, `:808-814`). The README says every refusal is
+   recorded. A retry sends the orphaned question again.
+3. **The export names one back end for the whole conversation**, the one
+   selected when it is exported, and lists a file attached after an answer
+   as in scope for it (`chat.py:575-586`, `:674-676`).
+4. **The `.xml` route that the reader's own failure messages recommend
+   loses every link, every baseline and the status date, and says
+   nothing** (`mpp.py:133-141`; `schedule_xml.py:68`, `:143-145`).
+5. **With no gateway selected a question goes to a local Ollama model
+   named `schedule-analyst`** (`router.py:217`), which `§6.7` says the
+   workstation does not have, and which the operator said on 2026-09-22
+   not to use at all.
+6. `approved_gateways.json:10-13` and three docstrings call the shipped
+   gateway entry inert; the code accepts it on attestation
+   (`gateway_registry.py:347-366`).
+7. Four docstrings say a sanitizer replaces task names before any prompt
+   (`base.py:70-72`, `task.py:54-55`). On the chat path names go out as
+   they are; the sanitizer is built only in `ai_analyze.py:105`.
+8. A schedule kept in a workspace reaches a question as six passages, at
+   most 111 of 2,125 rows, with a cost-element checklist ahead of them
+   (`retrieval.py:125-161`); a file name is not searchable there.
+9. **`check` cannot show whether automatic leveling was put back.** It
+   sets the `app.parsers` logger to CRITICAL (`check.py:264-267`), which
+   hides the one warning, and the restore is never read back
+   (`com_parser.py:529-542`). The words "automatic leveling switched off
+   for the read" come from the first of its two Project sessions only. †
+10. The reader asks Project for three task properties Microsoft does not
+    list (`com_parser.py:1094-1096`), so level of effort, rolling wave and
+    margin are always False; and a calendar has no `HoursPerDay`, so no
+    task gets hours of its own (`com_parser.py:1273-1276`).
+11. `/series` prints a finish slip from this tool's own calculation
+    (`parser_backed_provider.py:583`): on a made-up pair whose stored
+    finish moved 21 days it read "+0 calendar days" above a list showing
+    the move. Left as it is; the page is off.
+
+#### The workstation, 2026-12-22, on `53edc35`
+
+Three more reads of the operator's file: two with Project on Manual
+leveling, then one with it on Automatic. Counts and times only; nothing
+from the file is written here.
+
+- **108 s**: 2125 tasks, 0 delayed by leveling, and the tool's critical
+  path against Project's on **0 of 1018** unfinished tasks. It was 41 while
+  leveling was moving dates (`§8.1aq`). The task table took 22.1, 21.7,
+  20.1 and 18.2 s by quarter.
+- **134 s**, opened in 12 s: 2125 tasks, 2702 links, 88 resources, 6
+  inactive, 6 notes of about 2 kinds, no link left out, 197 assignments, 0
+  delayed, 0 of 1018. Quarters 29.1, 26.3, 23.7 and 24.1 s; resources and
+  assignments 18.4 s.
+- Neither of those said "automatic leveling switched off for the read":
+  Project was on Manual. The operator confirmed the setting is one for the
+  whole of Project, not one per file.
+- **Then the fix in #132 met a Project set to Automatic, and held.** The
+  operator chose Automatic in a blank project, saw in a fresh Project that
+  it had stuck, and ran the check. The first line ended "automatic
+  leveling switched off for the read"; 0 tasks delayed; 0 of 1018; and the
+  ten printed tasks were line for line those of the Manual read, 142
+  lines compared from the two pasted outputs. **Afterwards Leveling
+  Options still said Automatic.** 149 s: quarters 30.3, 24.6, 25.0 and
+  28.4 s, resources and assignments 28.6 s. The words come from the first
+  of the check's two Project sessions; for the full read the evidence is
+  the identical lines and the setting found as it was left.
+- **The five-minute limit.** Six timed reads now: 123, 129, 122, 108, 134
+  and 149 s, on one file and one machine. The operator's first three put
+  the limit between 5,300 and 6,400 tasks; at the slowest read's pace it
+  is near 4,500. The second walk, for assignments, took 18.4 s in one read
+  and 28.6 s in the next. The proposal in `§8.1ap` is still **not
+  approved**.
+
+#### Ten tasks against Project's own table
+
+The operator set up a table with the tool's columns and sent screenshots
+and the output of `--compare`. **All ten were held against it and every
+printed value was equal: twelve a task, one hundred and twenty in all.**
+One task's fifty-three predecessors were equal one for one and in order.
+
+- Dates were compared to the day. Project's table showed no clock time.
+  The tool's own times were working times, a day's start or its end.
+- The inactive task's row is grey and struck through in a screenshot. It
+  was read as equal and is the least certain of the ten.
+- **One task's duration is twelve working days shorter than the working
+  time between its start and finish.** The reader's three values are
+  Project's, so the reader is right. Project's Stop and Resume columns put
+  the end of its completed part on the status date and the rest on the next
+  working day, so the idle days lie inside the completed part: a split.
+  **This session first placed the gap just before the status date, from
+  arithmetic alone, and Project's Stop column said otherwise.** The reader
+  does not ask for Stop, Resume or SplitParts, so neither `check` nor a
+  model can say why such a task is short, or where its gap is.
+- The comparison prints twelve values a task. Early and late dates, free
+  slack, actual dates and resources are read and are not in it.
+
+#### Still open with the operator
+
+- **The reader changes were put to the operator and answered, 2026-12-22:**
+  *"I am good and approve a, c, and d however you need to figure out how
+  to get 100% reads completed and none skipped in order for b to pass."*
+  (a) is the stall clock as reworded for the operator: it resets on any
+  finished step, launch and open have their own allowance, the five-minute
+  total goes, and the chat shows a running count and a Cancel that ends
+  only the Project the tool started. (c) is clean-up after a failed
+  launch. (d) is reading Stop and Resume. **(b), assignments in the first
+  pass, is approved only if every task row and every assignment is read
+  and none is skipped**, which a read has to show each time. The
+  operator was told (b) would turn one refusal into a note, and did not
+  accept that. **Not built here.** The design to build from, attacked by
+  agents and read by this session only in part, is
+  `docs/STATE/READER-UNIT-DESIGN.md`. It ends in three decisions that are
+  the operator's and were not yet answered.
+- One real question on the real file through the gateway, with its model
+  list: no rendered schedule has ever been sent to a model, and every
+  figure for its size here is from a made-up one.
+
+#### Older sessions were still alive, and one was resumed
+
+The operator had several earlier sessions of this repository open beside
+this one and asked which to work in. **Their rule: the newest session of a
+project leads the rest.** One session from 2026-12-21, on a clone nine
+commits behind `main`, was resumed that evening and announced the first
+build unit of an MPXJ reader. `BUILD-PLAN.md §2.32` rules MPXJ out, and the
+reader it would have duplicated is merged and was checked against Project
+that day. This session stopped it before it changed anything; its branch
+was never pushed. Two more old sessions were each asking the operator for a
+run that had already been done here.
+
+**List the sessions before building, and say which one leads.** A session
+that is typed into reloads its whole context and acts on the tree it
+remembers.
+
+The operator's weekly allowance for the model stood at 94% that evening.
+That, and this session's own context, is why the reader unit was designed
+here and left to be built by the next session.

@@ -18,6 +18,11 @@ from flask.testing import FlaskClient
 from app import create_app
 from app.config import Config
 
+# Every test here needs the legacy schedule pages, which a stock launch no
+# longer registers (operator ruling 2026-12-22). The marker has
+# tests/conftest.py switch them on for each ``create_app()`` below.
+pytestmark = pytest.mark.legacy_dashboard
+
 
 @pytest.fixture()
 def upload_app(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Flask:

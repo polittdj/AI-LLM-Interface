@@ -9,6 +9,7 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = [
     "browser: tests that require a real browser (Playwright)",
+    "legacy_dashboard: the test needs the legacy schedule pages, which are off by default; tests/conftest.py builds its application with LEGACY_DASHBOARD_ENABLED=1",
 ]
 
 [tool.ruff]

@@ -65,8 +65,27 @@ class Config:
         OFF: the dashboard stays on the mock provider unless
         ``SCHEDULE_PARSER_ENABLED`` is set to a truthy value (``1`` /
         ``true`` / ``yes`` / ``on``, case-insensitive). Opt-in so existing
-        behavior and tests are unchanged when the flag is unset."""
+        behavior and tests are unchanged when the flag is unset.
+
+        Only the dashboard pages ask for a provider, so this changes
+        nothing unless :meth:`is_legacy_dashboard_enabled` is on as well."""
         raw = os.environ.get("SCHEDULE_PARSER_ENABLED", "").strip().lower()
+        return raw in {"1", "true", "yes", "on"}
+
+    @staticmethod
+    def is_legacy_dashboard_enabled() -> bool:
+        """Return True iff the legacy schedule dashboard pages are switched on.
+
+        Operator ruling 2026-12-22: "i don't want the legacy dashboard."
+        Default OFF: :func:`app.create_app` registers the upload page, the
+        dashboard, the series view and the routes behind them only when
+        ``LEGACY_DASHBOARD_ENABLED`` is set to a truthy value (``1`` /
+        ``true`` / ``yes`` / ``on``, case-insensitive, surrounding
+        whitespace ignored). Anything else, or unset, is OFF.
+
+        Read once, when ``create_app()`` runs: a server already started
+        keeps the pages it started with."""
+        raw = os.environ.get("LEGACY_DASHBOARD_ENABLED", "").strip().lower()
         return raw in {"1", "true", "yes", "on"}
 
     @classmethod

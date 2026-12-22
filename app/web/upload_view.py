@@ -6,6 +6,13 @@ that API via vanilla JS, and provides a single no-JS-friendly form
 endpoint for the "End Session" workflow per BUILD-PLAN P21
 (progressive enhancement / no-JS fallback).
 
+Legacy since the operator ruling of 2026-12-22 ("i don't want the legacy
+dashboard."): :func:`app.create_app` registers this blueprint only when
+``LEGACY_DASHBOARD_ENABLED`` is on. Otherwise neither route below exists
+and ``/`` redirects to ``/chat``. ``/static`` used to be served by this
+blueprint and is now the application's own, so the chat page keeps its
+stylesheet and script whether or not this is registered.
+
 Routes
 ------
 
@@ -48,8 +55,6 @@ upload_view_bp = Blueprint(
     "upload_view",
     __name__,
     template_folder="templates",
-    static_folder="static",
-    static_url_path="/static",
 )
 
 
