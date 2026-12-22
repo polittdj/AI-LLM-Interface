@@ -36,6 +36,7 @@ lags.
 
 from __future__ import annotations
 
+from app.engine.network import active_plan
 from app.metrics.base import (
     BaseMetric,
     MetricResult,
@@ -73,6 +74,7 @@ def run_lags(
     policy.
     """
     opts = options if options is not None else MetricOptions()
+    schedule = active_plan(schedule)
     threshold = ThresholdConfig(
         value=opts.lags_threshold_pct,
         direction="<=",

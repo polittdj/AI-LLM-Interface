@@ -51,6 +51,7 @@ always move together.
 
 from __future__ import annotations
 
+from app.engine.network import active_plan
 from app.metrics.base import (
     BaseMetric,
     MetricResult,
@@ -60,6 +61,7 @@ from app.metrics.base import (
 )
 from app.metrics.baseline import (
     has_baseline_coverage,
+    inactive_baseline_due_note,
     tasks_with_baseline_finish_by,
 )
 from app.metrics.options import MetricOptions
@@ -140,6 +142,9 @@ def run_missed_tasks(
             ),
         )
 
+    left_out = inactive_baseline_due_note(schedule, schedule.status_date)
+    schedule = active_plan(schedule)
+
     if not has_baseline_coverage(schedule):
         return MetricResult(
             metric_id=_METRIC_ID,
@@ -176,7 +181,8 @@ def run_missed_tasks(
             notes=(
                 "no baseline-due tasks at or before status_date "
                 "(vacuous PASS)"
-            ),
+            )
+            + left_out,
         )
 
     offenders: list[Offender] = []
@@ -219,7 +225,8 @@ def run_missed_tasks(
             "denominator = tasks with baseline_finish ≤ status_date "
             "(excl. summary, milestone); numerator = those without "
             "actual_finish (excl. rolling-wave, LOE)"
-        ),
+        )
+        + left_out,
     )
 
 

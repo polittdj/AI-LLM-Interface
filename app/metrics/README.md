@@ -130,6 +130,15 @@ exactly 44.0 WD does **not** flag, 44.01 WD does
 
 ## Denominator and exclusion policies
 
+**Inactive tasks are in no population.** Every metric counts
+`app.engine.network.active_plan(schedule)`: active tasks, and the links
+the file has between two of them. Three results say so in `notes`:
+DCMA-1 names an open end that Microsoft Project shows a link on, because
+the other end is inactive; DCMA-11 and DCMA-14 count the inactive tasks
+that were due by the status date, because inactivating a late task
+improves both. `tests/test_metrics_inactive_tasks.py` checks all
+fourteen, and that each would change if the same task were active.
+
 | Metric    | Denominator                                         | Exclusions / notes                                                                                                                              |
 |-----------|-----------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
 | DCMA-1    | Eligible incomplete tasks                           | Excludes summary, LOE, and 100%-complete per `§3`. Project start / finish milestones detected structurally per `§4.1` (gotcha L1).              |

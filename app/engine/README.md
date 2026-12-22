@@ -56,6 +56,15 @@ schedule view (rare) build it from `CPMResult` + the original
 
 ## Algorithm notes
 
+Inactive tasks (`network.py`): an inactive task is in the file and out
+of the plan. It gets a `TaskCPMResult` with `skipped_inactive=True` and
+no dates. Logic that runs through it is carried through at zero
+duration, which is how Project 2013 and later are reported to schedule
+it; Project 2010 ignored the links. The evidence and its limits are in
+BUILD-PLAN §2.32. A carried link is not in the file, so the driving-path
+types name the tasks it came through in `through_inactive_uids`, and
+anything that shows the link must say so.
+
 Topological sort (`topology.py`): Kahn's algorithm on the acyclic
 subgraph. Cycles are isolated via Tarjan's SCC (iterative, to avoid
 recursion depth on large schedules). Tie-break by ascending
@@ -192,6 +201,7 @@ Tests:
 | `calendar_math.py` | Working-time arithmetic (windows, snap, add/subtract). |
 | `topology.py`      | Kahn sort + Tarjan SCC cycle detection. |
 | `relations.py`     | FS/SS/FF/SF forward/backward bounds + link DS. |
+| `network.py`       | What an inactive task does to the plan: `active_plan` for the metrics, `scheduling_network` for the engine. |
 | `constraints.py`   | 8 constraint-type handlers (forward + backward). |
 | `cpm.py`           | `CPMEngine` forward + backward passes. |
 | `paths.py`         | Critical-path chains, driving slack, near-critical. |
@@ -237,7 +247,9 @@ diff. Mission:
    v2 `ConfigDict(frozen=True)`. `FieldDelta` records raw values on
    both sides; presentation-layer unit conversion (calendar-day
    slip, working-day duration delta) happens at render time per
-   BUILD-PLAN §2.16.
+   BUILD-PLAN §2.16. `is_active` is one of the compared fields: a task
+   taken out of the plan is still in both files, so nothing else would
+   report it.
 5. **Downstream consumers.** M10 (task-specific driving path) will
    consume `RelationshipDelta` to detect added / removed driving
    predecessors across versions. M11 (manipulation scoring) will

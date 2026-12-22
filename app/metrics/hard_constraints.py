@@ -39,6 +39,7 @@ re-deriving it.
 
 from __future__ import annotations
 
+from app.engine.network import active_plan
 from app.metrics.base import (
     BaseMetric,
     MetricResult,
@@ -98,6 +99,7 @@ def run_hard_constraints(
     hard-constraint enumeration.
     """
     opts = options if options is not None else MetricOptions()
+    schedule = active_plan(schedule)
     # Threshold citation: dcma-14-point-assessment §4.5; DECM sheet
     # Metrics, Guideline 6 (Hard Constraints).
     threshold = ThresholdConfig(

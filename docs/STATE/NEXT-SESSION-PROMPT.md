@@ -14,7 +14,8 @@
 > day against `main @ 30ea578` (163), in the review-round commit that
 > incident #17 orphaned; refreshed 2026-12-21 against `main @ 961c9f0`
 > (164), in the audit commit, and again the same day in the native-`.mpp`
-> commits, against `main @ 6a12a85` (165).**
+> commits, against `main @ 6a12a85` (165); refreshed 2026-12-22 against
+> `main @ eb6a6a6` (167), in the inactive-task commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -32,13 +33,14 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect f6a460f (166) or later
-git rev-list --count origin/main             # expect 166+
+git rev-parse origin/main                    # expect eb6a6a6 (167) or later
+git rev-list --count origin/main             # expect 167+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
 ls app/projects/                             # expect __init__.py, retrieval.py, store.py
 ls app/documents/mpp.py                      # expect present (the native-.mpp unit)
+ls app/engine/network.py                     # expect present (the inactive-task unit)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
@@ -86,13 +88,12 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ f6a460f`**, 166 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#125 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ eb6a6a6`**, 167 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#126 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `2779 passed`**, `ruff
-  check .` clean (2026-12-21, Python 3.13.18, Werkzeug 3.1.9).
-  `HANDOFF.md §8.1aj`. **Re-baseline; do not carry the number.**
+- **Baseline at the head that carries this file: `2849 passed`**, `ruff
+  check .` clean (2026-12-22, Python 3.13.18). `HANDOFF.md §8.1al`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -239,17 +240,17 @@ read it first. **It has never run on Windows.** In order:
    rolling wave and schedule margin? Until it is known, the parser
    reports none of them and every metric that excludes them is wrong on a
    real file.
-4. **Inactive tasks: the next code change.** They are recorded, and
-   neither the CPM engine nor any metric excludes them. Measured: a
-   one-day project with an inactive hundred-day successor finishes
-   2026-09-08 instead of 2026-04-21. Codex raised it on #125 as P1; the
-   thread is open. It changes metric results, so it is its own unit.
-   Until then the dashboard's finish date and critical path are wrong on
-   a file that has some.
-5. The questions still open from `AUDIT §2.3`: 3 (MPXJ, which reverses
-   `BUILD-PLAN.md §2.3`), 5 (a dummy file as a fixture), 7 (the dashboard
-   parser on by default). Question 1 is half answered: Project was there
-   in June 2026.
+4. **One file with inactive tasks, finish against finish.** They are out
+   of every figure since 2026-12-22, `HANDOFF.md §8.1al`. Whether logic
+   passes through them rests on user reports, not on Microsoft's
+   documentation: compare the computed finish with the one Project shows,
+   and write down which version of Project it is. `BUILD-PLAN.md §2.32`.
+5. The questions still open from `AUDIT §2.3`: 5 (a dummy file as a
+   fixture). Question 3 is settled: Microsoft Project, not MPXJ,
+   `BUILD-PLAN.md §2.32` item 7. Question 7 is answered and **not yet
+   built**: the operator wants a dropped `.mpp` parsed, and the dashboard
+   still shows mock data because nothing sets `SCHEDULE_PARSER_ENABLED`.
+   Question 1 is half answered: Project was there in June 2026.
 
 - **Do not "fix" the process name in `app/parsers/zombie_cleanup.py`.**
   The right name would force-close the analyst's Project.
@@ -405,7 +406,10 @@ read it first. **It has never run on Windows.** In order:
    `removeFile`, `endSession`, `ai_narrative.js`, `chat.js` upload.
 6. **Decide whether M15 should be decomposed** (M) — AM23 §2.31.
 
-**Retired:** *Native `.mpp` in chat and workspaces, and the first-commit
+**Retired:** *Inactive tasks in the engine and the metrics* — done
+2026-12-22, `§8.1al`; read it before touching `app/engine/network.py`,
+and for the remedy that two reviews prescribed and the evidence did not
+support. *Native `.mpp` in chat and workspaces, and the first-commit
 fixes of `AUDIT §1.2`* — done 2026-12-21, `§8.1aj`; read it before
 touching `app/parsers/`, and for the fakes that supplied properties
 Microsoft Project does not have. *Fake cached zeros* — done 2026-09-24, `§8.1ah`; read it

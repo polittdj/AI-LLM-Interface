@@ -35,6 +35,7 @@ because an unconnected tail cannot propagate slip — see
 
 from __future__ import annotations
 
+from app.engine.network import active_plan
 from app.metrics.base import (
     BaseMetric,
     MetricResult,
@@ -122,6 +123,30 @@ def _project_endpoints(
     return endpoints
 
 
+def _inactive_link_note(
+    offenders: list[Offender], links_in_file: list[Relation]
+) -> str:
+    """Name the open ends Microsoft Project shows a link on.
+
+    The analyst who opens the file sees a predecessor or a successor
+    there, struck through. Without this the finding looks like an error.
+    """
+    has_pred = {r.successor_unique_id for r in links_in_file}
+    has_succ = {r.predecessor_unique_id for r in links_in_file}
+    uids = [
+        o.unique_id
+        for o in offenders
+        if ("predecessor" in o.value and o.unique_id in has_pred)
+        or ("successor" in o.value and o.unique_id in has_succ)
+    ]
+    if not uids:
+        return ""
+    return (
+        f"{len(uids)} of these have a link in the file whose other end is an "
+        f"inactive task, which is not a link to work in the plan: {uids}"
+    )
+
+
 def run_logic(
     schedule: Schedule,
     options: MetricOptions | None = None,
@@ -131,6 +156,8 @@ def run_logic(
     See module docstring for formula, threshold, and exclusions.
     """
     opts = options if options is not None else MetricOptions()
+    links_in_file = schedule.relations
+    schedule = active_plan(schedule)
     threshold = ThresholdConfig(
         value=opts.logic_threshold_pct,
         direction="<=",
@@ -218,6 +245,7 @@ def run_logic(
         denominator=denominator,
         offenders=tuple(offenders),
         computed_value=pct,
+        notes=_inactive_link_note(offenders, links_in_file),
     )
 
 

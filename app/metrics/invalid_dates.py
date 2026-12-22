@@ -68,6 +68,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 
+from app.engine.network import active_plan
 from app.metrics.base import (
     BaseMetric,
     MetricResult,
@@ -181,6 +182,7 @@ def run_invalid_dates(
     no-status-date reduced-mode behaviour.
     """
     opts = options if options is not None else MetricOptions()
+    schedule = active_plan(schedule)
     # Threshold citation: dcma-14-point-assessment §4.9; DECM sheet
     # Metrics, Guideline 6 (Invalid Dates). Default 0% is absolute.
     threshold = ThresholdConfig(

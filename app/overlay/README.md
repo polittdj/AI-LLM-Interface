@@ -63,6 +63,8 @@ Rule functions (one per M8 overlay rule):
 | `apply_governance_milestone_triage`    | Metric 5    | SMH §6      | `nasa-program-project-governance §§4, 5`; DCMA `§4.5` |
 | `apply_rolling_wave_window_check`      | Metric 8    | SMH §4      | `dcma-14-point-assessment §4.8`, `§8`          |
 
+Rules 1 and 3 leave inactive tasks out, as the metrics they adjust do.
+
 ## Threshold reads
 
 Every rule reads thresholds from the `MetricOptions` instance the

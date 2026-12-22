@@ -2977,6 +2977,48 @@ AM21 adopted the clean leaf-parity result over a conflicting probe without recor
 
 ---
 
+## 2.32 Amendment AM24 — Inactive tasks leave the plan, and the reader stays Microsoft Project
+
+**Date:** 2026-12-22
+
+**Type:** Behaviour change (engine, metrics, overlay, comparator) and one operator ruling.
+
+**Changes:**
+
+1. **An inactive task is in no computed figure.** The CPM engine gives it no dates and no slack, and no DCMA metric or NASA rule counts it. `HANDOFF.md §8.1aj` measured the defect: a one-day project with an inactive hundred-day successor finished 2026-09-08 instead of 2026-04-21.
+
+2. **Logic is carried through an inactive task, not cut at it.** For `A -> B (inactive) -> C`, C still follows A, as if B took no time. Types take their outer ends and lags add. `app/engine/network.py` is the one place this is decided.
+
+   | Source | What it says | Kind |
+   |---|---|---|
+   | "Introducing Inactive Tasks in Project 2010", Microsoft's Project blog | Successors "will be scheduled as if that link does not exist" | Microsoft, about 2010 |
+   | `ProjectDataSet.TaskRow.TASK_IS_ACTIVE`, Project Server reference | A successor with no other predecessor goes back to the project start | Microsoft |
+   | Microsoft Q&A 4926975 (2016) | In Project 2013 the successor follows the inactive task's predecessor | User report |
+   | Microsoft Q&A "MS Project 2013 does not ignore inactive tasks!" (2017) | The same file in 2010 and in 2013: 2010 cuts the links, 2013 behaves as if the duration were zero | User report, both versions compared |
+   | Tom Boyle, "Inactive Tasks in Microsoft Project" (2016, updated 2018) | Project 2016 applies relationships through a zero-duration inactive task, on the forward pass | Consultant's test. Read as search excerpts only: the site was not reachable |
+
+   Cutting the links would report a finish earlier than Project 2013 and later show. That is the more dangerous error, and Project 2010 is long out of support.
+
+3. **A carried link is never shown as the file's own.** `DrivingPathEdge`, `NonDrivingPredecessor` and `ConstraintDrivenPredecessor` gain `through_inactive_uids`, and the rationale the drill-down prints says that the file has no such link.
+
+4. **The metrics count written links only.** Metric 1 reports A and C above as open ends, because no link ties them to work in the plan. The chat text already did. The engine and Metric 1 answer different questions there, and the metric's note explains the link the analyst can see.
+
+5. **Metrics 11 and 14 say how much baseline-due work is inactive.** Leaving it out is right, and it is also how a late task can be made to disappear from both.
+
+6. **`is_active` is a compared field** (extends §5 M9 AC 3). Without it, inactivating a task moves the finish and the comparator reports no change.
+
+7. **Operator ruling: the reader.** On 2026-12-21 the operator left the choice between MPXJ and Microsoft Project to the session. **Microsoft Project; §2.3 stands and MPXJ stays out.** Project is on the workstation and read two real files there (§§2.29, 2.30); its slack, critical flag and status date are the scheduling engine's own; and an earlier build was abandoned over MPXJ's null status dates, without which Metrics 11 and 14 cannot be computed and Metric 9 checks less. Both `.mpp` samples tried in 2026-12 came back from MPXJ with no status date, and whether they carry one is not known. What would reopen it: Project failing the workstation run, or having to close Project proving unworkable. MPXJ would then be a second reader in its own process.
+
+**Limits:**
+
+- **The version on the workstation is not recorded, and nothing here was checked against Project.** One check settles it: on a real file with inactive tasks, compare the computed finish with the one Project shows.
+- **Late dates may differ from Project's on purpose.** Boyle reports that Project's own late dates and total slack are typically wrong for predecessors of an inactive task that has a parallel path. This engine applies one rule in both passes.
+- A lag on a link into or out of an inactive task that has nothing on its other side is ignored. What Project does with it was not found.
+
+**Refs:** `HANDOFF.md §8.1al`; `app/engine/network.py`; `tests/test_engine_inactive_tasks.py`; `tests/test_metrics_inactive_tasks.py`.
+
+---
+
 
 ## 3. Starting State
 

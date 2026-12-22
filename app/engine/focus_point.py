@@ -26,6 +26,7 @@ from datetime import datetime
 
 from app.engine.driving_path_types import FocusPointAnchor
 from app.engine.exceptions import FocusPointError
+from app.engine.network import scheduling_network
 from app.models.schedule import Schedule
 from app.models.task import Task
 
@@ -109,9 +110,10 @@ def resolve_focus_point(
         FocusPointError: The ``focus_spec`` cannot be resolved.
             Diagnostic ``detail`` covers:
 
-            * integer UID: no task in the schedule has that UID;
+            * integer UID: no task in the schedule has that UID, or
+              the task is inactive and so has no dates to trace to;
             * ``PROJECT_FINISH`` / ``PROJECT_START``: the schedule
-              has zero tasks, or zero candidate anchors (every task
+              has zero active tasks, or zero candidate anchors (every task
               has at least one outgoing / incoming relation).
 
     Tie-break rules:
@@ -140,7 +142,13 @@ def resolve_focus_point(
 
 
 def _resolve_by_uid(schedule: Schedule, uid: int) -> int:
-    if uid in _tasks_by_uid(schedule):
+    task = _tasks_by_uid(schedule).get(uid)
+    if task is not None and not task.is_active:
+        raise FocusPointError(
+            f"task unique_id={uid} is inactive: it is out of the plan and has "
+            f"no computed dates to trace to"
+        )
+    if task is not None:
         return uid
     raise FocusPointError(
         f"no task with unique_id={uid} in schedule "
@@ -153,6 +161,11 @@ def _resolve_by_anchor(schedule: Schedule, anchor: FocusPointAnchor) -> int:
     if not schedule.tasks:
         raise FocusPointError(
             f"cannot resolve {anchor.value} on empty schedule (zero tasks)"
+        )
+    schedule = scheduling_network(schedule)
+    if not schedule.tasks:
+        raise FocusPointError(
+            f"cannot resolve {anchor.value}: every task in the schedule is inactive"
         )
     if anchor == FocusPointAnchor.PROJECT_FINISH:
         candidates = _tasks_with_no_outgoing(schedule)

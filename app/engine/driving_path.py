@@ -52,6 +52,7 @@ from app.engine.driving_path_types import (
 )
 from app.engine.exceptions import DrivingPathError
 from app.engine.focus_point import resolve_focus_point
+from app.engine.network import carried_links, link_key, scheduling_network
 from app.engine.relations import link_driving_slack_minutes
 from app.engine.result import CPMResult, TaskCPMResult
 from app.engine.units import minutes_to_days
@@ -181,6 +182,7 @@ def _build_constraint_driven_predecessor(
     lag_days: float,
     slack_days: float,
     hours_per_day: float,
+    through: tuple[int, ...],
 ) -> ConstraintDrivenPredecessor:
     """Build a :class:`ConstraintDrivenPredecessor` for a negative-slack edge.
 
@@ -203,6 +205,11 @@ def _build_constraint_driven_predecessor(
         f"Predecessor has {ct.name} constraint{date_clause}, "
         f"producing negative relationship slack of {slack_days:.2f} days."
     )
+    if through:
+        rationale += (
+            f" The file has no such link: the logic passes through inactive "
+            f"task(s) UID {', '.join(map(str, through))}."
+        )
     return ConstraintDrivenPredecessor(
         predecessor_uid=rel.predecessor_unique_id,
         predecessor_name=pred_task.name,
@@ -215,6 +222,7 @@ def _build_constraint_driven_predecessor(
         predecessor_constraint_type=ct,
         predecessor_constraint_date=cd,
         rationale=rationale,
+        through_inactive_uids=through,
     )
 
 
@@ -280,6 +288,10 @@ def trace_driving_path(
         )
 
     focus_uid = resolve_focus_point(schedule, focus_spec)
+    # The walk must follow the links the CPM pass followed. One that is not
+    # in the file keeps the inactive tasks it came through.
+    carried = {link_key(c.relation): c.through for c in carried_links(schedule)}
+    schedule = scheduling_network(schedule)
     tasks = _tasks_by_uid(schedule)
     focus_task = tasks[focus_uid]  # resolve_focus_point validated membership.
 
@@ -385,6 +397,7 @@ def trace_driving_path(
             pred_hpd = _resolve_hours_per_day(pred_task, schedule)
             lag_days = minutes_to_days(float(rel.lag_minutes), pred_hpd)
             slack_days = minutes_to_days(float(slack_min), pred_hpd)
+            through = carried.get(link_key(rel), ())
 
             if abs(slack_min) <= _ZERO_SLACK_TOLERANCE_MIN:
                 edges.append(
@@ -397,6 +410,7 @@ def trace_driving_path(
                         lag_days=lag_days,
                         relationship_slack_days=slack_days,
                         calendar_hours_per_day=pred_hpd,
+                        through_inactive_uids=through,
                     )
                 )
                 # Per §4 and §5: every zero-slack incoming edge is a
@@ -414,6 +428,7 @@ def trace_driving_path(
                         lag_days=lag_days,
                         slack_days=slack_days,
                         calendar_hours_per_day=pred_hpd,
+                        through_inactive_uids=through,
                     )
                 )
             else:
@@ -429,6 +444,7 @@ def trace_driving_path(
                         lag_days=lag_days,
                         slack_days=slack_days,
                         hours_per_day=pred_hpd,
+                        through=through,
                     )
                 )
 

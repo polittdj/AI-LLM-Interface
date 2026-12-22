@@ -152,6 +152,26 @@ def tasks_with_baseline_finish_by(
     ]
 
 
+def inactive_baseline_due_note(schedule: Schedule, cutoff: datetime) -> str:
+    """Count the baseline-due work that is out of the plan, or ``""``.
+
+    Metrics 11 and 14 leave inactive tasks out, so inactivating a late
+    task improves both. The count goes with the result for that reason.
+    Pass the schedule as read, not the active plan.
+    """
+    count = sum(
+        1
+        for t in tasks_with_baseline_finish_by(schedule, cutoff)
+        if not t.is_active and not t.is_summary and not t.is_milestone
+    )
+    if not count:
+        return ""
+    return (
+        f"; {count} inactive task(s) baselined to finish by the status date "
+        f"are left out"
+    )
+
+
 def has_baseline_coverage(schedule: Schedule) -> bool:
     """Return True only when every non-milestone non-summary task
     carries a populated :attr:`Task.baseline_finish`.
@@ -239,5 +259,6 @@ __all__ = [
     "baseline_slip_minutes",
     "has_baseline",
     "has_baseline_coverage",
+    "inactive_baseline_due_note",
     "tasks_with_baseline_finish_by",
 ]

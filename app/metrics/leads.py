@@ -30,6 +30,7 @@ denominator-zero branch short-circuits before the ratio is taken.
 
 from __future__ import annotations
 
+from app.engine.network import active_plan
 from app.metrics.base import (
     BaseMetric,
     MetricResult,
@@ -65,6 +66,7 @@ def run_leads(
     rationale.
     """
     opts = options if options is not None else MetricOptions()
+    schedule = active_plan(schedule)
     threshold = ThresholdConfig(
         value=opts.leads_threshold_pct,
         direction="<=",

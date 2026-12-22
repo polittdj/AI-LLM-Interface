@@ -34,7 +34,9 @@ class TaskCPMResult:
     ``free_slack_minutes`` can be negative (BUILD-PLAN §5 M4 E21;
     ``dcma-14-point-assessment §4.7`` negative-float metric). A
     ``None`` date field means the task was excluded from the pass —
-    e.g. it participates in a cycle and the engine is in lenient mode.
+    e.g. it participates in a cycle and the engine is in lenient mode, or
+    it is inactive. The two have separate flags because a cycle is a
+    defect in the file and an inactive task is a decision someone made.
     """
 
     unique_id: int
@@ -47,6 +49,7 @@ class TaskCPMResult:
     on_critical_path: bool = False
     on_near_critical: bool = False
     skipped_due_to_cycle: bool = False
+    skipped_inactive: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +57,9 @@ class CPMResult:
     """Full CPM output for a :class:`~app.models.schedule.Schedule`.
 
     Attributes:
-        tasks: per-task CPM values keyed by ``unique_id``.
+        tasks: per-task CPM values keyed by ``unique_id``. An inactive
+            task has an entry with ``skipped_inactive`` set and no
+            dates; it is in none of the sets and bounds below.
         project_start: earliest ES across non-skipped tasks.
         project_finish: latest EF across non-skipped tasks.
         cycles_detected: UIDs that participate in a cycle.
