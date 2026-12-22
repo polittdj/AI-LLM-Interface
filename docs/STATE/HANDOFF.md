@@ -4561,7 +4561,17 @@ all of the underlying data."* That answers `AUDIT §2.3` question 7.
   `metrics_for` did its own parse beside the cache the timeline uses, and
   each parse starts Microsoft Project.
 
-Suite: **`2855 passed`**, `ruff` clean. Six deliberate breakages, all
+**Codex found two things on `3dad3b6`, both real and both fixed.** The
+dashboard's cache kept the parsed schedule after "End session and delete
+all files", so with the reader on, a CUI task list outlived its file. Every
+route that deletes an upload now calls `forget_uploads`, and a read that
+finishes after its file is gone is not kept. And a page reloaded while it
+was loading started Microsoft Project a second time; there is now one lock
+per upload. **Turning a feature on by default is a review of everything
+behind the switch**: both were there before, and neither could happen while
+the switch was off.
+
+Suite: **`2862 passed`**, `ruff` clean. Thirteen deliberate breakages, all
 caught. The launcher block was not executed: it copies the shape of the
 `FLASK_SECRET_KEY` block, which was.
 

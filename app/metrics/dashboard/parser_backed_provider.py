@@ -42,6 +42,7 @@ from __future__ import annotations
 import collections
 import re
 import sys
+import threading
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -54,7 +55,8 @@ from app.parsers.exceptions import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    import pathlib
+    from collections.abc import Callable, Iterable, Sequence
 
     from app.contracts.series_comparison import SeriesComparison
     from app.contracts.uploaded_file import UploadedFile
@@ -205,6 +207,25 @@ class ParserBackedMetricsProvider:
             tuple[str, str],
             tuple[datetime | None, DashboardMetrics, Schedule, CPMResult],
         ] = collections.OrderedDict()
+        # The server answers on several threads. The first lock guards the
+        # cache and the second table; that table holds one lock per upload,
+        # so a page reloaded while it loads waits for the first read instead
+        # of starting Microsoft Project again.
+        self._lock = threading.Lock()
+        self._reading: dict[tuple[str, str], threading.Lock] = {}
+
+    def forget(self, file_ids: Iterable[str]) -> None:
+        """Drop everything read from these uploads.
+
+        A parsed schedule is as sensitive as its file and may not outlive it
+        (``cui-compliance-constraints §2c``). **Delete the files first**: a
+        read still running keeps its result only if its file is still there.
+        """
+        gone = set(file_ids)
+        with self._lock:
+            for table in (self._parse_cache, self._reading):
+                for key in [k for k in table if k[0] in gone]:
+                    del table[key]
 
     def is_available(self) -> bool:
         """Return ``True`` iff real COM parsing is possible on this host.
@@ -524,20 +545,43 @@ class ParserBackedMetricsProvider:
             )
 
         cache_key = (file_id, record.content_sha256)
-        cached = self._parse_cache.get(cache_key)
-        # Reuse the cache only when the display filename also matches:
-        # the cached DashboardMetrics embeds original_filename, so a
-        # re-analysis under a different display name must rebuild rather
-        # than serve a result whose metrics carry the stale name.
-        if cached is not None and cached[1].original_filename == original_filename:
-            # LRU: a reused entry is now most-recently-used, so it
-            # survives eviction ahead of colder entries.
-            self._parse_cache.move_to_end(cache_key)
-            return cached
+        with self._lock:
+            reading = self._reading.setdefault(cache_key, threading.Lock())
+        with reading:
+            return self._cached_or_read(
+                cache_key=cache_key,
+                original_filename=original_filename,
+                mpp_path=file_store.upload_root / session_id / record.stored_filename,
+                parse_fn=parse_fn,
+                compute_fn=compute_fn,
+                build_fn=build_fn,
+            )
+
+    def _cached_or_read(
+        self,
+        *,
+        cache_key: tuple[str, str],
+        original_filename: str,
+        mpp_path: pathlib.Path,
+        parse_fn: Callable[[str], Schedule],
+        compute_fn: Callable[..., CPMResult],
+        build_fn: Callable[..., DashboardMetrics],
+    ) -> tuple[datetime | None, DashboardMetrics, Schedule, CPMResult]:
+        """The cached analysis of one upload, or a new one. One at a time."""
+        with self._lock:
+            cached = self._parse_cache.get(cache_key)
+            # Reuse the cache only when the display filename also matches:
+            # the cached DashboardMetrics embeds original_filename, so a
+            # re-analysis under a different display name must rebuild rather
+            # than serve a result whose metrics carry the stale name.
+            if cached is not None and cached[1].original_filename == original_filename:
+                # LRU: a reused entry is now most-recently-used, so it
+                # survives eviction ahead of colder entries.
+                self._parse_cache.move_to_end(cache_key)
+                return cached
 
         # Mirror metrics_for's on-disk layout exactly:
         # <upload_root>/<session_id>/<file_id>.mpp.
-        mpp_path = file_store.upload_root / session_id / record.stored_filename
         if not mpp_path.exists():
             # Path-free on purpose — never surface the absolute
             # on-disk path (see failure_message / CLAUDE.md §8).
@@ -548,20 +592,24 @@ class ParserBackedMetricsProvider:
         schedule = parse_fn(str(mpp_path))
         cpm_result = compute_fn(schedule)
         metrics = build_fn(
-            file_id=file_id,
+            file_id=cache_key[0],
             original_filename=original_filename,
             schedule=schedule,
             cpm_result=cpm_result,
         )
         entry = (schedule.status_date, metrics, schedule, cpm_result)
-        self._parse_cache[cache_key] = entry
-        # LRU: mark this entry most-recently-used (a re-write of an
-        # existing key keeps its old slot otherwise), then evict the
-        # oldest entries while over capacity so the singleton's cache
-        # stays bounded.
-        self._parse_cache.move_to_end(cache_key)
-        while len(self._parse_cache) > _MAX_PARSE_CACHE_ENTRIES:
-            self._parse_cache.popitem(last=False)
+        with self._lock:
+            # A read takes minutes. If the upload was deleted meanwhile, its
+            # contents are not kept.
+            if mpp_path.exists():
+                self._parse_cache[cache_key] = entry
+                # LRU: mark this entry most-recently-used (a re-write of an
+                # existing key keeps its old slot otherwise), then evict the
+                # oldest entries while over capacity so the singleton's cache
+                # stays bounded.
+                self._parse_cache.move_to_end(cache_key)
+                while len(self._parse_cache) > _MAX_PARSE_CACHE_ENTRIES:
+                    self._parse_cache.popitem(last=False)
         return entry
 
     @staticmethod

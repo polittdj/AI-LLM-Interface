@@ -29,6 +29,7 @@ import re
 from flask import Blueprint, current_app, jsonify, request
 from flask.wrappers import Response
 
+from app.metrics.dashboard.provider import forget_uploads
 from app.sessions.upload_session import (
     add_uploaded_file_id,
     clear_session,
@@ -126,6 +127,7 @@ def delete_session_file(file_id: str) -> Response | tuple[Response, int]:
     if file_id not in get_uploaded_file_ids():
         return jsonify({"error": "file not found in session"}), 404
     removed = _file_store().delete_one(session_id=session_id, file_id=file_id)
+    forget_uploads([file_id])
     if not removed:
         # Disk and session are out of sync — drop the orphan file_id so
         # subsequent calls don't keep returning a phantom record.
@@ -138,7 +140,10 @@ def delete_session_file(file_id: str) -> Response | tuple[Response, int]:
 @upload_bp.delete("/session")
 def delete_session() -> tuple[Response, int]:
     session_id = get_session_id()
-    deleted = _file_store().delete_session(session_id)
+    store = _file_store()
+    file_ids = [r.file_id for r in store.list_for_session(session_id)]
+    deleted = store.delete_session(session_id)
+    forget_uploads(file_ids)
     clear_session()
     return jsonify({"deleted_files": deleted}), 200
 

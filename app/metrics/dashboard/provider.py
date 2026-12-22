@@ -16,7 +16,7 @@ from app.contracts.dashboard_series import DashboardSeries
 from app.contracts.series_comparison import SeriesComparison
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
 
     from app.metrics.dashboard.parser_backed_provider import (
         ParserBackedMetricsProvider,
@@ -146,7 +146,17 @@ def get_active_provider() -> MetricsProvider:
     return MockMetricsProvider()
 
 
+def forget_uploads(file_ids: Iterable[str]) -> None:
+    """Drop what the real provider read from uploads that were deleted.
+
+    Every route that deletes an upload calls this, after deleting it.
+    """
+    if _real_provider is not None:
+        _real_provider.forget(file_ids)
+
+
 __all__ = [
     "MetricsProvider",
+    "forget_uploads",
     "get_active_provider",
 ]
