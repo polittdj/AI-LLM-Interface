@@ -2039,8 +2039,8 @@ Run against the operator's own file in this container:
 | `rapidocr-onnxruntime` 1.4.4 | 100 | **0.92** |
 | `rapidocr-onnxruntime` 1.2.3 | 87 | **0.82** |
 
-Both recovered `Leidos Proprietary`, `Mechanical Systems IPT Lead`,
-`$153,701.77`, `2080`, `$73.90`. Nothing was wrong with the scan.
+Both recovered the page's marking, a labour title and its dollar figures.
+Nothing was wrong with the scan.
 
 #### 2. The dependency marker locked them out — `§8.1s`'s fix was itself a defect
 
@@ -2491,7 +2491,7 @@ by a different branch.
 
 **A zip of twenty files is still twenty files.** Ingest was never the
 bottleneck. On 2026-09-22 the operator attached their twenty-file
-Dynetics/Leidos descope submission and the assembled prompt measured
+cost submission and the assembled prompt measured
 **173,339,309 characters** — refused locally by
 `REQUEST_SANITY_LIMIT_BYTES`, nothing transmitted. Roughly two hundred
 times what a 200K-token context holds (*estimate: ~4 chars/token; this
