@@ -47,7 +47,11 @@ from typing import TYPE_CHECKING
 
 from app.contracts.dashboard_metrics import DashboardMetrics
 from app.contracts.dashboard_series import DashboardSeries, ScheduleSnapshot
-from app.parsers.exceptions import ReadRefusedError
+from app.parsers.exceptions import (
+    COMUnavailableError,
+    MPOpenError,
+    ReadRefusedError,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -58,7 +62,7 @@ if TYPE_CHECKING:
     from app.models.schedule import Schedule
     from app.storage.file_store import FileStore
 
-__all__ = ["ParserBackedMetricsProvider"]
+__all__ = ["ParserBackedMetricsProvider", "failure_message"]
 
 # Same shape the mock provider and the session/storage layers enforce: a
 # 32-char lowercase-hex UUID4 ``.hex``. Re-validated here so a malformed
@@ -82,7 +86,7 @@ _NO_STATUS_DATE_WARNING = (
 _MAX_PARSE_CACHE_ENTRIES = 64
 
 
-def _safe_error(exc: Exception) -> str:
+def failure_message(exc: Exception) -> str:
     """Render an exception as a neutral, CUI-safe failure reason.
 
     Except for a :class:`ReadRefusedError`, NEVER interpolates ``str(exc)``
@@ -98,6 +102,17 @@ def _safe_error(exc: Exception) -> str:
         # Fixed sentences written for the analyst: they say what to do,
         # and carry no path and no file content.
         return str(exc)
+    if isinstance(exc, COMUnavailableError):
+        return (
+            "This schedule was not read. A .mpp file is read through Microsoft "
+            "Project, and this tool could not start it on this computer."
+        )
+    if isinstance(exc, MPOpenError):
+        return (
+            "This schedule was not read. Microsoft Project would not open it. It "
+            "may be damaged, protected by a password, or saved by a newer "
+            "version than the one installed here."
+        )
     if isinstance(exc, FileNotFoundError):
         return "The uploaded file could not be located in local storage."
     if isinstance(exc, ValueError):
@@ -224,62 +239,23 @@ class ParserBackedMetricsProvider:
             FileNotFoundError: no uploaded record matches ``file_id`` in the
                 active session, or the resolved ``.mpp`` path is absent.
         """
-        if not isinstance(file_id, str) or not _FILE_ID_RE.match(file_id):
-            raise ValueError(
-                "file_id must be a 32-character lowercase hex string."
-            )
-        if not isinstance(original_filename, str) or not original_filename:
-            raise ValueError("original_filename must be a non-empty string.")
-
-        file_store = (
-            self._file_store
-            if self._file_store is not None
-            else _default_file_store()
+        file_store, session_id_getter, parse_fn, compute_fn, build_fn = (
+            self._resolve_pipeline()
         )
-        session_id_getter = (
-            self._session_id_getter
-            if self._session_id_getter is not None
-            else _default_session_id_getter()
-        )
-        parse_fn = (
-            self._parse_fn if self._parse_fn is not None else _default_parse_fn()
-        )
-        compute_fn = (
-            self._compute_fn
-            if self._compute_fn is not None
-            else _default_compute_fn()
-        )
-        build_fn = (
-            self._build_fn if self._build_fn is not None else _default_build_fn()
-        )
-
         session_id = session_id_getter()
-        records = file_store.list_for_session(session_id)
-        record = next((r for r in records if r.file_id == file_id), None)
-        if record is None:
-            raise FileNotFoundError(
-                f"no uploaded file matches file_id {file_id} in the active session"
-            )
-
-        # Mirror FileStore's own on-disk layout exactly:
-        # <upload_root>/<session_id>/<stored_filename>, where
-        # stored_filename is "<file_id>.mpp" (see FileStore.save and
-        # FileStore._session_dir). Reconstructing it here — rather than
-        # reaching for a private accessor — keeps the storage layout
-        # single-sourced on FileStore's public surface.
-        mpp_path = file_store.upload_root / session_id / record.stored_filename
-        if not mpp_path.exists():
-            raise FileNotFoundError(str(mpp_path))
-
-        schedule = parse_fn(str(mpp_path))
-        cpm_result = compute_fn(schedule)
-        # BACKLOG: cache parsed Schedule by file_id
-        return build_fn(
+        # Through the parse-once cache: a read starts Microsoft Project, so
+        # reloading the page must not start another.
+        _status_date, metrics, _schedule, _cpm_result = self._analysed_for_one(
             file_id=file_id,
             original_filename=original_filename,
-            schedule=schedule,
-            cpm_result=cpm_result,
+            file_store=file_store,
+            records=file_store.list_for_session(session_id),
+            session_id=session_id,
+            parse_fn=parse_fn,
+            compute_fn=compute_fn,
+            build_fn=build_fn,
         )
+        return metrics
 
     def metrics_for_many(
         self,
@@ -499,13 +475,13 @@ class ParserBackedMetricsProvider:
         except Exception as exc:
             # Broad by design: per-file isolation is the contract for a
             # batch — one bad file must not abort the others. The reason is
-            # sanitised (_safe_error) so no path / CUI reaches the analyst.
+            # sanitised (failure_message) so no path / CUI reaches the analyst.
             return ScheduleSnapshot(
                 file_id=file_id,
                 original_filename=original_filename,
                 status_date=None,
                 metrics=None,
-                error=_safe_error(exc),
+                error=failure_message(exc),
                 ordering_warning=_NO_STATUS_DATE_WARNING,
             )
 
@@ -564,7 +540,7 @@ class ParserBackedMetricsProvider:
         mpp_path = file_store.upload_root / session_id / record.stored_filename
         if not mpp_path.exists():
             # Path-free on purpose — never surface the absolute
-            # on-disk path (see _safe_error / CLAUDE.md §8).
+            # on-disk path (see failure_message / CLAUDE.md §8).
             raise FileNotFoundError(
                 "the uploaded .mpp is missing from local storage"
             )

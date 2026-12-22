@@ -255,7 +255,7 @@ Windows computer. Nothing in the application needs Java.
 | `FLASK_SECRET_KEY` | **Required.** `create_app()` refuses to start without it. The desktop launcher makes one per run when it is unset. |
 | `FLASK_RUN_PORT` | Port to listen on. 5000 when unset. The launcher sets it from `-Port`. |
 | `PROJECT_ROOT` | Where project workspaces are stored. |
-| `SCHEDULE_PARSER_ENABLED` | Opt in to the real `.mpp` parser on the dashboard. Off by default. |
+| `SCHEDULE_PARSER_ENABLED` | Read a schedule dropped on the dashboard through Microsoft Project. The desktop launcher turns it on; started any other way it is off, and the dashboard shows sample figures under a MOCK DATA banner. |
 
 Model endpoints are configured in the settings drawer, not in
 environment variables. Keys are never read from the repository tree.

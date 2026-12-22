@@ -369,8 +369,8 @@ def test_the_dashboard_tells_the_analyst_to_close_project(
     def busy(_path: str):
         raise ProjectBusyError("Save your work, close Microsoft Project.")
 
-    assert provider._safe_error(ProjectBusyError("Close it.")) == "Close it."
-    assert SECRET not in provider._safe_error(CorruptScheduleError(SECRET))
+    assert provider.failure_message(ProjectBusyError("Close it.")) == "Close it."
+    assert SECRET not in provider.failure_message(CorruptScheduleError(SECRET))
     monkeypatch.setattr(
         dashboard_view,
         "get_active_provider",
