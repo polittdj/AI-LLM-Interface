@@ -22,7 +22,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.engine.network import scheduling_network
 from app.engine.result import CPMResult, TaskCPMResult
+from app.engine.topology import topological_order
 from app.models.schedule import Schedule
 from app.models.task import Task
 
@@ -82,18 +84,26 @@ def result_from_project(schedule: Schedule) -> CPMResult | None:
 
     Critical means the same as in :func:`compute_cpm`: no slack, and not
     complete. Project's own flag is not used, because a file can set it to
-    mark tasks that do have some slack.
+    mark tasks that do have some slack. A task in a loop of links is skipped
+    there, and is here: whatever slack is stated for it, no order of work
+    supports it.
     """
     if not schedule.slack_is_from_project or undated_work(schedule):
         return None
+    network = scheduling_network(schedule)
+    in_a_loop = topological_order(network.tasks, network.relations).cycle_nodes
     critical = frozenset(
         t.unique_id
         for t in schedule.tasks
-        if _can_be_critical(t) and t.total_slack_minutes <= 0
+        if _can_be_critical(t)
+        and t.total_slack_minutes <= 0
+        and t.unique_id not in in_a_loop
     )
     return CPMResult(
         tasks={
-            t.unique_id: TaskCPMResult(
+            t.unique_id: TaskCPMResult(unique_id=t.unique_id, skipped_due_to_cycle=True)
+            if t.unique_id in in_a_loop
+            else TaskCPMResult(
                 unique_id=t.unique_id,
                 early_start=t.early_start,
                 early_finish=t.early_finish,
@@ -109,6 +119,7 @@ def result_from_project(schedule: Schedule) -> CPMResult | None:
         },
         project_start=schedule.project_start,
         project_finish=schedule.project_finish,
+        cycles_detected=in_a_loop,
         critical_path_uids=critical,
     )
 

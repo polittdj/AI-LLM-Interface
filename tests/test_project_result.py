@@ -193,6 +193,31 @@ def test_only_unfinished_active_work_is_critical() -> None:
     assert result.project_finish == _at(1, 19)
 
 
+def test_a_task_in_a_loop_of_links_is_skipped_as_the_other_calculation_does() -> None:
+    schedule = _in_step(
+        _task(3, _at(1, 5), _at(1, 12), slack=-DAY),
+        _task(4, _at(1, 5), _at(1, 12), slack=90 * DAY),
+    )
+    looped = schedule.model_copy(
+        update={
+            "relations": schedule.relations
+            + [
+                Relation(predecessor_unique_id=a, successor_unique_id=b)
+                for a, b in ((3, 4), (4, 3))
+            ]
+        }
+    )
+    result, own = result_from_project(looped), compute_cpm(looped)
+    assert result is not None
+    assert result.cycles_detected == own.cycles_detected == {3, 4}
+    assert result.critical_path_uids == {1, 2}
+    _, cards = _dashboard(looped)
+    assert cards["dcma_negative_float"].value_display == "0.0%"
+    assert cards["dcma_high_float"].value_display == "0.0%"
+    _, without_the_loop = _dashboard(schedule)
+    assert without_the_loop["dcma_high_float"].value_display == "25.0%"
+
+
 def test_the_comparison_counts_both_directions_and_only_what_can_be_critical() -> None:
     schedule = _in_step(
         _task(3, _at(1, 5), _at(1, 12), slack=0),

@@ -4782,9 +4782,12 @@ card printed it under the opposite name. Take the screenshot.
 date Project answers with "NA" is not a failed read, so one undated task
 passed as complete and CPLI could measure to another; the narrative model got
 "n/a" without the reason; and `check` compared the two critical paths on a
-network with links left out.
+network with links left out. On `e179510` it found a fourth: a task in a loop
+of links was scored on Project's slack, where the metrics had always skipped
+it. Project Server refuses such a link; nothing was found that says desktop
+Project does.
 
-Suite: **`2978 passed`**, `ruff` clean. Thirty deliberate breakages: 27
+Suite: **`2979 passed`**, `ruff` clean. Thirty-three deliberate breakages: 30
 caught, three gaps closed with a test each. **None of this has run against
 Microsoft Project.** It makes no call to it that `a6c6b95` did not make.
 
