@@ -102,6 +102,7 @@ class FakeTask(_ComObject):
             BaselineDuration=baseline_duration,
             TotalSlack=total_slack,
             FreeSlack=free_slack,
+            LevelingDelay=0,
             ConstraintType=constraint_type,
             ConstraintDate=constraint_date,
             PercentComplete=percent_complete,
@@ -242,7 +243,10 @@ class FakeMSProjectApp:
         *,
         file_open_should_raise: BaseException | None = None,
         user_control: bool = False,
+        auto_level: bool = False,
     ) -> None:
+        self._auto_level = auto_level
+        self._blank: FakeProject | None = None
         self._project = project or FakeProject()
         self._file_open_should_raise = file_open_should_raise
         self.call_log: list[str] = []
@@ -277,10 +281,31 @@ class FakeMSProjectApp:
         self.ActiveProject = self._project
         return True
 
+    @property
+    def AutoLevel(self) -> bool:
+        return self._auto_level
+
+    @AutoLevel.setter
+    def AutoLevel(self, value: bool) -> None:
+        # What the workstation answered, 2026-12-22.
+        if self.ActiveProject is None:
+            said = "The method is not available in this situation."
+            raise FakeComError(-2147352567, "Exception occurred.", (1100, "", said, "", 0, 1100))
+        self._auto_level = value
+        on = "blank" if self.ActiveProject is self._blank else "file"
+        self.call_log.append(f"AutoLevel={value} on {on}")
+
+    def FileNew(self, SummaryInfo: bool = True, /) -> bool:
+        self.call_log.append(f"FileNew:SummaryInfo={SummaryInfo}")
+        self._blank = FakeProject(name="Project1")
+        self._blank.FullName = "Project1"
+        self.ActiveProject = self._blank
+        return True
+
     def FileClose(self, Save: int = 2, /) -> None:
         self.call_log.append(f"FileClose:Save={Save}")
         self._closed = True
-        self.ActiveProject = None
+        self.ActiveProject = self._blank
 
     def Quit(self, SaveChanges: int = 2, /) -> None:
         self.call_log.append(f"Quit:SaveChanges={SaveChanges}")

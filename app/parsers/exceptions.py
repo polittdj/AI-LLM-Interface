@@ -118,6 +118,14 @@ class MacroSecurityError(ReadRefusedError):
     """
 
 
+class LevelingError(ReadRefusedError):
+    """Raised when Microsoft Project would not stop leveling by itself.
+
+    With that setting on, opening a file moves its tasks. The dates and
+    slack read afterwards are not the file's.
+    """
+
+
 def reason_of(exc: BaseException) -> str:
     """The part of a failure that may be shown, or "" when there is none.
 

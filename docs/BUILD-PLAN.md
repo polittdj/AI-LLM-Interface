@@ -3046,6 +3046,31 @@ AM21 adopted the clean leaf-parity result over a conflicting probe without recor
 
 ---
 
+## 2.34 Amendment AM26 — Automatic leveling is off while a file is read
+
+**Date:** 2026-12-22
+
+**Type:** Behaviour change (reader).
+
+**The defect.** Project can level resources automatically, and then does so when a file is opened. If it cannot resolve an overallocation it asks whether to skip it or stop. The reader hides Project's questions, so nobody could stop it. The operator had the setting on and always answered Stop. On their file the reader got other dates for 127 of 2125 tasks, and negative slack on a task where Project's window showed months of it. §2.33 had put that slack on the dashboard.
+
+**How it was settled.** The same bytes, opened four ways: visible and stopped by hand, every task as in the window; hidden, 127 on other dates, whatever the options and whether a copy or not. Then hidden with leveling off: both tasks looked at as in the window, no task delayed, and the same 127 apart from the leveled read.
+
+**Changes:**
+
+1. **The reader switches automatic leveling off before it opens anything**, checks that it is off before and after the file opens, and does not read the file if it cannot (`LevelingError`, a sentence for the analyst). Project refuses the setting while no project is open, so an empty one is made first.
+2. **It puts the setting back** after the file is closed and before Project quits. It does not when somebody else's file is open in that instance, because that would level it; the launcher's window then says so.
+3. **Leveling already stored in a file is left alone and stated.** `Schedule.tasks_delayed_by_leveling` lists the tasks; chat and dashboard say so. Those dates are the file's own.
+
+**Limits:**
+
+- **Leveling is one thing that was found to move dates on opening. Nothing shows that it is the only one.** Comparing with Project's window is what found it.
+- If a read is ended after five minutes, its Project is ended too and the setting is not put back. Whether Project then keeps it off is not known.
+
+**Refs:** `HANDOFF.md §8.1aq`; `tests/test_parsers_leveling.py`.
+
+---
+
 
 ## 3. Starting State
 

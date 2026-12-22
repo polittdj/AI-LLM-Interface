@@ -96,6 +96,7 @@ from app.parsers._predecessor_parser import (
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
+    LevelingError,
     MacroSecurityError,
     MPOpenError,
     ParserError,
@@ -115,6 +116,13 @@ _MACROS_NOT_DISABLED = (
     "open the file: a project can carry code that runs when it is opened. If "
     "you trust the file, open it in Microsoft Project yourself, use File > "
     "Save As > XML Format, and add the .xml file instead."
+)
+_LEVELING_NOT_OFF = (
+    "This tool could not switch off automatic resource leveling in Microsoft "
+    "Project, so it did not read the file: leveling moves tasks while the file "
+    "opens, and the dates and slack would not be the file's own. In Microsoft "
+    "Project, open Leveling Options on the Resource tab, choose Manual, click "
+    "OK, and add the file again."
 )
 _DO_NOT_OPEN_POOL = 4  # pjDoNotOpenPool
 _DO_NOT_SAVE = 0  # pjDoNotSave
@@ -150,7 +158,7 @@ OPEN_ORDER = (
     "DoNotLoadFromEnterprise",
 )
 
-_METHODS = ("FileOpenEx", "FileClose", "Quit")
+_METHODS = ("FileNew", "FileOpenEx", "FileClose", "Quit")
 _TYPE_INFORMATION_SECONDS = 15.0
 _OWNER_SECONDS = 5.0
 
@@ -341,6 +349,11 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         self._co_initialized: bool = False
         # True once the active project is not the file this parser opened.
         self._taken_over: bool = False
+        # True once this parser has switched automatic leveling off, and so
+        # has it to put back.
+        self.leveling_was_on: bool = False
+        # Name of the empty project that had to be made to do that.
+        self._blank: str | None = None
 
     # -- context manager protocol -----------------------------------------
 
@@ -372,7 +385,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 # Quit exits the application, not one file. Unless
                 # Project says plainly that nobody else is using this
                 # instance, it may be the analyst's.
-                if self._is_ours(app):
+                ours = self._is_ours(app)
+                self._put_leveling_back(app, ours)
+                if ours:
                     # The default asks about unsaved projects, on a
                     # window nobody can see.
                     when_free(lambda: app.Quit(_DO_NOT_SAVE))
@@ -477,7 +492,54 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             raise MacroSecurityError(_MACROS_NOT_DISABLED) from exc
         if safe_get(self._app, "AutomationSecurity") != _MACROS_FORCE_DISABLED:
             raise MacroSecurityError(_MACROS_NOT_DISABLED)
+        self._switch_leveling_off()
         return self._app
+
+    def _switch_leveling_off(self) -> None:
+        """Stop Project from moving tasks while it opens the file.
+
+        "Level automatically" is the analyst's own setting and applies to
+        every file. When Project meets an overallocation it cannot resolve,
+        it asks whether to skip it or stop. With its questions hidden nobody
+        can stop it: 127 of 2125 tasks came back on other dates, and a task
+        with months of slack came back late (``BUILD-PLAN.md §2.34``).
+        """
+        was_on = safe_get(self._app, "AutoLevel")
+        if was_on is False:
+            return
+        if was_on is not True:
+            raise LevelingError(_LEVELING_NOT_OFF)
+        try:
+            # Project refuses the setting while no project is open (error
+            # 1100). False: no Project Information dialog.
+            when_free(lambda: self._app.FileNew(False))
+            self._blank = self._active_name()
+            self.leveling_was_on = True
+            self._set("AutoLevel", False)
+        except ProjectBusyError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise LevelingError(_LEVELING_NOT_OFF) from exc
+        self._require_leveling_off()
+
+    def _require_leveling_off(self) -> None:
+        if safe_get(self._app, "AutoLevel") is not False:
+            raise LevelingError(_LEVELING_NOT_OFF)
+
+    def _put_leveling_back(self, app: Any, ours: bool) -> None:
+        """Restore the analyst's setting, unless that would level their file."""
+        if not self.leveling_was_on:
+            return
+        self.leveling_was_on = False
+        try:
+            if ours:
+                when_free(lambda: setattr(app, "AutoLevel", True))
+                return
+        except Exception:  # noqa: BLE001 — cleanup must go on to Quit
+            _logger.debug("AutoLevel could not be restored", exc_info=True)
+        _logger.warning(
+            "Automatic leveling was on in Microsoft Project and may now be off"
+        )
 
     def _set(self, name: str, value: Any) -> None:
         when_free(lambda: setattr(self._app, name, value))
@@ -579,6 +641,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                     reason="Project reported success, and then a different file "
                     "as the one open",
                 )
+            # Microsoft documents the setting as the active project's, and
+            # that is a different project now.
+            self._require_leveling_off()
             yield project
         finally:
             # Gotcha 9: closed unsaved. Swallowed, so that a failure here
@@ -599,6 +664,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 
     def _look_for_another_file(self, abs_path: str) -> None:
         """From here on, leave this instance alone if it holds one."""
+        if self._blank is not None and self._active_name() == self._blank:
+            return
         self._taken_over = self._taken_over or not self._is_active(abs_path)
 
     def _open(self, abs_path: str, options: dict[str, Any]) -> None:
@@ -689,6 +756,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         id_map: dict[int, int] = {}
         raw_predecessors: list[tuple[int, str | None]] = []
         unread_links: list[int] = []
+        delayed: list[int] = []
 
         # When each row began. Whether the last quarter of a table takes
         # longer than the first says if twice the tasks is twice the time.
@@ -717,6 +785,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 
             tasks.append(task)
             id_map[task.task_id] = task.unique_id
+            delay = cast_minutes(self._read(raw_task, task.unique_id, "LevelingDelay", 0))
+            if delay and task.is_active and not task.is_summary:
+                delayed.append(task.unique_id)
             predecessors = self._read(
                 raw_task, task.unique_id, "Predecessors", _UNREADABLE
             )
@@ -825,6 +896,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 reader_summary=summary,
                 slack_is_from_project=self._not_given.isdisjoint(_SCHEDULED_BY_PROJECT),
                 tasks_with_unread_links=unread_links,
+                tasks_delayed_by_leveling=delayed,
             )
         except ValueError as exc:
             raise CorruptScheduleError(

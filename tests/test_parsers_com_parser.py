@@ -1307,7 +1307,7 @@ class TestUnattendedOpen:
         app = WithoutTypeInformation(make_minimal_project())
         with _parser_with(app) as parser:
             parser.parse("x.mpp")
-        declared = app.call_log.index("methods:('FileOpenEx', 'FileClose', 'Quit')")
+        declared = app.call_log.index("methods:('FileNew', 'FileOpenEx', 'FileClose', 'Quit')")
         assert declared < app.call_log.index(
             next(entry for entry in app.call_log if entry.startswith("FileOpenEx:"))
         )

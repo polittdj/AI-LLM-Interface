@@ -309,11 +309,24 @@ def _summary(view: _View, reader: str) -> str:
             "THE READER COULD NOT READ EVERYTHING. The task list below omits "
             "or approximates the following:",
         ]
+    delayed = schedule.tasks_delayed_by_leveling
     # A blank line before each note lets an index split between them.
     return "\n\n".join(
         [
             "\n".join(lines),
             *(f"- Not read: {' '.join(note.split())}." for note in schedule.reader_notes),
+            *(
+                [
+                    _listing(
+                        "Delayed by resource leveling stored in the file, which their "
+                        "dates include and no link explains",
+                        [str(uid) for uid in delayed],
+                        len(work),
+                    )
+                ]
+                if delayed
+                else []
+            ),
         ]
     )
 
