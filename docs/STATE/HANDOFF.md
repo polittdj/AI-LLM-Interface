@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 0603d84
-git rev-list --count origin/main          # expect: 169
+git rev-parse origin/main                 # expect: 3ad6f77
+git rev-list --count origin/main          # expect: 170
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -4642,3 +4642,99 @@ switched off and accepted, and no Project window was in the way.
 2026-12-22 and so had none of the `.mpp` work; it was updated to `c4112af`
 that day with `git pull --ff-only`. **Ask which commit the operator is
 running before reading anything into a screenshot.**
+
+### 8.1ao Session of 2026-12-22 (fourth unit) — the reader never asked Project to open the file
+
+**The operator's output from the `FileOpen` script gave it away.** It
+failed before the first open: `Property 'MSProject.Application.Visible'
+can not be set`, then `AttributeError: MSProject.Application.Quit`, at
+lines 699 and 631 of pywin32 312's `dynamic.py`. Project has both, so
+every lookup of a name was being refused. A program does that while it is
+starting. One that had just crashed would look the same, and pywin32 hides
+the error number that would tell them apart.
+
+**What went wrong in the reader.** `Dispatch` returns while Project is
+still starting. pywin32 asks for type information once, at that moment,
+is refused, and never asks again. The reader then waited until Project
+answered, which the script did not, set `Visible` and the rest, and called
+`FileOpen(path, ReadOnly=True, ...)`. An object without type information
+takes no named argument, so Python raised `TypeError: FileOpen() got an
+unexpected keyword argument 'ReadOnly'`. **Project was never asked to open
+the file**, and the analyst was told it might be damaged.
+
+**There was a second fault behind it.** With type information, pywin32
+fills an argument nobody named with `pythoncom.Missing`, and
+`PyIDispatch::InvokeTypes` stops at the first one. `Merge`, the third, is
+never given, so `NoAuto`, `openPool` and `IgnoreReadOnlyRecommended` were
+dropped with no error. Had Project started faster, the file would have
+been opened with the resource-pool question left on.
+
+**How far this is proved.** Reproduced with the Windows builds of Python
+3.13.13 and pywin32 312 under Wine, against a stand-in that refuses every
+call for its first second and a half: the operator's script gives the
+same two messages at the same lines, the old reader gives the `TypeError`,
+the new one opens the file. With a stand-in that starts at once the old
+call arrives with two arguments and the new one with all of them. **Not
+proved: Microsoft Project itself.** The new reader has not run on the
+workstation.
+
+**What changed**
+
+- **No named arguments to Project, on any call.** The options go by
+  position with `pythoncom.Empty` in the gaps (`com_parser.open_arguments`).
+- The object is wrapped again once Project answers, and its methods are
+  declared to pywin32. Without type information pywin32 otherwise asks
+  Project for `FileOpenEx` with no arguments, which Microsoft documents as
+  showing the Open dialog.
+- `FileOpenEx` in place of `FileOpen`: it is the one in the VBA reference,
+  and it has `DoNotLoadFromEnterprise`, so a signed-in Project does not
+  look on its server first.
+- Project has a minute to start answering, not five seconds, and when it
+  does not, the message says that and not "Project is open". Every call
+  and every property waits while Project says it is busy
+  (`_com_helpers.when_free`). One that stays busy for a minute fails the
+  read; it does not become a blank.
+- A Project that never answers is ended only if it shows no window and
+  Windows says a program started it, not a person (`-Embedding` on its
+  command line, `started_by_automation`). That question has not been asked
+  on a real machine; when it gets no answer, nothing is ended.
+- **Every failure says which step failed.** `ParserError.reason` holds
+  fixed sentences, exception class names, numbers and UIDs. It is in the
+  chat and dashboard messages and in one line in the launcher's window.
+  "It may be damaged, protected by a password, or saved by a newer
+  version" is gone.
+- **`python -m app.parsers.check`** replaces the pasted script. When the
+  file opens it reads it all and prints the time and the counts, which is
+  most of item 1 in `NEXT-SESSION-PROMPT.md §2`.
+
+**Two older faults that mattered more, found in review and fixed**
+
+- **A Project that died after 40 of 100 tasks gave a schedule of 40**, and
+  the dashboard scored it 85, HEALTHY, where the whole file scores 71, AT
+  RISK. Every property is read through `safe_get`, which turns a failure
+  into a blank. The read now asks Project one more question at the end and
+  refuses the file if there is no answer.
+- **Project was quit without saving over a file somebody else had open in
+  the same instance**, when it was behind ours or ours was refused. The
+  first fix made one case worse, by taking a file opened before ours for
+  Project's own empty project.
+
+**Two reviews found these with every test green**, and Codex found three
+more things after them: the unverified ending above, the blank after a
+minute of "busy", and a wrong folder named for a copy left behind. The first version of
+`check` was also wrong: it left the file's path on the screen it asked to
+have pasted, and made nine attempts under one five-minute limit. It had
+its own copy of the open and close rules; it now uses the reader's,
+`MPProjectParser.opened`.
+
+**The fake hid both argument faults.** `FakeMSProjectApp` took keywords as
+Python does. It takes none now, like the worst real object. This is `§6.6`
+again: *a fake cannot be more capable than the thing it stands in for.*
+And a mutant that swapped two options survived, because the fake took
+their order from the parser; a test now holds Microsoft's list written out.
+
+**Known and left**
+
+- A read that reaches the five-minute limit still suggests a password or a
+  pool question, which nobody has checked.
+- A row Project will not give is still taken for a blank row, and noted.

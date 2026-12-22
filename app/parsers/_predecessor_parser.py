@@ -270,6 +270,24 @@ def parse_predecessor_string(
     return relations
 
 
+def _unread_link(cleaned: str, successor_unique_id: int) -> CorruptScheduleError:
+    """The refusal of one token, saying which of the two kinds it is.
+
+    Project writes a link to another file as that file's path and a row
+    number (``C:\\plans\\master.mpp\\12``), so a backslash settles it. The
+    token itself is file content and stays in the message only.
+    """
+    kind = (
+        "a task in another project's file, which this tool does not follow"
+        if "\\" in cleaned
+        else "something this tool could not make out"
+    )
+    return CorruptScheduleError(
+        f"unparseable predecessor token: {cleaned!r}",
+        reason=f"UID {successor_unique_id} has a predecessor link to {kind}",
+    )
+
+
 def _parse_token(
     cleaned: str,
     successor_unique_id: int,
@@ -279,13 +297,15 @@ def _parse_token(
     """One predecessor token as a :class:`Relation`, or raise."""
     match = _TOKEN_PATTERN.match(cleaned)
     if match is None:
-        raise CorruptScheduleError(f"unparseable predecessor token: {cleaned!r}")
+        raise _unread_link(cleaned, successor_unique_id)
 
     task_id = int(match.group("task_id"))
     if task_id not in id_map:
         raise CorruptScheduleError(
             "predecessor references Task ID "
-            f"{task_id} with no matching task in this schedule"
+            f"{task_id} with no matching task in this schedule",
+            reason=f"UID {successor_unique_id} has a predecessor that is not "
+            f"in the task list",
         )
 
     rel_mnemonic = (match.group("rel") or "FS").upper()
@@ -297,7 +317,7 @@ def _parse_token(
     if unit is not None:
         canonical = _UNIT_NORMALIZATION.get(unit.lower())
         if canonical is None:
-            raise CorruptScheduleError(f"unparseable predecessor token: {cleaned!r}")
+            raise _unread_link(cleaned, successor_unique_id)
         unit = canonical
     if num is None:
         lag_minutes = 0

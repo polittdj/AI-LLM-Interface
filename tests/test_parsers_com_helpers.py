@@ -17,14 +17,19 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from app.models.enums import ConstraintType, RelationType, ResourceType
+from app.parsers import _com_helpers
 from app.parsers._com_helpers import (
     cast_minutes,
     coerce_datetime_to_utc,
+    failure_code,
     map_constraint_type,
     map_relation_type,
     map_resource_type,
     safe_get,
+    when_free,
 )
+from app.parsers.exceptions import ProjectBusyError
+from tests.fixtures import FakeComError
 
 
 class TestCoerceDatetimeToUtc:
@@ -221,3 +226,63 @@ class TestMapResourceTypeEdgeCases:
     def test_unparseable_defaults_to_work(self) -> None:
         assert map_resource_type("garbage") is ResourceType.WORK
         assert map_resource_type(object()) is ResourceType.WORK
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (
+            FakeComError(
+                -2147352567,
+                "Exception occurred.",
+                (0, "Project", r"Cannot open 'C:\Users\jdoe\x.mpp'.", None, 0, -2146827284),
+            ),
+            "FakeComError 0x80020009 0x800A03EC",
+        ),
+        (
+            FakeComError(-2147352567, "Exception occurred.", (1100, "", "x.mpp", None, 0, 0)),
+            "FakeComError 0x80020009 1100",
+        ),
+        (FakeComError(-2147418111, "Call was rejected by callee."), "FakeComError 0x80010001"),
+        (PermissionError(13, "denied", r"C:\Users\jdoe\x.mpp"), "PermissionError 13"),
+        (TypeError("FileOpen() got an unexpected keyword"), "TypeError"),
+    ],
+)
+def test_a_failure_code_is_a_class_and_numbers(error: Exception, expected: str) -> None:
+    assert failure_code(error) == expected
+
+
+class _BusyFor:
+    """Refuses ``times`` reads of ``Finish`` with ``code``, then answers."""
+
+    def __init__(self, times: int, code: int = -2147418111) -> None:
+        self.times, self.code, self.asked = times, code, 0
+
+    @property
+    def Finish(self) -> str:
+        self.asked += 1
+        if self.asked <= self.times:
+            raise FakeComError(self.code, "refused")
+        return "2027-01-08"
+
+
+def test_busy_is_waited_out_and_not_taken_for_a_blank(monkeypatch) -> None:
+    monkeypatch.setattr(_com_helpers, "_BUSY_PAUSE_SECONDS", 0)
+    assert safe_get(_BusyFor(3), "Finish") == "2027-01-08"
+    assert safe_get(_BusyFor(3, code=-2147417846), "Finish") == "2027-01-08"
+
+
+def test_any_other_refusal_is_final_at_once() -> None:
+    gone = _BusyFor(3, code=-2147023174)
+    assert safe_get(gone, "Finish", "blank") == "blank"
+    assert gone.asked == 1
+
+
+def test_busy_is_not_waited_for_without_end(monkeypatch) -> None:
+    monkeypatch.setattr(_com_helpers, "BUSY_SECONDS", 0)
+    always = _BusyFor(10**9)
+    with pytest.raises(ProjectBusyError, match="stayed busy"):
+        when_free(lambda: always.Finish)
+    with pytest.raises(ProjectBusyError):
+        safe_get(always, "Finish", "a blank")
+    assert always.asked == 2

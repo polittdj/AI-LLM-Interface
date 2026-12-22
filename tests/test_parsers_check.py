@@ -1,0 +1,290 @@
+"""``python -m app.parsers.check``, with Microsoft Project substituted.
+
+Its output is pasted from a machine nobody here can reach, so two things
+matter: it says which way of opening failed, and it names nothing.
+"""
+
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+
+from app.config import Config
+from app.documents import scratch
+from app.parsers import check, com_parser
+from app.parsers.com_parser import OPEN_OPTIONS
+from app.parsers.msproject_session import run_exclusively
+from tests.fixtures import FakeComError, FakeMSProjectApp, FakeProject, FakeTask
+
+FEWEST = {"ReadOnly": True, "openPool": 4}
+
+
+class _App(FakeMSProjectApp):
+    """Refuses any call in which one of ``refuses`` arrives."""
+
+    Version = "16.0"
+    Build = "16.0.1"
+
+    def __init__(self, *refuses: str, task: str = "Mobilise") -> None:
+        tasks = [FakeTask(unique_id=uid, task_id=uid, name=task) for uid in (1, 2)]
+        tasks[1].Predecessors = r"1,C:\Other Folder\Pool.mpp\12"
+        project = FakeProject(tasks=tasks)
+        project.Tasks = type("Tasks", (), {"Count": 2, "Item": lambda _s, i: tasks[i - 1]})()
+        super().__init__(project)
+        self._refuses = set(refuses)
+        self.contents: list[bytes] = []
+
+    def FileOpenEx(self, path: str, /, *args: object) -> bool:
+        self.contents.append(pathlib.Path(path).read_bytes())
+        self._project.FullName = path
+        super().FileOpenEx(path, *args)
+        if self._refuses & self.opened[-1][1].keys():
+            self.ActiveProject = None
+            said = rf"Cannot open '{path}' with C:\Other Folder\Pool.mpp"
+            raise FakeComError(
+                -2147352567, "Exception occurred.", (0, "Project", said, None, 0, -2146827284)
+            )
+        return True
+
+
+@pytest.fixture()
+def file(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.Path:
+    monkeypatch.setattr(Config, "UPLOAD_ROOT", tmp_path / "uploads")
+    monkeypatch.setitem(run_exclusively.__kwdefaults__, "list_pids", frozenset)
+    path = tmp_path / "Secret Folder" / "Classified widget.mpp"
+    path.parent.mkdir()
+    path.write_bytes(b"schedule")
+    return path
+
+
+def _run(app: FakeMSProjectApp, path: object, monkeypatch: pytest.MonkeyPatch) -> int:
+    monkeypatch.setattr(com_parser, "_default_dispatch", lambda _prog_id: app)
+    return check.main([str(path)])
+
+
+def _attempts(app: FakeMSProjectApp) -> list[tuple[bool, dict[str, object]]]:
+    """(was it the copy, with which options) for every open Project was asked for."""
+    return [("uploads" in pathlib.Path(path).parts, options) for path, options in app.opened]
+
+
+def _nothing_left(tmp_path: pathlib.Path) -> bool:
+    uploads = tmp_path / "uploads"
+    return not uploads.exists() or list(uploads.iterdir()) == []
+
+
+def _names_nothing(shown: str) -> bool:
+    return not [
+        name
+        for name in ("Classified", "widget", "Secret", "Other Folder", "Pool", "uploads", "Mob")
+        if name in shown
+    ]
+
+
+def test_a_file_that_opens_is_read_and_counted(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    assert _run(app, f'"{file}"', monkeypatch) == 0
+    shown = capsys.readouterr()
+    assert "file of 8 bytes" in shown.out
+    assert "OPENED, 2 rows, by Microsoft Project 16.0 build 16.0.1" in shown.out
+    assert "2 tasks, 1 links, 0 resources, 0 inactive" in shown.out
+    assert "1 tasks with a link left out" in shown.out
+    # Once to open it, once to read it, both on a copy with the reader's options.
+    assert _attempts(app) == [(True, OPEN_OPTIONS)] * 2
+    assert app.contents == [b"schedule"] * 2
+    assert not [path for path, _ in app.opened if "widget" in path]
+    assert app.call_log.count("FileClose:Save=0") == app.call_log.count("Quit:SaveChanges=0") == 2
+    assert _names_nothing(shown.out + shown.err)
+    assert _nothing_left(tmp_path)
+
+
+def test_the_whole_read_is_given_longer_than_the_tool_allows(
+    file: pathlib.Path, monkeypatch
+) -> None:
+    """How long a large file takes is one of the things it is run to learn."""
+    limits: list[float] = []
+    real = com_parser.run_exclusively
+
+    def noted(work: object, dispatch: object, *, timeout: float) -> object:
+        limits.append(timeout)
+        return real(work, dispatch, timeout=timeout)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(com_parser, "run_exclusively", noted)
+    assert _run(_App(), file, monkeypatch) == 0
+    com_parser.parse_mpp(file, strict_links=False)
+    assert limits == [check._WHOLE_READ_SECONDS, check.PARSE_TIMEOUT_SECONDS]
+
+
+def test_a_refusal_is_tried_two_more_ways_and_not_read(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App("DoNotLoadFromEnterprise")
+    assert _run(app, file, monkeypatch) == 1
+    shown = capsys.readouterr()
+    lines = [line.split(" (")[0][:60] for line in shown.out.splitlines() if line[:2] == "- "]
+    assert [line.split(": ")[1].split(",")[0] for line in lines] == [
+        "NOT OPENED",
+        "NOT OPENED",
+        "OPENED",
+    ]
+    assert "(FakeComError 0x80020009 0x800A03EC)" in shown.out
+    assert _attempts(app) == [(True, OPEN_OPTIONS), (False, OPEN_OPTIONS), (True, FEWEST)]
+    assert "set:Visible=True" not in app.call_log[3:], "one way worked, so nothing is left to ask"
+    assert _names_nothing(shown.out + shown.err)
+    assert _nothing_left(tmp_path)
+
+
+def test_every_attempt_says_not_to_ask_about_the_resource_pool(
+    file: pathlib.Path, monkeypatch
+) -> None:
+    """Otherwise the question is asked where nobody can answer it."""
+    app = _App("ReadOnly")
+    _run(app, file, monkeypatch)
+    assert len(app.opened) == 4
+    assert {options.get("openPool") for _, options in app.opened} == {4}
+
+
+def test_when_nothing_works_project_is_shown_so_that_it_can_say_why(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App("ReadOnly")
+    assert _run(app, file, monkeypatch) == 1
+    # The first three are the state a new Project is in.
+    settings = [entry for entry in app.call_log if entry.startswith("set:")][3:]
+    assert settings[-3:] == [
+        "set:Visible=True",
+        "set:DisplayAlerts=True",
+        "set:AutomationSecurity=3",
+    ], "macros stay off while the window is on"
+    assert settings.count("set:Visible=True") == 1
+    out = capsys.readouterr().out
+    assert "cover any file, folder or person's name" in out
+    assert out.index("cover any") < out.index("- a copy, with Project showing: NOT OPENED")
+
+
+def test_a_wait_that_runs_out_does_not_stop_the_other_attempts(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    limits: list[float] = []
+
+    def runs_out(_work: object, _dispatch: object, *, timeout: float) -> str:
+        limits.append(timeout)
+        raise check.ProjectTimeoutError("It did not finish.")
+
+    monkeypatch.setattr(check, "run_exclusively", runs_out)
+    assert _run(_App(), file, monkeypatch) == 1
+    assert capsys.readouterr().out.count("NOT OPENED, It did not finish.") == 4
+    assert limits[-1] > max(limits[:-1]), "a person needs longer than Project does"
+
+
+def test_project_being_open_stops_it_at_once_in_plain_words(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setitem(run_exclusively.__kwdefaults__, "list_pids", lambda: frozenset({7}))
+    app = _App()
+    assert _run(app, file, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert out.count("Microsoft Project is open on this computer") == 1
+    assert app.opened == []
+    assert _nothing_left(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        com_parser.CorruptScheduleError("Classified widget", reason="UID 1 holds a value"),
+        PermissionError(13, "denied", "Secret Folder"),
+        KeyboardInterrupt(),
+    ],
+)
+def test_a_read_that_fails_after_the_file_opened_names_nothing(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, capsys, failure: BaseException
+) -> None:
+    def fails(*_args: object, **_kwargs: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(check, "parse_mpp", fails)
+    assert _run(_App(), file, monkeypatch) == 1
+    shown = capsys.readouterr()
+    last = shown.out.splitlines()[-1]
+    assert last in (
+        "STOPPED (CorruptScheduleError): UID 1 holds a value",
+        "FAILED (PermissionError 13).",
+        "Stopped.",
+    )
+    assert _names_nothing(shown.out + shown.err)
+    assert _nothing_left(tmp_path)
+
+
+def test_the_path_is_asked_for_without_being_shown(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    """It would be the first line of what the operator pastes."""
+    monkeypatch.setattr(com_parser, "_default_dispatch", lambda _prog_id: _App())
+    asked: list[str] = []
+
+    def unseen(prompt: str) -> str:
+        asked.append(prompt)
+        return f'"{file}"'
+
+    monkeypatch.setattr(check.getpass, "getpass", unseen)
+    assert check.main([]) == 0
+    assert "Nothing appears when you drop it" in asked[0]
+    assert _names_nothing(capsys.readouterr().out)
+
+
+def test_a_copy_project_still_holds_is_deleted_once_project_is_closed(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, capsys
+) -> None:
+    """The process that remembers to retry ends seconds later."""
+    held = {"by Project": True}
+    real_unlink = pathlib.Path.unlink
+
+    def unlink(self: pathlib.Path, missing_ok: bool = False) -> None:
+        if held["by Project"]:
+            raise PermissionError(32, "in use")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(scratch, "_PAUSE_SECONDS", 0)
+    monkeypatch.setattr(pathlib.Path, "unlink", unlink)
+    monkeypatch.setattr("builtins.input", lambda _prompt: held.update({"by Project": False}))
+    assert _run(_App(), file, monkeypatch) == 0
+    assert _nothing_left(tmp_path)
+
+    def gives_up(_prompt: str) -> str:
+        raise KeyboardInterrupt
+
+    for answer in (lambda _prompt: None, gives_up):
+        held["by Project"] = True
+        monkeypatch.setattr("builtins.input", answer)
+        _run(_App(), file, monkeypatch)
+        assert "A copy of the schedule could not be deleted" in capsys.readouterr().out
+
+    def interrupted(_path: object) -> bool:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as while_deleting:
+        while_deleting.setattr(check, "discard", interrupted)
+        _run(_App(), file, monkeypatch)
+    assert "in the asas_uploads folder of your %TEMP% folder." in capsys.readouterr().out
+    monkeypatch.setenv("UPLOAD_ROOT", str(tmp_path / "Secret Folder"))
+    held["by Project"] = True
+    _run(_App(), file, monkeypatch)
+    out = capsys.readouterr().out
+    assert "it is in the folder that UPLOAD_ROOT names." in out
+    assert _names_nothing(out)
+    held["by Project"] = False
+    scratch.retry_left_behind()
+
+
+@pytest.mark.parametrize("name", ["absent.mpp", "Secret Folder", "plan.xml", ""])
+def test_something_that_is_not_a_schedule_starts_nothing(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, name: str
+) -> None:
+    (tmp_path / "plan.xml").write_bytes(b"<Project/>")
+    app = _App()
+    assert _run(app, tmp_path / name, monkeypatch) == 1
+    assert app.opened == []
+    assert _nothing_left(tmp_path)

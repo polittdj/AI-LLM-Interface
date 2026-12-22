@@ -15,6 +15,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from app.parsers.com_parser import OPEN_ORDER
+
 
 class _ComObject:
     """A bag of COM-style attributes.
@@ -209,11 +211,28 @@ class FakeProject(_ComObject):
         )
 
 
+class FakeComError(Exception):
+    """The shape of ``pywintypes.com_error``: four items, readable by name.
+
+    ``excepinfo`` is (number, source, description, help file, help
+    context, scode). Only the two numbers are safe to show.
+    """
+
+    def __init__(
+        self, hresult: int, strerror: str, excepinfo: tuple[object, ...] | None = None
+    ) -> None:
+        super().__init__(hresult, strerror, excepinfo, None)
+        self.hresult = hresult
+        self.strerror = strerror
+        self.excepinfo = excepinfo
+        self.argerror = None
+
+
 class FakeMSProjectApp:
     """Stand-in for the ``MSProject.Application`` COM object.
 
     Records call order so tests can assert that ``Visible = False``
-    and ``DisplayAlerts = False`` were set **before** ``FileOpen``
+    and ``DisplayAlerts = False`` were set **before** ``FileOpenEx``
     (parser gotcha P-equiv-2 / skill §3.2 Gotcha 2).
     """
 
@@ -227,6 +246,7 @@ class FakeMSProjectApp:
         self._project = project or FakeProject()
         self._file_open_should_raise = file_open_should_raise
         self.call_log: list[str] = []
+        self.opened: list[tuple[str, dict[str, object]]] = []
         self.Visible: bool = True
         self.DisplayAlerts: bool = True
         self.AutomationSecurity: int = 2
@@ -244,27 +264,25 @@ class FakeMSProjectApp:
             return
         super().__setattr__(name, value)
 
-    def FileOpen(
-        self,
-        path: str,
-        ReadOnly: bool = False,
-        NoAuto: bool = False,
-        openPool: int = 0,
-        IgnoreReadOnlyRecommended: bool = False,
-    ) -> bool:
-        self.call_log.append(
-            f"FileOpen:{path}:ReadOnly={ReadOnly}:NoAuto={NoAuto}:openPool={openPool}"
-        )
+    # No method here takes a named argument, because an object wrapped while
+    # Project was starting takes none (``com_parser.open_arguments``). A fake
+    # that did accept them hid that until the first workstation run.
+
+    def FileOpenEx(self, path: str, /, *args: object) -> bool:
+        given = zip(OPEN_ORDER, args, strict=False)
+        self.opened.append((path, {name: value for name, value in given if value is not None}))
+        self.call_log.append(f"FileOpenEx:{path}")
         if self._file_open_should_raise is not None:
             raise self._file_open_should_raise
         self.ActiveProject = self._project
         return True
 
-    def FileClose(self, Save: int = 0) -> None:
+    def FileClose(self, Save: int = 2, /) -> None:
         self.call_log.append(f"FileClose:Save={Save}")
         self._closed = True
+        self.ActiveProject = None
 
-    def Quit(self, SaveChanges: int = 2) -> None:
+    def Quit(self, SaveChanges: int = 2, /) -> None:
         self.call_log.append(f"Quit:SaveChanges={SaveChanges}")
         self._quit = True
 
@@ -315,6 +333,7 @@ def make_minimal_project(
 __all__ = [
     "FakeAssignment",
     "FakeCalendar",
+    "FakeComError",
     "FakeMSProjectApp",
     "FakeProject",
     "FakeResource",

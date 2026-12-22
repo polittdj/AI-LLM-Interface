@@ -471,3 +471,23 @@ class TestDecimalComma:
         )
         assert found == []
         assert unread == ["7FS+12.5%"]
+
+
+@pytest.mark.parametrize(
+    ("token", "kind"),
+    [
+        (r"C:\plans\Secret master.mpp\12", "a task in another project's file"),
+        (r"<>\Secret master\12FS+1 day", "a task in another project's file"),
+        ("7XX", "something this tool could not make out"),
+        ("1FS+2 fortnights", "something this tool could not make out"),
+        ("99", "a predecessor that is not in the task list"),
+    ],
+)
+def test_the_reason_says_which_link_and_never_quotes_it(token: str, kind: str) -> None:
+    with pytest.raises(CorruptScheduleError) as exc:
+        parse_predecessor_string(
+            token, successor_unique_id=205, id_map={1: 101, 7: 107}, units=CalendarUnits()
+        )
+    assert exc.value.reason.startswith("UID 205 has a predecessor")
+    assert kind in exc.value.reason
+    assert "Secret" not in exc.value.reason

@@ -35,7 +35,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, TypeVar
 
 from app.parsers._com_helpers import safe_get
@@ -59,8 +59,20 @@ file of a multi-file drop finds Project running and is refused with a
 message blaming a window the analyst never opened.
 """
 
+ANSWER_SECONDS = 60.0
+"""How long Project may take to answer its first question.
+
+Windows hands its object over while it is still starting, and until it has
+started it refuses every call.
+"""
+
 _POLL_SECONDS = 0.25
-_OWNERSHIP_ATTEMPTS = 20
+
+# The files of one drop are read back to back, some of them twice. After one
+# minute without an answer the rest are refused at once, for a time too short
+# to meet somebody who has gone and dealt with Project as the message asks.
+_SILENT_SECONDS = 10.0
+_silent_until = 0.0
 _LOCK = threading.Lock()
 
 # A read that outlived its deadline and has not come back. COM calls
@@ -90,6 +102,11 @@ _TIMED_OUT = (
     "pool. If Project is showing a question, cancel it. Then open the file "
     "in Microsoft Project yourself, save a copy that opens without any "
     "question, close Project, and add that copy."
+)
+_NO_ANSWER = (
+    "This tool started Microsoft Project and got no answer from it, so the "
+    "file was not read. Open Microsoft Project yourself, deal with anything "
+    "it asks, close it, and add the file again."
 )
 _STRANDED = (
     "An earlier schedule is still stuck in Microsoft Project. If Project is "
@@ -150,6 +167,29 @@ def end_project_process(pid: int) -> None:
         return
 
 
+def started_by_automation(pid: int) -> bool:
+    """Was this process started for a program and not by a person?
+
+    Windows appends ``-Embedding`` to the command line when it does so
+    (https://learn.microsoft.com/windows/win32/com/localserver32). False
+    when unsure: the caller would end the process.
+    """
+    if sys.platform != "win32":
+        return False
+    asked = f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"
+    try:
+        answer = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", asked],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    line = answer.stdout.decode("utf-8", errors="replace")
+    return line.strip().casefold().endswith(" -embedding")
+
+
 def shows_a_window(pid: int) -> bool:
     """Has this process a window a person can see? True when unsure.
 
@@ -180,18 +220,23 @@ def shows_a_window(pid: int) -> bool:
         return True
 
 
-def _run_by_us(app: Any) -> bool:
-    """Does Project say outright that no person started this instance?
+def _run_by_us(app: Any, given_up: threading.Event) -> bool | None:
+    """Does Project say that no person started this instance?
 
-    A Project that is still starting rejects calls, so an unreadable
-    answer is asked for again. One that stays unreadable is not a no.
+    None when it never answered, or when nobody is waiting any more. That
+    is not a no.
     """
-    for _ in range(_OWNERSHIP_ATTEMPTS):
-        answer = safe_get(app, "UserControl")
+    deadline = time.monotonic() + ANSWER_SECONDS
+    while True:
+        try:
+            answer = safe_get(app, "UserControl")
+        except ProjectBusyError:
+            return None
         if isinstance(answer, (bool, int)):
             return not answer
+        if given_up.is_set() or time.monotonic() >= deadline:
+            return None
         time.sleep(_POLL_SECONDS)
-    return False
 
 
 def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
@@ -203,6 +248,7 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
     list_pids: Callable[[], frozenset[int]] = running_project_pids,
     end_process: Callable[[int], None] = end_project_process,
     in_view: Callable[[int], bool] = shows_a_window,
+    by_automation: Callable[[int], bool] = started_by_automation,
 ) -> T:
     """Run ``work`` with sole use of a Project instance it starts itself.
 
@@ -214,33 +260,54 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
     if not _LOCK.acquire(timeout=timeout):
         raise ProjectBusyError(_QUEUED_TOO_LONG)
     started: set[int] = set()
+    asked = threading.Event()
     given_up = threading.Event()
     try:
         if _stranded is not None and _stranded.is_alive():
             raise ProjectBusyError(_STRANDED)
         _stranded = None
+        if time.monotonic() < _silent_until:
+            raise ProjectBusyError(_NO_ANSWER)
         if list_pids():
             raise ProjectBusyError(_ALREADY_OPEN)
 
+        def only_process() -> frozenset[int]:
+            try:
+                now = list_pids()
+            except ProjectBusyError:
+                return frozenset()
+            # Two processes means one of them is not ours, and there is no
+            # telling which. Then none may be ended.
+            return now if len(now) == 1 else frozenset()
+
+        def end_unseen(pids: Iterable[int]) -> None:
+            for pid in pids:
+                if not in_view(pid):
+                    end_process(pid)
+
+        def end_unanswering() -> None:
+            # Project never said whose it is, so Windows is asked. The
+            # analyst may have started it a moment before this read did.
+            end_unseen(pid for pid in only_process() if by_automation(pid))
+
         def owned_dispatch(prog_id: str) -> Any:
+            asked.set()
             app = dispatch(prog_id)
-            if not _run_by_us(app):
-                # Opened by the analyst between the check and here, or
-                # impossible to tell from one that was.
+            ours = _run_by_us(app, given_up)
+            if ours is None:
+                global _silent_until
+                _silent_until = time.monotonic() + _SILENT_SECONDS
+                end_unanswering()
+                raise ProjectBusyError(_NO_ANSWER)
+            if not ours:
+                # Opened by the analyst between the check and here.
                 raise ProjectBusyError(_ALREADY_OPEN)
             if given_up.is_set():
                 # Project took longer to start than the whole deadline.
                 # The caller has gone, and another read may have begun.
-                app.Quit(SaveChanges=0)
+                app.Quit(0)  # pjDoNotSave
                 raise ProjectTimeoutError(_TIMED_OUT)
-            try:
-                now = list_pids()
-            except ProjectBusyError:
-                now = frozenset()
-            # Two processes means one of them is not ours, and there is no
-            # telling which. Then none may be ended.
-            if len(now) == 1:
-                started.update(now)
+            started.update(only_process())
             return app
 
         outcome: list[tuple[T | None, BaseException | None]] = []
@@ -253,15 +320,25 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
 
         worker = threading.Thread(target=target, name="msproject-read", daemon=True)
         worker.start()
-        worker.join(timeout)
-        if worker.is_alive():
-            given_up.set()
-            for pid in started:
-                if not in_view(pid):
-                    end_process(pid)
-            worker.join(exit_wait)
+        deadline = time.monotonic() + timeout
+        try:
+            # In short waits, because Windows does not let Ctrl+C into a
+            # long one.
+            while worker.is_alive() and time.monotonic() < deadline:
+                worker.join(_POLL_SECONDS)
+        finally:
             if worker.is_alive():
-                _stranded = worker
+                given_up.set()
+                if started:
+                    end_unseen(started)
+                elif asked.is_set():
+                    # Still starting. Left hidden, it would have every
+                    # later read refused.
+                    end_unanswering()
+                worker.join(exit_wait)
+                if worker.is_alive():
+                    _stranded = worker
+        if given_up.is_set():
             raise ProjectTimeoutError(_TIMED_OUT)
 
         _wait_for_exit(started, exit_wait, list_pids)
@@ -293,6 +370,7 @@ def _wait_for_exit(
 
 
 __all__ = [
+    "ANSWER_SECONDS",
     "EXIT_WAIT_SECONDS",
     "PARSE_TIMEOUT_SECONDS",
     "PROJECT_IMAGE_NAME",
@@ -300,4 +378,5 @@ __all__ = [
     "run_exclusively",
     "running_project_pids",
     "shows_a_window",
+    "started_by_automation",
 ]

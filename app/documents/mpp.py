@@ -17,8 +17,9 @@ so it refuses. This path shows the schedule, so one link to another
 project's file must not cost the analyst the other four thousand tasks;
 what was left out is listed at the top of the text.
 
-Failure messages are fixed sentences chosen by exception class. Parser
-exceptions carry the scratch path, with the Windows user name in it, and
+Failure messages are fixed sentences chosen by exception class, with the
+parser's own ``reason`` in them. A parser exception's message is never
+shown: it carries the scratch path, with the Windows user name in it, and
 fragments of file content.
 """
 
@@ -128,22 +129,32 @@ class MppExtractor(DocumentExtractor):
             raise ExtractorUnavailableError(
                 f"{name} was not read. A .mpp file can only be read where "
                 f"Microsoft Project is installed, and this tool could not "
-                f"start it on this computer. If you can open the file in "
-                f"Microsoft Project elsewhere, use File > Save As > XML Format "
-                f"and add the .xml file instead."
+                f"start it on this computer{_because(exc)}. If you can open the "
+                f"file in Microsoft Project elsewhere, use File > Save As > XML "
+                f"Format and add the .xml file instead."
             ) from exc
         except MPOpenError as exc:
             raise MalformedDocumentError(
-                f"{name} was not read. Microsoft Project would not open it. "
-                f"It may be damaged, protected by a password, or saved by a "
-                f"newer version than the one installed here."
+                f"{name} was not read. Microsoft Project would not open it"
+                f"{_because(exc)}. If you can open the file in Microsoft "
+                f"Project yourself, use File > Save As > XML Format and add "
+                f"the .xml file instead."
             ) from exc
         except Exception as exc:  # noqa: BLE001 — COM raises its own types
             raise MalformedDocumentError(
                 f"{name} was not read. Microsoft Project opened it, but its "
-                f"contents could not be read completely "
-                f"({type(exc).__name__}), so nothing from it is shown."
+                f"contents could not be read completely"
+                f"{_because(exc)} ({type(exc).__name__}), so nothing from it "
+                f"is shown."
             ) from exc
+
+
+def _because(exc: Exception) -> str:
+    """``exc``'s own account of the step that failed, if it has one."""
+    from app.parsers.exceptions import reason_of
+
+    reason = reason_of(exc)
+    return f": {reason}" if reason else ""
 
 
 def _require_ole_container(path: Path) -> None:

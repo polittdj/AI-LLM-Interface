@@ -473,8 +473,11 @@ _PATH_IN_ERROR = r"C:\Users\analyst\AppData\Local\Temp\secret-program.mpp"
     ("error", "said"),
     [
         (COMUnavailableError(_PATH_IN_ERROR), "could not start it on this computer"),
-        (MPOpenError(_PATH_IN_ERROR), "Microsoft Project would not open it"),
-        (CorruptScheduleError(_PATH_IN_ERROR), "CorruptScheduleError"),
+        (MPOpenError(_PATH_IN_ERROR), "Microsoft Project would not open it."),
+        (MPOpenError(_PATH_IN_ERROR, reason="step 2"), "would not open it: step 2."),
+        (COMUnavailableError(_PATH_IN_ERROR, reason="step 1"), "on this computer: step 1."),
+        (CorruptScheduleError(_PATH_IN_ERROR), "analysed (CorruptScheduleError)"),
+        (CorruptScheduleError(_PATH_IN_ERROR, reason="step 3"), "step 3 (CorruptScheduleError)"),
         (CircularDependencyError({1, 2}), "CircularDependencyError"),
     ],
 )
