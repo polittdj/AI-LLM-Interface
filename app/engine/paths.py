@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from app.engine.network import scheduling_network
 from app.engine.relations import link_driving_slack_minutes
 from app.engine.result import CPMResult
 from app.engine.topology import topological_order
@@ -78,6 +79,7 @@ def critical_path_chains(
     if not critical:
         return []
 
+    schedule = scheduling_network(schedule)
     succs = _succs(schedule.relations)
     preds = _preds(schedule.relations)
     topo = topological_order(schedule.tasks, schedule.relations).order
@@ -145,10 +147,13 @@ def driving_slack_to_focus(
     Returns:
         Mapping ``{unique_id: driving_slack_minutes}``.
     """
+    schedule = scheduling_network(schedule)
     cal = _schedule_calendar(schedule)
     succs = _succs(schedule.relations)
     tasks_in_result = {
-        uid for uid, r in cpm_result.tasks.items() if not r.skipped_due_to_cycle
+        uid
+        for uid, r in cpm_result.tasks.items()
+        if not (r.skipped_due_to_cycle or r.skipped_inactive)
     }
     if focus_uid not in tasks_in_result:
         return {}

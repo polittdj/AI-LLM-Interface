@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: f6a460f
-git rev-list --count origin/main          # expect: 166
+git rev-parse origin/main                 # expect: eb6a6a6
+git rev-list --count origin/main          # expect: 167
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -29,6 +29,7 @@ ls app/reconcile/                         # expect: engine, model, products, tot
 ls app/documents/xlsx_cache.py            # expect: present; absent means the cached-blank commit has not merged
 ls tests/test_xlsx_unreliable_zero.py     # expect: present; absent means the stored-zero commit has not merged
 ls app/documents/mpp.py                   # expect: present; absent means the native-.mpp commits have not merged
+ls app/engine/network.py                  # expect: present; absent means the inactive-task commit has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -4362,6 +4363,7 @@ which custom field carries them. `Task.is_active` is now recorded, and
 one-day project with an inactive hundred-day successor gets a finish
 months late and a critical path through work that is out of the plan. The
 chat text leaves them out, so the two surfaces disagree on such a file.
+(**Inactive tasks fixed 2026-12-22, `§8.1al`.**)
 A task's own calendar hours are still not read; the text says so for each
 task that has one. `Schedule.reader_notes`, which lists what the reader
 could not read, is printed in chat and **not on the dashboard**.
@@ -4498,3 +4500,41 @@ picks up the reader next: a check listing tasks that finish later than
 their baseline or after their deadline, early and late dates on each
 task, and each finding written with the task's name and not its UID
 alone. None was asked for.
+
+### 8.1al Session of 2026-12-22 — inactive tasks, and a fix that everyone had prescribed wrong
+
+Branch `claude/busy-mendel-fnykc0` (harness-designated), from
+`main @ eb6a6a6`, no other pull request open.
+
+**The prescription was "filter inactive tasks and their links".** Codex
+said it on #125 and `§8.1aj` repeated it. Microsoft's own documentation
+supports it. Users of Project 2013 and later report something else: the
+successor still follows the inactive task's predecessor. Following the
+prescription would have moved `A -> B (inactive) -> C` from a finish far
+too late to one too early. The evidence, its quality and what is still
+unproven are in `BUILD-PLAN.md §2.32`. **A prescribed remedy is a claim**
+(`§3` of the kickoff), including one written here.
+
+- `app/engine/network.py` decides it once. Two views, because there are
+  two questions: `active_plan` for what the metrics count,
+  `scheduling_network` for what sets dates.
+- The link algebra is checked against the engine's own arithmetic: every
+  pair of link types, and 400 random networks, must match the same file
+  with each inactive task turned into real work of no duration.
+- Each of the fourteen metrics is checked twice: an inactive bad task
+  changes nothing, and **the same task made active does**. Without the
+  second the first passes on a metric that ignores the task anyway.
+- Forty-four mutants red, and one that changes nothing green. The first
+  round had two survivors, both in the notes, both now covered.
+- `def f[K]()` was written here and caught before it ran. It is a syntax
+  error on the Python 3.11 the launcher accepts, `§8.1aj`'s own trap.
+
+**The reader question is settled** (`AUDIT §2.3` question 3): Microsoft
+Project, by a choice the operator left to the session, `§2.32` item 7.
+
+Suite: `2779 passed` on `main`, **`2849 passed`** here, `ruff` clean.
+It splits cleanly into four processes, browser files in their own, and
+then takes 30 seconds instead of 60.
+
+**Not verified:** nothing was compared with Microsoft Project, and the
+version on the workstation is not recorded.

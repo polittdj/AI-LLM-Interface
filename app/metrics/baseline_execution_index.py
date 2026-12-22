@@ -60,6 +60,7 @@ baseline tasks.
 
 from __future__ import annotations
 
+from app.engine.network import active_plan
 from app.metrics.base import (
     BaseMetric,
     MetricResult,
@@ -69,6 +70,7 @@ from app.metrics.base import (
 )
 from app.metrics.baseline import (
     has_baseline_coverage,
+    inactive_baseline_due_note,
     tasks_with_baseline_finish_by,
 )
 from app.metrics.options import MetricOptions
@@ -144,6 +146,9 @@ def run_bei(
             ),
         )
 
+    left_out = inactive_baseline_due_note(schedule, schedule.status_date)
+    schedule = active_plan(schedule)
+
     if not has_baseline_coverage(schedule):
         return MetricResult(
             metric_id=_METRIC_ID,
@@ -179,7 +184,8 @@ def run_bei(
             notes=(
                 "no baseline-due tasks in window — BEI undefined "
                 "(zero denominator)"
-            ),
+            )
+            + left_out,
         )
 
     status_date = schedule.status_date
@@ -226,7 +232,8 @@ def run_bei(
             f"BEI = completed-by-status ({numerator}) / "
             f"baseline-due ({denominator}) = {bei:.4f}; "
             f"rolling-wave and LOE tasks exempt from numerator"
-        ),
+        )
+        + left_out,
     )
 
 

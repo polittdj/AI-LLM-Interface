@@ -98,6 +98,9 @@ _VALUE_FIELDS: tuple[str, ...] = (
     "free_slack_minutes",
     "duration_minutes",
     "constraint_type",
+    # Taking a task out of the plan moves the finish like deleting it does,
+    # and the UniqueID is still in both files, so nothing else reports it.
+    "is_active",
 )
 
 

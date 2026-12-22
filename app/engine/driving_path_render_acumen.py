@@ -47,7 +47,9 @@ def render_acumen_table(result: DrivingPathResult) -> list[dict[str, Any]]:
           incoming driving edges on this node.
         * ``driving_predecessors``: list of
           ``{predecessor_uid, predecessor_name, relation_type,
-          lag_days, relationship_slack_days}`` dicts.
+          lag_days, relationship_slack_days, through_inactive_uids}``
+          dicts. A non-empty ``through_inactive_uids`` means the file
+          has no such link.
         * ``non_driving_predecessor_count``: number of positive-
           slack predecessor edges terminating on this node.
         * ``constraint_driven_predecessor_count``: number of
@@ -58,7 +60,8 @@ def render_acumen_table(result: DrivingPathResult) -> list[dict[str, Any]]:
           ``{predecessor_uid, predecessor_name, relation_type,
           lag_days, slack_days, predecessor_constraint_type (enum
           NAME string), predecessor_constraint_date (datetime |
-          None), rationale}`` dicts per BUILD-PLAN §2.20.
+          None), rationale, through_inactive_uids}`` dicts per
+          BUILD-PLAN §2.20.
     """
     # Index incoming edges, non-driving predecessors, and constraint-
     # driven predecessors by successor UID so we can assemble each row
@@ -74,6 +77,7 @@ def render_acumen_table(result: DrivingPathResult) -> list[dict[str, Any]]:
                 "relation_type": edge.relation_type,
                 "lag_days": edge.lag_days,
                 "relationship_slack_days": edge.relationship_slack_days,
+                "through_inactive_uids": edge.through_inactive_uids,
             }
         )
 
@@ -97,6 +101,7 @@ def render_acumen_table(result: DrivingPathResult) -> list[dict[str, Any]]:
                 "predecessor_constraint_type": cdp.predecessor_constraint_type.name,
                 "predecessor_constraint_date": cdp.predecessor_constraint_date,
                 "rationale": cdp.rationale,
+                "through_inactive_uids": cdp.through_inactive_uids,
             }
         )
 

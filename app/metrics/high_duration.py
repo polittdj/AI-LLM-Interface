@@ -49,6 +49,7 @@ on top without modifying this module.
 from __future__ import annotations
 
 from app.engine.duration import minutes_to_working_days
+from app.engine.network import active_plan
 from app.metrics.base import (
     BaseMetric,
     MetricResult,
@@ -118,6 +119,7 @@ def run_high_duration(
 ) -> MetricResult:
     """Compute DCMA Metric 8 (High Duration)."""
     opts = options if options is not None else MetricOptions()
+    schedule = active_plan(schedule)
     # Threshold citation: dcma-14-point-assessment §4.8; DECM sheet
     # Metrics, Guideline 6 (High Duration).
     threshold = ThresholdConfig(

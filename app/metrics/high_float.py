@@ -45,6 +45,7 @@ propagation).
 from __future__ import annotations
 
 from app.engine.duration import minutes_to_working_days
+from app.engine.network import active_plan
 from app.engine.result import CPMResult
 from app.metrics.base import (
     BaseMetric,
@@ -116,6 +117,7 @@ def run_high_float(
         raise MissingCPMResultError(_METRIC_ID)
 
     opts = options if options is not None else MetricOptions()
+    schedule = active_plan(schedule)
     # Threshold citation: dcma-14-point-assessment §4.6; DECM sheet
     # Metrics, Guideline 6 (High Float).
     threshold = ThresholdConfig(

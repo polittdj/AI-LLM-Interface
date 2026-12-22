@@ -167,6 +167,12 @@ class DrivingPathEdge(BaseModel):
     ``relationship_slack_days``. Forensic audit trail per
     BUILD-PLAN §2.18."""
 
+    through_inactive_uids: tuple[int, ...] = ()
+    """Inactive tasks this logic passes through, from the predecessor on.
+    Empty for a link written in the file. When it is not empty, **the file
+    has no such link** (:mod:`app.engine.network`), and whatever shows it
+    must say so."""
+
     @model_validator(mode="after")
     def _check_slack_is_zero(self) -> DrivingPathEdge:
         if abs(self.relationship_slack_days) > _ZERO_SLACK_TOLERANCE_DAYS:
@@ -221,6 +227,12 @@ class NonDrivingPredecessor(BaseModel):
     calendar_hours_per_day: float = Field(gt=0)
     """Hours-per-day factor used to compute ``lag_days`` and
     ``slack_days``. Forensic audit trail per BUILD-PLAN §2.18."""
+
+    through_inactive_uids: tuple[int, ...] = ()
+    """Inactive tasks this logic passes through, from the predecessor on.
+    Empty for a link written in the file. When it is not empty, **the file
+    has no such link** (:mod:`app.engine.network`), and whatever shows it
+    must say so."""
 
     @model_validator(mode="after")
     def _check_slack_is_positive(self) -> NonDrivingPredecessor:
@@ -313,6 +325,12 @@ class ConstraintDrivenPredecessor(BaseModel):
     """Human-readable narrative of why this edge landed in the
     constraint-driven bucket. Written by the tracer (Block 2) for
     deposition-grade export in the M13 UI and M12 AI narrative."""
+
+    through_inactive_uids: tuple[int, ...] = ()
+    """Inactive tasks this logic passes through, from the predecessor on.
+    Empty for a link written in the file. When it is not empty, **the file
+    has no such link** (:mod:`app.engine.network`), and whatever shows it
+    must say so."""
 
     @model_validator(mode="after")
     def _check_slack_is_negative(self) -> ConstraintDrivenPredecessor:

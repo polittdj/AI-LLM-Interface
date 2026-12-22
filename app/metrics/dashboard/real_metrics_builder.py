@@ -55,6 +55,7 @@ from app.contracts.dashboard_metrics import (
     MetricCategory,
     MetricSeverity,
 )
+from app.engine.network import inactive_uids
 from app.engine.result import CPMResult
 from app.metrics.base import MetricResult
 from app.metrics.dashboard.real_provider import RealMetricsProvider
@@ -433,7 +434,9 @@ def _build_health(severities: tuple[MetricSeverity, ...]) -> HealthScore:
     return HealthScore(score=score, tier=tier, headline=_HEADLINE_BY_TIER[tier])
 
 
-def _build_summary(severities: tuple[MetricSeverity, ...]) -> str:
+def _build_summary(
+    severities: tuple[MetricSeverity, ...], inactive_count: int
+) -> str:
     """Short, factual one-liner derived from the 14-metric rollup.
 
     Replaced live by the Ollama narrative at ``/ai-analyze``; kept minimal
@@ -451,11 +454,17 @@ def _build_summary(severities: tuple[MetricSeverity, ...]) -> str:
     parts = [f"{n_pass} pass", f"{n_warn} warn", f"{n_fail} fail"]
     if n_error:
         parts.append(f"{n_error} error")
-    return (
+    summary = (
         "DCMA 14-point assessment — "
         + ", ".join(parts)
         + " across 14 metrics; placeholder rollup pending AI narrative."
     )
+    if inactive_count:
+        summary += (
+            f" {inactive_count} inactive task(s) in the file are out of the plan "
+            f"and are counted in none of these figures."
+        )
+    return summary
 
 
 def build_dashboard_metrics(
@@ -502,5 +511,5 @@ def build_dashboard_metrics(
         health=_build_health(severities),
         cards=cards,
         sparklines=(),
-        executive_summary=_build_summary(severities),
+        executive_summary=_build_summary(severities, len(inactive_uids(schedule))),
     )

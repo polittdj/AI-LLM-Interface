@@ -41,6 +41,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from app.engine.network import active_plan
 from app.metrics.base import MetricResult, Severity
 from app.metrics.options import MetricOptions
 from app.models.schedule import Schedule
@@ -301,7 +302,10 @@ def apply_schedule_margin_exclusion(
     # exclusion accounting lines up with Metric 6's own denominator.
     # The overlay does not re-run CPM; see _is_dcma_eligible for the
     # cycle-skip approximation note.
-    eligible = [t for t in schedule.tasks if _is_dcma_eligible(t, opts)]
+    # Metric 6 counts the active plan, so the exclusions must too.
+    eligible = [
+        t for t in active_plan(schedule).tasks if _is_dcma_eligible(t, opts)
+    ]
     margin_in_eligible = [t for t in eligible if t.is_schedule_margin]
 
     # Numerator adjustment — only the schedule-margin tasks the
@@ -562,7 +566,7 @@ def apply_rolling_wave_window_check(
     far_term_cutoff = reference_date + far_term_span
 
     notes: list[OverlayNote] = []
-    for task in schedule.tasks:
+    for task in active_plan(schedule).tasks:
         if not task.is_rolling_wave:
             continue
         forecast = task.start or task.early_start

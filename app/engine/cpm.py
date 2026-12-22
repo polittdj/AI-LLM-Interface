@@ -2,6 +2,8 @@
 
 High-level algorithm:
 
+0. Leave inactive tasks out and carry the logic through them
+   (:mod:`app.engine.network`).
 1. Locate the project calendar by
    :attr:`~app.models.schedule.Schedule.default_calendar_name`.
 2. Topologically order tasks (Kahn on the acyclic subgraph;
@@ -51,6 +53,7 @@ from app.engine.exceptions import (
     ConstraintViolation,
     MissingCalendarError,
 )
+from app.engine.network import inactive_uids, scheduling_network
 from app.engine.options import CPMOptions
 from app.engine.relations import (
     backward_link_bound,
@@ -87,10 +90,14 @@ class CPMEngine:
     # ---- entry point ------------------------------------------------
 
     def compute(self) -> CPMResult:
-        schedule = self._schedule
+        schedule = scheduling_network(self._schedule)
+        skipped = {
+            uid: TaskCPMResult(unique_id=uid, skipped_inactive=True)
+            for uid in sorted(inactive_uids(self._schedule))
+        }
         if not schedule.tasks:
             # E2 — empty schedule is a valid no-op.
-            return CPMResult(tasks={})
+            return CPMResult(tasks=skipped)
 
         cal = _find_calendar(schedule, self._options)
         topo = topological_order(
@@ -147,7 +154,7 @@ class CPMEngine:
         )
 
         return CPMResult(
-            tasks=task_results,
+            tasks=task_results | skipped,
             project_start=project_start,
             project_finish=project_finish,
             cycles_detected=topo.cycle_nodes,
