@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: c4112af
-git rev-list --count origin/main          # expect: 168
+git rev-parse origin/main                 # expect: 0603d84
+git rev-list --count origin/main          # expect: 169
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -4599,3 +4599,46 @@ having Project itself write its XML copy into the session folder, which
 is one call and carries the lot. The parsing skill calls that XML lossy
 and says it has no slack; Microsoft's schema reference lists `TotalSlack`,
 `FreeSlack`, `LateStart` and `LateFinish`. Check it on a real file.
+
+### 8.1an Session of 2026-12-22 (third unit) — a Stop icon that never stopped anything
+
+The operator clicked Stop, then Start, and was told port 5000 was taken.
+Their process list settled why. On Windows a virtual environment's
+`python.exe` starts the installed Python and waits for it, so the process
+holding the port runs from `AppData\Local\Programs\Python`. The stopper
+compared that path with the repository's `.venv`, refused, and its window
+closed before the refusal could be read.
+
+- It now also accepts a process whose **command line** starts with this
+  repository's `.venv` Python and `-m app.main`. Anything else is refused
+  as before.
+- It waits for Enter before closing, whatever it did.
+- The launcher's "port in use" message says to use Stop, not only to pick
+  another port.
+
+**The tests here read the script and could not have caught this.** Both
+versions were run in PowerShell 7.5.13 from `packages.microsoft.com`, with
+the system commands replaced by fakes giving the operator's real values:
+the old one refuses, the new one stops, and five kinds of process that are not
+ours are left alone. That is not Windows PowerShell 5.1, and the new
+script has not run on the workstation.
+
+**The reader ran on Windows for the first time, and did not open the
+file.** The operator dropped "Large Test File Inactive.mpp" in the chat on
+`c4112af`, twice. Both times: "Microsoft Project would not open it. It may
+be damaged, protected by a password, or saved by a newer version". That
+text is a guess printed for every `MPOpenError`, and `com_parser.parse`
+raises one in four places: `FileOpen` raised (a wrong argument name
+included), the file was not found, `FileOpen` returned `False`, or another
+file is active. **Nothing records which.** The operator was given a script
+that opens the file with each `FileOpen` argument alone and together, and
+prints what Project answers; its output is the next thing to read. Two
+fixes follow whatever it says: print and log the kind of failure, without
+the path, and stop offering causes nobody checked. COM started, macros were
+switched off and accepted, and no Project window was in the way.
+
+**First facts from the workstation:** Python 3.13.13, Windows PowerShell
+5.1, the checkout at `C:\Tool\AI-LLM-Interface`. It was at `961c9f0` until
+2026-12-22 and so had none of the `.mpp` work; it was updated to `c4112af`
+that day with `git pull --ff-only`. **Ask which commit the operator is
+running before reading anything into a screenshot.**

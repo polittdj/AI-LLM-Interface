@@ -17,8 +17,8 @@
 # dangerous on a shared workstation: it would kill every Python process
 # the analyst owns, including unrelated notebooks, corporate tooling and
 # other checkouts of this repository. This script instead finds the
-# process listening on the port, then REFUSES to stop it unless its
-# executable is this repository's own virtual environment. If something
+# process listening on the port, then REFUSES to stop it unless it was
+# started from this repository's own virtual environment. If something
 # else holds the port, it says what and exits without touching it.
 
 [CmdletBinding()]
@@ -36,6 +36,14 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot  = Split-Path -Parent $scriptDir
 $venvPython = Join-Path $repoRoot ".venv\Scripts\python.exe"
 
+# The shortcut's window closes with the script, so whatever it said must be
+# read first. Until 2026-12-22 a refusal was a flash of red.
+function Close-Script {
+    param([int]$Code)
+    if (-not $Force) { Read-Host "Press Enter to close" | Out-Null }
+    exit $Code
+}
+
 Write-Host ""
 Write-Host "Stopping Analyst AI" -ForegroundColor Cyan
 Write-Host "===================" -ForegroundColor Cyan
@@ -50,7 +58,7 @@ $listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction Sil
 if (-not $listener) {
     Write-Host "Nothing is listening on port $Port - it is already stopped." -ForegroundColor Green
     Write-Host ""
-    exit 0
+    Close-Script 0
 }
 
 $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
@@ -58,7 +66,7 @@ if (-not $owner) {
     Write-Host "Port $Port is held by process $($listener.OwningProcess), which could" -ForegroundColor Yellow
     Write-Host "not be read. It is probably owned by another user. Not touching it." -ForegroundColor Yellow
     Write-Host ""
-    exit 1
+    Close-Script 1
 }
 
 # ---------------------------------------------------------------- #
@@ -70,7 +78,24 @@ if (-not $owner) {
 $ownerPath = $null
 try { $ownerPath = $owner.Path } catch { $ownerPath = $null }
 
-if (-not $ownerPath -or ($ownerPath -ne $venvPython)) {
+# On Windows the virtual environment's python.exe starts the installed
+# Python and waits for it. The process holding the port therefore runs
+# from the installation, and only its command line still names this
+# repository. Comparing the path alone refused every time (measured on the
+# workstation 2026-12-22), and the launcher then found the port taken.
+$startedAs = $null
+try {
+    $startedAs = (Get-CimInstance Win32_Process -Filter "ProcessId=$($owner.Id)").CommandLine
+} catch { $startedAs = $null }
+
+$isOurs = ($ownerPath -eq $venvPython) -or (
+    $startedAs -and $startedAs.StartsWith(
+        "`"$venvPython`" -m app.main",
+        [StringComparison]::OrdinalIgnoreCase
+    )
+)
+
+if (-not $isOurs) {
     Write-Host "Port $Port is NOT held by this repository's server." -ForegroundColor Red
     Write-Host "  listening : $($owner.ProcessName) (PID $($owner.Id))" -ForegroundColor Gray
     Write-Host "  its path  : $(if ($ownerPath) { $ownerPath } else { '<unreadable>' })" -ForegroundColor Gray
@@ -79,7 +104,7 @@ if (-not $ownerPath -or ($ownerPath -ne $venvPython)) {
     Write-Host "Refusing to stop a process this tool did not start." -ForegroundColor Red
     Write-Host "If your server runs on another port, pass -Port <number>." -ForegroundColor Yellow
     Write-Host ""
-    exit 1
+    Close-Script 1
 }
 
 # ---------------------------------------------------------------- #
@@ -101,7 +126,7 @@ if (-not $Force) {
     if ($answer -notmatch '^[Yy]') {
         Write-Host "Left running." -ForegroundColor Cyan
         Write-Host ""
-        exit 0
+        Close-Script 0
     }
 }
 
@@ -127,3 +152,4 @@ if ($stopped) {
     Write-Host "         Check for a second instance, or re-run this script." -ForegroundColor Yellow
 }
 Write-Host ""
+Close-Script $(if ($stopped) { 0 } else { 1 })
