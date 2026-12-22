@@ -101,8 +101,17 @@ class Schedule(BaseModel):
     A link in a form it does not read, a constraint whose date was
     unreadable, a value replaced by a default. Without them a substituted
     zero looks like a zero the file states. The document path prints
-    them; the dashboard does not yet (``HANDOFF.md §8.1aj``). CUI-bearing,
-    like the fields they describe."""
+    them. CUI-bearing, like the fields they describe."""
+
+    reader_summary: list[str] = Field(default_factory=list)
+    """``reader_notes`` with one sentence for each kind of thing and no
+    UniqueIDs, for a person to read on a screen. CUI-bearing: it can name
+    a calendar."""
+
+    slack_is_from_project: bool = False
+    """``True`` when every task's early and late dates and slack are what
+    Microsoft Project calculated. ``False`` is the safe default: a zero
+    nobody read must not be taken for a task with no slack."""
 
     tasks_with_unread_links: list[int] = Field(default_factory=list)
     """UniqueIDs whose predecessor list had a link the reader left out.

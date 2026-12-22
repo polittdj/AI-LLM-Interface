@@ -754,7 +754,7 @@ class TestCalendarHoursPerDayPropagation:
                 schedule = _parse_with(parser, project)
         assert schedule.tasks[0].calendar_hours_per_day is None
         messages = [rec.getMessage() for rec in caplog.records]
-        assert any("UniqueID=1" in text for text in messages)
+        assert messages == ["1 task(s) have a calendar of their own, which was not read"]
         # The calendar's name is file content (cui-compliance §2d).
         assert not any("NotInProject" in text for text in messages)
         assert any("NotInProject" in note for note in schedule.reader_notes)
@@ -1136,6 +1136,72 @@ class TestReaderNotes:
         assert all("Task calendar 'Nights' was not read" in note for note in notes)
         assert "1000 task(s), 401 to 800 of them here: UID 401, " in notes[1]
 
+    def test_a_screen_gets_one_sentence_for_each_kind_and_no_uids(self) -> None:
+        """Two calendars came out as "6 items" and four hundred UIDs."""
+        tasks = [
+            FakeTask(unique_id=i, task_id=i, calendar="Nights" if i > 100 else "Days")
+            for i in range(1, 1001)
+        ]
+        tasks[4].Predecessors = "99999"
+        schedule = self._tolerant(FakeProject(tasks=tasks), strict_links=False)
+        assert len(schedule.reader_notes) == 5
+        assert len(schedule.reader_summary) == 3
+        links, days, nights = schedule.reader_summary
+        assert links.startswith("1 predecessor link(s) were not read")
+        assert days.startswith("Task calendar 'Days' was not read")
+        assert days.endswith("for 100 task(s)")
+        assert nights.endswith("for 900 task(s)")
+        assert "UID" not in " ".join(schedule.reader_summary)
+
+    def test_the_window_gets_one_line_and_not_one_for_every_task(self, caplog) -> None:
+        tasks = [FakeTask(unique_id=i, task_id=i, calendar="Nights") for i in range(1, 51)]
+        with caplog.at_level("WARNING", logger="app.parsers.com_parser"):
+            self._tolerant(FakeProject(tasks=tasks))
+        assert [r.getMessage() for r in caplog.records] == [
+            "50 task(s) have a calendar of their own, which was not read"
+        ]
+
+    def test_slack_is_projects_only_when_every_task_gave_it(self) -> None:
+        def project(**broken: Any) -> FakeProject:
+            finish = datetime(2026, 1, 9, 17)
+            tasks = [
+                FakeTask(unique_id=i, task_id=i, early_finish=finish) for i in (1, 2)
+            ]
+            for prop, value in broken.items():
+                if value is None:
+                    delattr(tasks[1], prop)
+                else:
+                    setattr(tasks[1], prop, value)
+            return FakeProject(tasks=tasks)
+
+        assert self._tolerant(project()).slack_is_from_project
+        assert self._tolerant(project(BaselineStart=None)).slack_is_from_project
+        for prop in (
+            "TotalSlack",
+            "FreeSlack",
+            "EarlyStart",
+            "EarlyFinish",
+            "LateStart",
+            "LateFinish",
+        ):
+            assert not self._tolerant(project(**{prop: None})).slack_is_from_project, prop
+        assert not self._tolerant(project(TotalSlack="#ERROR")).slack_is_from_project
+        # Dates that never arrive are not Project's dates either.
+        undated = FakeProject(tasks=[FakeTask(unique_id=1, task_id=1)])
+        assert not self._tolerant(undated).slack_is_from_project
+
+    def test_where_the_time_went_is_kept(self) -> None:
+        project = FakeProject(tasks=[FakeTask(unique_id=i, task_id=i) for i in range(1, 4)])
+        app = FakeMSProjectApp(project)
+        with _parser_with(app) as parser:
+            _parse_with(parser, project)
+            assert list(parser.timings) == [
+                "starting Project and opening the file",
+                *(f"tasks, quarter {n} of 4" for n in (1, 2, 3, 4)),
+                "resources and assignments",
+            ]
+            assert min(parser.timings.values()) >= 0
+
     def test_a_placeholder_for_another_projects_task_is_noted(self) -> None:
         task = FakeTask(unique_id=50, task_id=1)
         task.ExternalTask = True
@@ -1165,6 +1231,16 @@ class TestReaderNotes:
             assert _parse_with(parser, bad).reader_notes
             app._project = FakeProject(tasks=[FakeTask(unique_id=1, task_id=1)])
             assert _parse_with(parser, app._project).reader_notes == []
+
+    def test_slack_missing_from_one_file_is_not_missing_from_the_next(self) -> None:
+        finish = datetime(2026, 1, 9, 17)
+        good, bad = (FakeTask(unique_id=1, task_id=1, early_finish=finish) for _ in "ab")
+        del bad.TotalSlack
+        app = FakeMSProjectApp(FakeProject(tasks=[bad]))
+        with _parser_with(app) as parser:
+            assert not _parse_with(parser, app._project).slack_is_from_project
+            app._project = FakeProject(tasks=[good])
+            assert _parse_with(parser, app._project).slack_is_from_project
 
 
 class TestUnattendedOpen:

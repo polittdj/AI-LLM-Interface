@@ -7,6 +7,7 @@ matter: it says which way of opening failed, and it names nothing.
 from __future__ import annotations
 
 import pathlib
+from datetime import datetime
 
 import pytest
 
@@ -98,6 +99,49 @@ def test_a_file_that_opens_is_read_and_counted(
     assert app.call_log.count("FileClose:Save=0") == app.call_log.count("Quit:SaveChanges=0") == 2
     assert _names_nothing(shown.out + shown.err)
     assert _nothing_left(tmp_path)
+
+
+def test_it_says_where_the_time_went_and_how_far_the_two_calculations_agree(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    first, second = (app._project.Tasks.Item(i) for i in (1, 2))
+    for task in (first, second):
+        task.EarlyFinish = datetime(2026, 1, 9, 17)
+    second.TotalSlack = 960
+    assert _run(app, file, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "tasks, quarter 4 of 4: 0.0 s" in out
+    assert "about 1 kinds of thing" in out
+    # Both have no length, so this tool finds no slack where Project has two days.
+    assert "disagree on 1 of 2 unfinished tasks" in out
+    assert "STOP COPYING" not in out
+    assert "2026" not in out, "a date from the file is in the part meant for pasting"
+
+
+def test_a_summary_row_is_not_a_disagreement(file: pathlib.Path, monkeypatch, capsys) -> None:
+    """Longer than the work under it, it would move this tool's finish."""
+    app = _App()
+    work, summary = (app._project.Tasks.Item(i) for i in (1, 2))
+    work.EarlyFinish = datetime(2026, 1, 9, 17)
+    summary.Summary, summary.Duration, summary.Predecessors = True, 9600, ""
+    assert _run(app, file, monkeypatch) == 0
+    assert "disagree on 0 of 1 unfinished tasks" in capsys.readouterr().out
+
+
+def test_the_ten_tasks_come_after_the_warning_and_only_when_asked_for(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    app._project.Tasks.Item(1).Start = datetime(2026, 3, 2, 8)
+    monkeypatch.setattr(com_parser, "_default_dispatch", lambda _prog_id: app)
+    assert check.main(["--compare", str(file)]) == 0
+    out = capsys.readouterr().out
+    for_pasting, for_the_screen = out.split("STOP COPYING HERE")
+    assert "READ in" in for_pasting and "2026" not in for_pasting
+    assert "Start:                  Mon 2026-03-02 08:00" in for_the_screen
+    assert for_the_screen.count("UNIQUE ID ") == 2
+    assert _names_nothing(out)
 
 
 def test_the_whole_read_is_given_longer_than_the_tool_allows(

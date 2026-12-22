@@ -55,9 +55,17 @@ from app.contracts.dashboard_metrics import (
     MetricCategory,
     MetricSeverity,
 )
+from app.engine.cpm import compute_cpm
 from app.engine.network import inactive_uids
+from app.engine.project_result import (
+    CriticalComparison,
+    compare_critical,
+    result_from_project,
+    without_summaries,
+)
 from app.engine.result import CPMResult
 from app.metrics.base import MetricResult
+from app.metrics.critical_path_test import run_critical_path_test
 from app.metrics.dashboard.real_provider import RealMetricsProvider
 from app.metrics.dashboard.severity_bridge import severity_to_metric_severity
 from app.models.schedule import Schedule
@@ -75,6 +83,7 @@ _METRIC_ORDER: tuple[str, ...] = tuple(f"DCMA-{i}" for i in range(1, 15))
 # 1:1 onto the example formats called out in the build spec:
 #   "96.1%"     -> _FMT_PERCENT_1DP   (computed_value as a 1-dp percent)
 #   "0"         -> _FMT_COUNT         (numerator as an integer count)
+#   "97.0%"     -> _FMT_PERCENT_TIED  (100 - computed_value; see note)
 #   "90.4% FS"  -> _FMT_PERCENT_FS    (computed_value as a 1-dp FS share)
 #   "82% loaded"-> _FMT_PERCENT_LOADED(100 - computed_value, 0-dp; see note)
 #   "0.96"      -> _FMT_INDEX_2DP     (computed_value as a 2-dp index)
@@ -82,6 +91,7 @@ _METRIC_ORDER: tuple[str, ...] = tuple(f"DCMA-{i}" for i in range(1, 15))
 # ----------------------------------------------------------------------
 _FMT_PERCENT_1DP = "percent_1dp"
 _FMT_COUNT = "count"
+_FMT_PERCENT_TIED = "percent_tied"
 _FMT_PERCENT_FS = "percent_fs"
 _FMT_PERCENT_LOADED = "percent_loaded"
 _FMT_INDEX_2DP = "index_2dp"
@@ -123,7 +133,7 @@ _PRESENTATION: dict[str, _CardPresentation] = {
     "DCMA-1": _CardPresentation(
         slug="dcma_logic",
         display_name="Logic Density",
-        value_format=_FMT_PERCENT_1DP,
+        value_format=_FMT_PERCENT_TIED,
         threshold_pass="≥ 95%",
         threshold_warn="90-95%",
         threshold_fail="< 90%",
@@ -335,7 +345,8 @@ def _format_value(
     Mirrors the mock's per-metric display shape (see :data:`_PRESENTATION`).
     Count metrics read ``numerator``; the Resources card inverts
     ``computed_value`` (the metric reports the *unloaded* percent, but the
-    card shows the *loaded* percent, e.g. 13% unloaded -> "87% loaded");
+    card shows the *loaded* percent, e.g. 13% unloaded -> "87% loaded"), and
+    the Logic Density card does the same with the percent *missing* logic;
     the structural CPT card derives its label from severity; everything
     else reads ``computed_value``. A ``None`` numeric (indicator-only WARN
     or a surfaced ERROR) renders as :data:`_NA_DISPLAY`.
@@ -363,6 +374,9 @@ def _format_value(
 
     if fmt == _FMT_PERCENT_1DP:
         return value, f"{value:.1f}%"
+    if fmt == _FMT_PERCENT_TIED:
+        tied = 100.0 - value
+        return tied, f"{tied:.1f}%"
     if fmt == _FMT_PERCENT_FS:
         return value, f"{value:.1f}% FS"
     if fmt == _FMT_PERCENT_LOADED:
@@ -374,11 +388,100 @@ def _format_value(
     raise ValueError(f"unknown value_format {fmt!r} for {result.metric_id}")
 
 
-def _build_card(metric_id: str, result: MetricResult) -> MetricCard:
-    """Build one :class:`MetricCard` from a real :class:`MetricResult`."""
+# ----------------------------------------------------------------------
+# Whose calculation a card rests on (BUILD-PLAN.md §2.33)
+# ----------------------------------------------------------------------
+_FROM_PROJECT = "Uses the total slack Microsoft Project calculated."
+_BASIS_FROM_PROJECT = {
+    "DCMA-6": _FROM_PROJECT,
+    "DCMA-7": _FROM_PROJECT,
+    "DCMA-13": (
+        "Uses the dates and total slack Microsoft Project calculated. The "
+        "length of the path is counted in weekdays and does not take holidays "
+        "out."
+    ),
+}
+_OWN_CALCULATION = (
+    "Calculated by this tool from links, durations and constraint dates only. "
+    "Actual dates, the status date, deadlines, holidays and task calendars are "
+    "not in it."
+)
+_BASIS_OWN = dict.fromkeys(("DCMA-6", "DCMA-7", "DCMA-12", "DCMA-13"), _OWN_CALCULATION)
+
+
+def _assess(
+    schedule: Schedule, cpm_result: CPMResult
+) -> tuple[dict[str, MetricResult], dict[str, str], CriticalComparison | None]:
+    """The 14 results, what the calculated ones rest on, and the check.
+
+    Slack is taken from Microsoft Project when the reader brought it. The
+    Critical Path Test needs a driving path, which only this tool's own
+    calculation has, so it is reported when the two agree on every critical
+    task and left out when they do not (``driving-slack-and-paths §8``).
+    """
+    project = result_from_project(schedule)
+    if project is None:
+        return RealMetricsProvider().provide(schedule, cpm_result), _BASIS_OWN, None
+
+    results = RealMetricsProvider().provide(schedule, project)
+    # A summary row has no links of its own, so with it in, the path is
+    # traced back from a row nothing leads to.
+    work = without_summaries(schedule)
+    own = cpm_result if work is schedule else compute_cpm(work)
+    comparison = compare_critical(schedule, project, own)
+    basis = dict(_BASIS_FROM_PROJECT)
+    if comparison.differing:
+        del results["DCMA-12"]
+        basis["DCMA-12"] = (
+            "Not reported. This tool's own critical path does not match "
+            "Microsoft Project's for this file."
+        )
+    else:
+        results["DCMA-12"] = run_critical_path_test(work, own)
+        basis["DCMA-12"] = (
+            "Calculated by this tool, whose critical tasks match Microsoft "
+            "Project's for this file."
+        )
+    return results, basis, comparison
+
+
+def _build_notices(
+    schedule: Schedule, comparison: CriticalComparison | None
+) -> tuple[str, ...]:
+    """What an analyst has to know before using the figures."""
+    notices: list[str] = []
+    if comparison is None:
+        notices.append(
+            "Microsoft Project's own slack was not available for every task, so "
+            "High Float, Negative Float, Critical Path Test and Critical Path "
+            f"Length Index rest on this tool's calculation. {_OWN_CALCULATION}"
+        )
+    elif comparison.differing:
+        notices.append(
+            f"This tool's own calculation disagrees with Microsoft Project on "
+            f"whether {len(comparison.differing)} of {comparison.compared} "
+            f"unfinished tasks are critical. It does not use actual dates, the "
+            f"status date, deadlines, holidays or task calendars. The Critical "
+            f"Path Test is therefore not reported. Driving paths, slack changes "
+            f"and manipulation scores in a comparison of versions rest on the "
+            f"same calculation."
+        )
+    notices.extend(f"{said}." for said in schedule.reader_summary)
+    return tuple(notices)
+
+
+def _build_card(
+    metric_id: str, result: MetricResult | None, basis: str | None = None
+) -> MetricCard:
+    """Build one :class:`MetricCard`; ``None`` is a metric not reported."""
     presentation = _PRESENTATION[metric_id]
-    severity = severity_to_metric_severity(result.severity)
-    value, value_display = _format_value(presentation, result, severity)
+    if result is None:
+        severity = MetricSeverity.NOT_APPLICABLE
+        value: float | int | str = _NA_DISPLAY
+        value_display = _NA_DISPLAY
+    else:
+        severity = severity_to_metric_severity(result.severity)
+        value, value_display = _format_value(presentation, result, severity)
     return MetricCard(
         slug=presentation.slug,
         display_name=presentation.display_name,
@@ -391,6 +494,7 @@ def _build_card(metric_id: str, result: MetricResult) -> MetricCard:
         threshold_fail=presentation.threshold_fail,
         tooltip=presentation.tooltip,
         authority=presentation.authority,
+        basis=basis,
     )
 
 
@@ -398,8 +502,7 @@ def _severity_penalty(severity: MetricSeverity) -> int:
     """PLACEHOLDER per-card penalty weight for the health rollup.
 
     WARN costs 5; every exception tier (a FAIL, or a provider-surfaced
-    error result) costs 14; PASS — and the contract's NOT_APPLICABLE, which
-    :func:`severity_to_metric_severity` never actually produces — cost
+    error result) costs 14; PASS, and a metric that is not reported, cost
     nothing. Written as a *total* function with a heaviest-weight default so
     a new/unmapped tier scores conservatively rather than silently as zero.
     """
@@ -445,15 +548,17 @@ def _build_summary(
     n_pass = sum(1 for s in severities if s is MetricSeverity.PASS)
     n_warn = sum(1 for s in severities if s is MetricSeverity.WARN)
     n_fail = sum(1 for s in severities if s is MetricSeverity.FAIL)
-    # Residual tier = provider-surfaced error cards. The severity bridge
-    # only yields pass / warn / fail / error, so whatever is left after the
-    # first three is the error count (kept off the literal-grep guard in
+    n_left_out = sum(1 for s in severities if s is MetricSeverity.NOT_APPLICABLE)
+    # Residual tier = provider-surfaced error cards. Whatever is left after
+    # the other four is the error count (kept off the literal-grep guard in
     # tests/test_metrics_real_provider.py).
-    n_error = len(severities) - n_pass - n_warn - n_fail
+    n_error = len(severities) - n_pass - n_warn - n_fail - n_left_out
 
     parts = [f"{n_pass} pass", f"{n_warn} warn", f"{n_fail} fail"]
     if n_error:
         parts.append(f"{n_error} error")
+    if n_left_out:
+        parts.append(f"{n_left_out} not reported and not in the score")
     summary = (
         "DCMA 14-point assessment — "
         + ", ".join(parts)
@@ -492,14 +597,18 @@ def build_dashboard_metrics(
         file_id: 32-char lowercase hex id of the analysed file.
         original_filename: display-only filename.
         schedule: parsed, validated schedule (read-only).
-        cpm_result: CPM output for ``schedule`` (read-only).
+        cpm_result: CPM output for ``schedule`` (read-only). Used where
+            the schedule does not carry Microsoft Project's own slack.
 
     Returns:
         A fully validated :class:`DashboardMetrics`.
     """
-    results = RealMetricsProvider().provide(schedule, cpm_result)
+    results, basis, comparison = _assess(schedule, cpm_result)
 
-    cards = tuple(_build_card(metric_id, results[metric_id]) for metric_id in _METRIC_ORDER)
+    cards = tuple(
+        _build_card(metric_id, results.get(metric_id), basis.get(metric_id))
+        for metric_id in _METRIC_ORDER
+    )
     severities = tuple(card.severity for card in cards)
 
     return DashboardMetrics(
@@ -512,4 +621,5 @@ def build_dashboard_metrics(
         cards=cards,
         sparklines=(),
         executive_summary=_build_summary(severities, len(inactive_uids(schedule))),
+        notices=_build_notices(schedule, comparison),
     )

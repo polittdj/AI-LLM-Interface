@@ -92,12 +92,12 @@ class MppExtractor(DocumentExtractor):
                 f"{name} has no status date set. Progress and lateness cannot "
                 f"be judged against one."
             )
-        if schedule.reader_notes:
-            warnings.append(
-                f"{name}: {len(schedule.reader_notes)} item(s) could not be "
-                f"read and are listed at the top of the extracted text. First: "
-                f"{schedule.reader_notes[0]}."
-            )
+        # One line for each kind of thing. The first real file put four
+        # hundred UniqueIDs on the screen and called two calendars six items.
+        warnings.extend(
+            f"{name}: {said}. The extracted text starts with the details."
+            for said in schedule.reader_summary
+        )
 
         return ExtractedDocument(
             source_name=name,

@@ -162,6 +162,14 @@ _NO_TASK_CALENDAR = "None"
 _UNREADABLE = object()
 """What ``safe_get`` returns when a property *raised*, as against being empty."""
 
+_CALENDAR_NOT_READ = "Task calendar"
+
+_SCHEDULED_BY_PROJECT = frozenset(
+    {"EarlyStart", "EarlyFinish", "LateStart", "LateFinish", "TotalSlack", "FreeSlack"}
+)
+"""If one of these was not given for one task, none of them are used as
+Project's: the blank would read as a task with no slack."""
+
 _UIDS_PER_NOTE = 400
 """UIDs one reader note names. The rest go in further notes, each saying
 what it is about, so that no passage is a bare list of numbers."""
@@ -326,6 +334,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         self._defaulted: dict[str, list[int]] = defaultdict(list)
         self._unreadable_rows = 0
         self._unreadable_items: dict[str, int] = defaultdict(int)
+        self._not_given: set[str] = set()
+        # Seconds spent in each part of a read, for ``app.parsers.check``.
+        self.timings: dict[str, float] = {}
         self._app: Any = None
         self._co_initialized: bool = False
         # True once the active project is not the file this parser opened.
@@ -502,7 +513,11 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         started_at = time.monotonic()
         _logger.info("mpp.parse.begin path=%s", abs_path)
 
+        self.timings = {}
         with self.opened(abs_path) as project:
+            self.timings["starting Project and opening the file"] = (
+                time.monotonic() - started_at
+            )
             try:
                 schedule = self._extract_schedule(project)
             except ParserError:
@@ -637,6 +652,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         self._defaulted = defaultdict(list)
         self._unreadable_rows = 0
         self._unreadable_items = defaultdict(int)
+        self._not_given = set()
 
         # Calendar conversion factors for the predecessor-lag parser.
         # Project has HoursPerWeek and no MinutesPerWeek; this read the
@@ -674,7 +690,11 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         raw_predecessors: list[tuple[int, str | None]] = []
         unread_links: list[int] = []
 
+        # When each row began. Whether the last quarter of a table takes
+        # longer than the first says if twice the tasks is twice the time.
+        marks: list[float] = []
         for raw_task in self._iter_tasks_indexed(project):
+            marks.append(time.monotonic())
             # Gotcha 4 / P12 — null / deleted rows
             if raw_task is None:
                 continue
@@ -713,11 +733,31 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 unread_links.append(task.unique_id)
                 predecessors = None
             raw_predecessors.append((task.unique_id, predecessors))
+        marks.append(time.monotonic())
+        for quarter in range(4):
+            first, last = (len(marks) - 1) * quarter // 4, (len(marks) - 1) * (quarter + 1) // 4
+            self.timings[f"tasks, quarter {quarter + 1} of 4"] = marks[last] - marks[first]
+
+        without_hours = sum(
+            len(uids)
+            for what, uids in self._defaulted.items()
+            if what.startswith(_CALENDAR_NOT_READ)
+        )
+        if without_hours:
+            # Once, with a count. It was once per task, and the first real
+            # file buried the launcher's window under 2119 of them. The
+            # calendar's name is file content and stays out of the log
+            # (cui-compliance-constraints §2d).
+            _logger.warning(
+                "%d task(s) have a calendar of their own, which was not read",
+                without_hours,
+            )
 
         # ------------------------------------------------------------
         # Pass 2 — relations (via Predecessors string + id_map)
         # ------------------------------------------------------------
         relations: list[Relation] = []
+        unread_link_count = 0
         for successor_uid, pred_string in raw_predecessors:
             unread: list[str] = []
             relations.extend(
@@ -731,6 +771,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             )
             if unread:
                 unread_links.append(successor_uid)
+            unread_link_count += len(unread)
             self._notes.extend(
                 f"UID {successor_uid} has a predecessor link that was not read "
                 f"and is missing from the task list. Microsoft Project writes "
@@ -741,7 +782,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         # ------------------------------------------------------------
         # Resources + assignments
         # ------------------------------------------------------------
+        began = time.monotonic()
         resources, assignments = self._extract_resources(project)
+        self.timings["resources and assignments"] = time.monotonic() - began
 
         # ------------------------------------------------------------
         # Calendars
@@ -752,6 +795,17 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             hours_per_day,
             working_days_per_week,
             minutes_per_week,
+        )
+
+        summary = self._default_notes(with_uids=False)
+        if unread_link_count:
+            summary.insert(
+                0,
+                f"{unread_link_count} predecessor link(s) were not read and are "
+                f"missing from the task list",
+            )
+        slack_is_from_project = self._not_given.isdisjoint(_SCHEDULED_BY_PROJECT) and any(
+            task.early_finish is not None for task in tasks
         )
 
         try:
@@ -772,6 +826,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 assignments=assignments,
                 calendars=calendars,
                 reader_notes=[*self._notes, *self._default_notes()],
+                reader_summary=summary,
+                slack_is_from_project=slack_is_from_project,
                 tasks_with_unread_links=unread_links,
             )
         except ValueError as exc:
@@ -780,8 +836,11 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 reason="the tasks, links and resources do not agree with each other",
             ) from exc
 
-    def _default_notes(self) -> list[str]:
-        """One note per kind of value that was replaced, naming the tasks."""
+    def _default_notes(self, *, with_uids: bool = True) -> list[str]:
+        """One note per kind of value that was replaced, naming the tasks.
+
+        Without the UniqueIDs it is one sentence per kind, for a screen.
+        """
         rows = (
             [
                 f"{self._unreadable_rows} row(s) of the task table were blank "
@@ -796,6 +855,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         ]
         for what, uids in self._defaulted.items():
             ordered = sorted(uids)
+            if not with_uids:
+                notes.append(f"{what}, for {len(ordered)} task(s)")
+                continue
             for start in range(0, len(ordered), _UIDS_PER_NOTE):
                 named = ordered[start : start + _UIDS_PER_NOTE]
                 scope = f"{len(ordered)} task(s)"
@@ -813,6 +875,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         value = safe_get(raw, prop, _UNREADABLE)
         if value is not _UNREADABLE:
             return value
+        self._not_given.add(prop)
         self._defaulted[
             f"{prop} could not be read and is shown as blank or zero"
         ].append(unique_id)
@@ -897,6 +960,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         }
         for prop, value in minutes.items():
             if not isinstance(value, (int, float)):
+                self._not_given.add(prop)
                 self._defaulted[f"{prop} is not a number and is shown as 0"].append(
                     unique_id
                 )
@@ -984,16 +1048,11 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         if task_calendar_name and task_calendar_name != _NO_TASK_CALENDAR:
             hours = (calendar_hours or {}).get(task_calendar_name)
             if hours is None:
-                # The name is file content and stays out of the log
-                # (cui-compliance-constraints §2d). It used to be in it.
-                _logger.warning(
-                    "task calendar did not resolve for UniqueID=%s; "
-                    "falling back to project default",
-                    unique_id,
-                )
                 self._defaulted[
-                    f"Task calendar {task_calendar_name!r} was not read, so "
-                    f"its working hours are not reflected"
+                    f"{_CALENDAR_NOT_READ} {task_calendar_name!r} was not read. "
+                    f"Microsoft Project's dates and slack follow its working "
+                    f"hours and holidays; anything this tool calculates itself "
+                    f"does not"
                 ].append(unique_id)
             else:
                 task_calendar_hours_per_day = hours
@@ -1275,8 +1334,11 @@ def parse_mpp(
     *,
     strict_links: bool = True,
     timeout: float = PARSE_TIMEOUT_SECONDS,
+    timings: dict[str, float] | None = None,
 ) -> Schedule:
     """Parse ``path`` in a Microsoft Project instance of its own.
+
+    ``timings``, if given, receives the seconds each part of the read took.
 
     The one entry point both the dashboard and the document path use.
     It never runs beside a Project the analyst has open, never runs two
@@ -1293,7 +1355,10 @@ def parse_mpp(
         with MPProjectParser(
             dispatch=dispatch, sweep=lambda: None, strict_links=strict_links
         ) as parser:
-            return parser.parse(path)
+            schedule = parser.parse(path)
+            if timings is not None:
+                timings.update(parser.timings)
+            return schedule
 
     try:
         return run_exclusively(work, _default_dispatch, timeout=timeout)

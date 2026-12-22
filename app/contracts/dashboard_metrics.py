@@ -141,6 +141,10 @@ class MetricCard(BaseModel):
     """Citation string. Example: ``"DCMA 14-point §1 (Logic)"``.
     Rendered inside the disclosure as a ``<cite>`` element."""
 
+    basis: str | None = None
+    """Whose calculation the value rests on, or why there is no value.
+    ``None`` when it is counted straight from the file's own fields."""
+
     @field_validator("slug")
     @classmethod
     def _validate_slug(cls, value: str) -> str:
@@ -286,6 +290,11 @@ class DashboardMetrics(BaseModel):
     in Block 2 (no AI generation yet); will be replaced by an
     M12-routed AI narrative in a later milestone. Deposition-grade
     voice — passive observations, no recommendations."""
+
+    notices: tuple[str, ...] = ()
+    """What limits these figures: a calculation that does not agree with
+    Microsoft Project's, or something in the file that was not read. Shown
+    above the cards. May name file content, so never sent to a model."""
 
     @field_validator("file_id")
     @classmethod

@@ -182,3 +182,20 @@ def test_error_severity_maps_to_metric_severity_error(
     logic_card = next(c for c in metrics.cards if c.slug == "dcma_logic")
     assert logic_card.severity is MetricSeverity.ERROR
     assert logic_card.value_display  # non-empty fallback ("n/a")
+
+
+def test_logic_density_is_the_share_that_is_tied_and_not_the_share_that_is_not() -> None:
+    """It showed the percent *missing* logic beside "Pass: ≥ 95%"."""
+    schedule = _make_schedule()
+    loose = schedule.model_copy(update={"relations": schedule.relations[:-1]})
+    for case in (schedule, loose):
+        cpm = compute_cpm(case)
+        missing = RealMetricsProvider().provide(case, cpm)["DCMA-1"].computed_value
+        assert missing is not None
+        metrics = build_dashboard_metrics(
+            file_id=_FILE_ID, original_filename=_FILENAME, schedule=case, cpm_result=cpm
+        )
+        card = next(c for c in metrics.cards if c.slug == "dcma_logic")
+        assert card.value_display == f"{100 - missing:.1f}%"
+        assert (card.severity is MetricSeverity.PASS) is (card.value >= 95.0)
+    assert missing > 0, "the second case has nothing missing, so it proves nothing"
