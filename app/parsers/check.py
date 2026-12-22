@@ -140,7 +140,7 @@ def _remove(copy: Path) -> None:
             return
         try:
             input("Close Microsoft Project, then press Enter here: ")
-        except EOFError:
+        except (EOFError, KeyboardInterrupt):
             break
     print(
         "A copy of the schedule could not be deleted. Delete it yourself: it is in "

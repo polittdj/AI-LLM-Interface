@@ -253,10 +253,14 @@ def test_a_copy_project_still_holds_is_deleted_once_project_is_closed(
     assert _run(_App(), file, monkeypatch) == 0
     assert _nothing_left(tmp_path)
 
-    held["by Project"] = True
-    monkeypatch.setattr("builtins.input", lambda _prompt: None)
-    _run(_App(), file, monkeypatch)
-    assert "A copy of the schedule could not be deleted" in capsys.readouterr().out
+    def gives_up(_prompt: str) -> str:
+        raise KeyboardInterrupt
+
+    for answer in (lambda _prompt: None, gives_up):
+        held["by Project"] = True
+        monkeypatch.setattr("builtins.input", answer)
+        _run(_App(), file, monkeypatch)
+        assert "A copy of the schedule could not be deleted" in capsys.readouterr().out
     held["by Project"] = False
     scratch.retry_left_behind()
 

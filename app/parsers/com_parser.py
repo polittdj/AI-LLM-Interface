@@ -65,6 +65,7 @@ import time
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager, suppress
+from functools import partial
 from pathlib import PureWindowsPath
 from types import TracebackType
 from typing import Any
@@ -86,6 +87,7 @@ from app.parsers._com_helpers import (
     map_constraint_type,
     map_resource_type,
     safe_get,
+    when_free,
 )
 from app.parsers._predecessor_parser import (
     CalendarUnits,
@@ -148,11 +150,8 @@ OPEN_ORDER = (
 )
 
 _METHODS = ("FileOpenEx", "FileClose", "Quit")
-
-# RPC_E_CALL_REJECTED and RPC_E_SERVERCALL_RETRYLATER: Project was busy and
-# did not carry out the call, so asking again is safe.
-_BUSY = (-2147418111, -2147417846)
-_BUSY_SECONDS = 60.0
+_TYPE_INFORMATION_SECONDS = 15.0
+_OWNER_SECONDS = 5.0
 
 # Task.Calendar is a string, and this text is its value when the task has
 # no calendar of its own
@@ -212,6 +211,41 @@ def _default_co_uninitialize() -> None:
     except ImportError:
         return
     pythoncom.CoUninitialize()
+
+
+def _with_type_information(app: Any) -> Any:
+    """``app`` wrapped again, now that Project answers.
+
+    pywin32 asks for type information once, when it wraps an object, and
+    Project refuses while it is starting. Without it every refusal reaches
+    us as a bare ``AttributeError``, so "busy" cannot be told from "no such
+    thing" and waited out.
+
+    Any refusal is waited for here, whatever its number: pywin32 hid the
+    one the workstation gave.
+    """
+    raw = getattr(app, "_oleobj_", None)
+    if raw is None:
+        return app
+    deadline = time.monotonic() + _TYPE_INFORMATION_SECONDS
+    while True:
+        try:
+            raw.GetTypeInfo()
+            import win32com.client  # noqa: PLC0415
+
+            return win32com.client.Dispatch(raw)
+        except Exception:  # noqa: BLE001 — the calls work without it
+            if time.monotonic() >= deadline:
+                return app
+        time.sleep(0.25)
+
+
+def _has_a_folder(full_name: str | None) -> bool:
+    """Is this the name of a saved file? An unsaved project's is a bare title.
+
+    https://learn.microsoft.com/office/vba/api/project.project.fullname
+    """
+    return full_name is not None and ("\\" in full_name or "/" in full_name)
 
 
 def _left_out() -> Any:
@@ -329,7 +363,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 if self._is_ours(app):
                     # The default asks about unsaved projects, on a
                     # window nobody can see.
-                    app.Quit(_DO_NOT_SAVE)
+                    when_free(lambda: app.Quit(_DO_NOT_SAVE))
             except Exception:  # noqa: BLE001 — COM cleanup must not re-raise
                 _logger.debug("MSProject.Application.Quit raised; suppressed", exc_info=True)
         if self._co_initialized:
@@ -340,8 +374,18 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             self._co_initialized = False
 
     def _is_ours(self, app: Any) -> bool:
-        """Is this instance still ours to close files in and to quit?"""
-        return not self._taken_over and safe_get(app, "UserControl") is False
+        """Is this instance still ours to close files in and to quit?
+
+        Asked again while there is no answer: a hidden Project left behind
+        has every later read refused.
+        """
+        deadline = time.monotonic() + _OWNER_SECONDS
+        while not self._taken_over:
+            answer = safe_get(app, "UserControl")
+            if answer is not None or time.monotonic() >= deadline:
+                return answer is False
+            time.sleep(0.25)
+        return False
 
     def _is_active(self, abs_path: str) -> bool:
         """Is the file this parser opened the one Project has active?
@@ -376,7 +420,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         self._co_initialize()
         self._co_initialized = True
         try:
-            self._app = self._dispatch("MSProject.Application")
+            self._app = _with_type_information(self._dispatch("MSProject.Application"))
         except ParserError:
             raise
         except Exception as exc:
@@ -389,8 +433,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 
         # Gotcha 2: Visible / DisplayAlerts must be set BEFORE the open.
         try:
-            self._app.Visible = self._visible
-            self._app.DisplayAlerts = self._visible
+            self._set("Visible", self._visible)
+            self._set("DisplayAlerts", self._visible)
         except Exception as exc:  # noqa: BLE001
             raise COMUnavailableError(
                 "Failed to configure MS Project headless mode",
@@ -412,12 +456,15 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         # Trust Center, which may allow all macros; this turns them off
         # without a prompt. If it does not take, the file is not opened.
         try:
-            self._app.AutomationSecurity = _MACROS_FORCE_DISABLED
+            self._set("AutomationSecurity", _MACROS_FORCE_DISABLED)
         except Exception as exc:  # noqa: BLE001
             raise MacroSecurityError(_MACROS_NOT_DISABLED) from exc
         if safe_get(self._app, "AutomationSecurity") != _MACROS_FORCE_DISABLED:
             raise MacroSecurityError(_MACROS_NOT_DISABLED)
         return self._app
+
+    def _set(self, name: str, value: Any) -> None:
+        when_free(lambda: setattr(self._app, name, value))
 
     # -- public entry point ----------------------------------------------
 
@@ -460,6 +507,14 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                     f"MS Project failed mid-parse on {abs_path}: {exc}",
                     reason=f"the read stopped part way ({failure_code(exc)})",
                 ) from exc
+            # Every property is read through safe_get, which turns a failure
+            # into a blank. A Project that died after 40 of 100 tasks would
+            # come back as a schedule of 40, and be scored as one.
+            if safe_get(self._app, "AutomationSecurity") is None:
+                raise CorruptScheduleError(
+                    f"MS Project went away while reading {abs_path}",
+                    reason="Project stopped answering part way through the read",
+                )
 
         elapsed = time.monotonic() - started_at
         _logger.info(
@@ -483,12 +538,13 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         """
         abs_path = os.path.abspath(os.fspath(path))
         self.start()
-        # Project may have an empty project of its own open from the start.
-        before = self._active_name()
         try:
             self._open(abs_path, OPEN_OPTIONS if options is None else options)
         except ParserError:
-            self._look_for_another_file(abs_path, before)
+            # Project may have an empty project of its own open. Only a
+            # saved file is somebody's.
+            if _has_a_folder(self._active_name()):
+                self._look_for_another_file(abs_path)
             raise
         try:
             project = safe_get(self._app, "ActiveProject")
@@ -508,9 +564,12 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             # Gotcha 9: closed unsaved. Swallowed, so that a failure here
             # does not replace the one on its way out.
             try:
-                self._look_for_another_file(abs_path, before)
+                self._look_for_another_file(abs_path)
                 if self._is_ours(self._app):
-                    self._app.FileClose(_DO_NOT_SAVE)
+                    when_free(lambda: self._app.FileClose(_DO_NOT_SAVE))
+                    # Theirs may have been behind ours all along.
+                    if _has_a_folder(self._active_name()):
+                        self._look_for_another_file(abs_path)
             except Exception:  # noqa: BLE001
                 _logger.debug("FileClose raised; suppressed", exc_info=True)
 
@@ -518,10 +577,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         name = safe_get(safe_get(self._app, "ActiveProject"), "FullName")
         return name if isinstance(name, str) and name else None
 
-    def _look_for_another_file(self, abs_path: str, before: str | None) -> None:
+    def _look_for_another_file(self, abs_path: str) -> None:
         """From here on, leave this instance alone if it holds one."""
-        if self._active_name() != before and not self._is_active(abs_path):
-            self._taken_over = True
+        self._taken_over = self._taken_over or not self._is_active(abs_path)
 
     def _open(self, abs_path: str, options: dict[str, Any]) -> None:
         """Ask Project to open the file, and say which way it did not.
@@ -530,21 +588,15 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         them is why the first failure on a workstation could not be told
         from the other three.
         """
-        deadline = time.monotonic() + _BUSY_SECONDS
-        while True:
-            try:
-                opened = self._app.FileOpenEx(abs_path, *open_arguments(options))
-                break
-            except Exception as exc:
-                busy = getattr(exc, "hresult", None) in _BUSY
-                if busy and time.monotonic() < deadline:
-                    time.sleep(0.25)
-                    continue
-                raise MPOpenError(
-                    f"MS Project refused to open {abs_path}: {exc}",
-                    reason=self._absent(abs_path)
-                    or f"the request failed ({failure_code(exc)})",
-                ) from exc
+        arguments = open_arguments(options)
+        try:
+            opened = when_free(lambda: self._app.FileOpenEx(abs_path, *arguments))
+        except Exception as exc:
+            raise MPOpenError(
+                f"MS Project refused to open {abs_path}: {exc}",
+                reason=self._absent(abs_path)
+                or f"the request failed ({failure_code(exc)})",
+            ) from exc
         if opened is False:
             # Documented as a Boolean with no word on what False means.
             # Reading on would take whatever project is active instead.
@@ -782,12 +834,13 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         # Real COM path — 1-based indexing, ``Item`` accessor.
         for i in range(1, int(count) + 1):
             try:
-                yield raw.Item(i)
+                item = when_free(partial(raw.Item, i))
             except Exception:  # noqa: BLE001
                 # A blank row may raise on Item access; treat as null. A
                 # real failure looks the same from here, so it is counted.
                 self._unreadable_rows += 1
-                yield None
+                item = None
+            yield item
 
     # -- task building ---------------------------------------------------
 
@@ -1193,11 +1246,12 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             return
         for i in range(1, int(count) + 1):
             try:
-                yield raw.Item(i)
+                item = when_free(partial(raw.Item, i))
             except Exception:  # noqa: BLE001
                 if counted_as is not None:
                     self._unreadable_items[counted_as] += 1
-                yield None
+                item = None
+            yield item
 
 
 # ---------------------------------------------------------------------------

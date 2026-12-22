@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from app.models.enums import ConstraintType, RelationType, ResourceType
+from app.parsers import _com_helpers
 from app.parsers._com_helpers import (
     cast_minutes,
     coerce_datetime_to_utc,
@@ -25,6 +26,7 @@ from app.parsers._com_helpers import (
     map_relation_type,
     map_resource_type,
     safe_get,
+    when_free,
 )
 from tests.fixtures import FakeComError
 
@@ -247,3 +249,37 @@ class TestMapResourceTypeEdgeCases:
 )
 def test_a_failure_code_is_a_class_and_numbers(error: Exception, expected: str) -> None:
     assert failure_code(error) == expected
+
+
+class _BusyFor:
+    """Refuses ``times`` reads of ``Finish`` with ``code``, then answers."""
+
+    def __init__(self, times: int, code: int = -2147418111) -> None:
+        self.times, self.code, self.asked = times, code, 0
+
+    @property
+    def Finish(self) -> str:
+        self.asked += 1
+        if self.asked <= self.times:
+            raise FakeComError(self.code, "refused")
+        return "2027-01-08"
+
+
+def test_busy_is_waited_out_and_not_taken_for_a_blank(monkeypatch) -> None:
+    monkeypatch.setattr(_com_helpers, "_BUSY_PAUSE_SECONDS", 0)
+    assert safe_get(_BusyFor(3), "Finish") == "2027-01-08"
+    assert safe_get(_BusyFor(3, code=-2147417846), "Finish") == "2027-01-08"
+
+
+def test_any_other_refusal_is_final_at_once() -> None:
+    gone = _BusyFor(3, code=-2147023174)
+    assert safe_get(gone, "Finish", "blank") == "blank"
+    assert gone.asked == 1
+
+
+def test_busy_is_not_waited_for_without_end(monkeypatch) -> None:
+    monkeypatch.setattr(_com_helpers, "BUSY_SECONDS", 0)
+    always = _BusyFor(10**9)
+    with pytest.raises(FakeComError):
+        when_free(lambda: always.Finish)
+    assert always.asked == 1

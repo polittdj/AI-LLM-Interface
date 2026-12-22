@@ -33,7 +33,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from app.models.enums import ConstraintType, RelationType
-from app.parsers import com_parser
+from app.parsers import _com_helpers, com_parser
 from app.parsers.com_parser import MPProjectParser, parse_mpp
 from app.parsers.exceptions import (
     COMUnavailableError,
@@ -62,6 +62,11 @@ def _dispatch_factory(app: FakeMSProjectApp):
         return app
 
     return dispatch
+
+
+@pytest.fixture(autouse=True)
+def _no_waiting_for_an_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(com_parser, "_OWNER_SECONDS", 0.0)
 
 
 def _parser_with(app: FakeMSProjectApp) -> MPProjectParser:
@@ -1237,28 +1242,170 @@ class TestUnattendedOpen:
             next(entry for entry in app.call_log if entry.startswith("FileOpenEx:"))
         )
 
-    @pytest.mark.parametrize("code", [-2147418111, -2147417846])
-    def test_a_call_project_was_too_busy_for_is_made_again(self, monkeypatch, code: int) -> None:
-        monkeypatch.setattr(com_parser.time, "sleep", lambda _seconds: None)
+    def test_every_call_waits_while_project_is_busy(self, monkeypatch) -> None:
+        """One refusal of ``Quit`` left a hidden Project blocking every later read."""
+        monkeypatch.setattr(_com_helpers, "_BUSY_PAUSE_SECONDS", 0)
+        refused: set[str] = set()
+
+        def busy_once(what: str) -> None:
+            if what not in refused:
+                refused.add(what)
+                raise FakeComError(-2147418111, "busy")
+
+        class Rows:
+            Count = 2
+
+            def Item(self, i: int) -> FakeTask:
+                busy_once(f"row {i}")
+                return FakeTask(unique_id=i, task_id=i, name=f"T{i}")
 
         class Busy(FakeMSProjectApp):
-            refusals = 3
+            def __setattr__(self, name: str, value: object) -> None:
+                if vars(self).get("starting") and name != "ActiveProject":
+                    busy_once(f"set {name}")
+                super().__setattr__(name, value)
 
             def FileOpenEx(self, path: str, /, *args: object) -> bool:
-                if self.refusals:
-                    self.refusals -= 1
-                    raise FakeComError(code, "busy")
+                busy_once("open")
                 return super().FileOpenEx(path, *args)
 
-        with _parser_with(Busy(make_minimal_project())) as parser:
-            assert len(parser.parse("x.mpp").tasks) == 2
+            def FileClose(self, Save: int = 2, /) -> None:
+                busy_once("close")
+                super().FileClose(Save)
 
-    def test_a_project_that_stays_busy_is_not_waited_for_without_end(self, monkeypatch) -> None:
-        monkeypatch.setattr(com_parser, "_BUSY_SECONDS", 0.0)
-        app = FakeMSProjectApp(file_open_should_raise=FakeComError(-2147418111, "busy"))
-        with _parser_with(app) as parser, pytest.raises(MPOpenError):
+            def Quit(self, SaveChanges: int = 2, /) -> None:
+                busy_once("quit")
+                super().Quit(SaveChanges)
+
+        project = FakeProject()
+        project.Tasks = Rows()
+        app = Busy(project)
+        app.starting = True
+        with _parser_with(app) as parser:
+            assert [task.unique_id for task in parser.parse("x.mpp").tasks] == [1, 2]
+        assert {"open", "close", "quit", "row 1", "row 2"} <= refused
+        assert {"set Visible", "set DisplayAlerts", "set AutomationSecurity"} <= refused
+        assert app.closed and app.quit_called
+
+    @pytest.mark.parametrize("strict", [True, False])
+    @pytest.mark.parametrize("rows_given", [0, 40, 100])
+    def test_a_project_that_dies_part_way_gives_no_schedule(
+        self, strict: bool, rows_given: int
+    ) -> None:
+        """40 of 100 tasks were returned as the file, and the dashboard scored them."""
+
+        class Mortal(FakeMSProjectApp):
+            dead = False
+
+            def __getattribute__(self, name: str) -> Any:
+                if not name.startswith("_") and name not in ("dead", "quit_called", "call_log"):
+                    if object.__getattribute__(self, "dead"):
+                        raise FakeComError(-2147023174, "The RPC server is unavailable.")
+                return super().__getattribute__(name)
+
+        app = Mortal()
+
+        class Rows:
+            Count = 100
+
+            def Item(self, i: int) -> FakeTask:
+                app.dead = app.dead or i > rows_given
+                if app.dead:
+                    raise FakeComError(-2147023174, "The RPC server is unavailable.")
+                return FakeTask(unique_id=i, task_id=i, name=f"T{i}")
+
+        app._project.Tasks = Rows()
+        parser = _parser_with(app)
+        parser._strict_links = strict
+        if rows_given == 100:
+            # Dies after the last task, before the dates and the resources.
+            real = parser._extract_resources
+
+            def dies(project: Any) -> Any:
+                app.dead = True
+                return real(project)
+
+            parser._extract_resources = dies  # type: ignore[method-assign]
+        with parser, pytest.raises(CorruptScheduleError) as exc:
             parser.parse("x.mpp")
-        assert len(app.opened) == 1
+        assert exc.value.reason == "Project stopped answering part way through the read"
+
+    def test_an_object_wrapped_too_early_is_wrapped_again(self, monkeypatch) -> None:
+        """With type information a refusal has a number, and can be waited out."""
+        monkeypatch.setattr(com_parser.time, "sleep", lambda _seconds: None)
+        monkeypatch.setitem(sys.modules, "win32com", MagicMock())
+        client = MagicMock()
+        monkeypatch.setitem(sys.modules, "win32com.client", client)
+        sys.modules["win32com"].client = client
+
+        class Raw:
+            asked = 0
+
+            def GetTypeInfo(self) -> None:
+                self.asked += 1
+                if self.asked < 4:
+                    raise FakeComError(-2147352567, "not a number that means busy")
+
+        early = FakeMSProjectApp(make_minimal_project())
+        early._oleobj_ = Raw()
+        again = FakeMSProjectApp(make_minimal_project())
+        client.Dispatch.return_value = again
+        with _parser_with(early) as parser:
+            parser.parse("x.mpp")
+        client.Dispatch.assert_called_once_with(early._oleobj_)
+        assert (len(early.opened), len(again.opened)) == (0, 1)
+
+        monkeypatch.setattr(com_parser, "_TYPE_INFORMATION_SECONDS", 0.0)
+        client.Dispatch.side_effect = OSError("no")
+        with _parser_with(early) as parser:
+            parser.parse("x.mpp")
+        assert len(early.opened) == 1, "it works without, so it goes on without"
+
+    @pytest.mark.parametrize("then", ["is refused", "is read", "is read while theirs is edited"])
+    def test_a_file_somebody_opened_before_ours_is_left_alone(self, then: str) -> None:
+        """It was taken for Project's own empty project, and quit over unsaved.
+
+        They opened it in this instance while it was starting.
+        """
+        theirs = make_minimal_project()
+        theirs.FullName = r"C:\Work\Budget.mpp"
+
+        class Both(FakeMSProjectApp):
+            def FileOpenEx(self, path: str, /, *args: object) -> bool:
+                if then == "is refused":
+                    raise FakeComError(-2147352567, "no")
+                self._project.FullName = path
+                return super().FileOpenEx(path, *args)
+
+            def FileClose(self, Save: int = 2, /) -> None:
+                closed.append(self.ActiveProject.FullName)
+                self.ActiveProject = theirs
+
+        closed: list[str] = []
+        app = Both(make_minimal_project())
+        app.ActiveProject = theirs
+        if then == "is read while theirs is edited":
+            real = app._project.Tasks
+
+            class Rows:
+                @property
+                def Count(self) -> int:
+                    app.ActiveProject = theirs
+                    return len(real)
+
+                def Item(self, i: int) -> FakeTask:
+                    return real[i - 1]
+
+            app._project.Tasks = Rows()
+        with _parser_with(app) as parser:
+            if then == "is refused":
+                with pytest.raises(MPOpenError):
+                    parser.parse("ours.mpp")
+            else:
+                assert len(parser.parse("ours.mpp").tasks) == 2
+        assert app.quit_called is False
+        assert [name for name in closed if "Budget" in name] == []
+        assert len(closed) == (1 if then == "is read" else 0)
 
     @pytest.mark.parametrize("answer", ["raises", "false"])
     def test_a_refused_open_does_not_quit_over_somebody_elses_file(self, answer: str) -> None:
@@ -1358,6 +1505,25 @@ class TestUnattendedOpen:
             _parse_with(parser, app._project)
         assert app.quit_called is False
         assert app.closed is False
+
+    def test_an_owner_that_is_slow_to_answer_is_asked_again(self, monkeypatch) -> None:
+        monkeypatch.setattr(com_parser, "_OWNER_SECONDS", 5.0)
+        monkeypatch.setattr(com_parser.time, "sleep", lambda _seconds: None)
+
+        class Slow(FakeMSProjectApp):
+            asked = 0
+
+            def __getattribute__(self, name: str) -> Any:
+                if name == "UserControl":
+                    Slow.asked += 1
+                    if Slow.asked % 3:
+                        raise AttributeError("without type information, a refusal has no number")
+                return super().__getattribute__(name)
+
+        app = Slow(make_minimal_project())
+        with _parser_with(app) as parser:
+            _parse_with(parser, app._project)
+        assert app.closed and app.quit_called
 
     def test_a_file_the_analyst_opens_during_the_read_is_not_closed(self, tmp_path) -> None:
         """``FileClose`` closes the *active* project and discards changes."""

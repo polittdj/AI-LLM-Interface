@@ -67,6 +67,12 @@ started it refuses every call.
 """
 
 _POLL_SECONDS = 0.25
+
+# The files of one drop are read back to back, some of them twice. After one
+# minute without an answer the rest are refused at once, for a time too short
+# to meet somebody who has gone and dealt with Project as the message asks.
+_SILENT_SECONDS = 10.0
+_silent_until = 0.0
 _LOCK = threading.Lock()
 
 # A read that outlived its deadline and has not come back. COM calls
@@ -191,17 +197,18 @@ def shows_a_window(pid: int) -> bool:
         return True
 
 
-def _run_by_us(app: Any) -> bool | None:
+def _run_by_us(app: Any, given_up: threading.Event) -> bool | None:
     """Does Project say that no person started this instance?
 
-    None when it never answered. That is not a no.
+    None when it never answered, or when nobody is waiting any more. That
+    is not a no.
     """
     deadline = time.monotonic() + ANSWER_SECONDS
     while True:
         answer = safe_get(app, "UserControl")
         if isinstance(answer, (bool, int)):
             return not answer
-        if time.monotonic() >= deadline:
+        if given_up.is_set() or time.monotonic() >= deadline:
             return None
         time.sleep(_POLL_SECONDS)
 
@@ -226,11 +233,14 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
     if not _LOCK.acquire(timeout=timeout):
         raise ProjectBusyError(_QUEUED_TOO_LONG)
     started: set[int] = set()
+    asked = threading.Event()
     given_up = threading.Event()
     try:
         if _stranded is not None and _stranded.is_alive():
             raise ProjectBusyError(_STRANDED)
         _stranded = None
+        if time.monotonic() < _silent_until:
+            raise ProjectBusyError(_NO_ANSWER)
         if list_pids():
             raise ProjectBusyError(_ALREADY_OPEN)
 
@@ -249,9 +259,12 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
                     end_process(pid)
 
         def owned_dispatch(prog_id: str) -> Any:
+            asked.set()
             app = dispatch(prog_id)
-            ours = _run_by_us(app)
+            ours = _run_by_us(app, given_up)
             if ours is None:
+                global _silent_until
+                _silent_until = time.monotonic() + _SILENT_SECONDS
                 end_unseen(only_process())
                 raise ProjectBusyError(_NO_ANSWER)
             if not ours:
@@ -284,7 +297,9 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
         finally:
             if worker.is_alive():
                 given_up.set()
-                end_unseen(started)
+                # Still starting: nothing is noted yet, and left hidden it
+                # would have every later read refused.
+                end_unseen(started or (only_process() if asked.is_set() else ()))
                 worker.join(exit_wait)
                 if worker.is_alive():
                     _stranded = worker

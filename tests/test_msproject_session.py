@@ -61,6 +61,7 @@ def _run(work: Any, processes: _Processes, **kwargs: Any) -> Any:
 def _fast_poll(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(session, "_POLL_SECONDS", 0.001)
     monkeypatch.setattr(session, "ANSWER_SECONDS", 0.05)
+    monkeypatch.setattr(session, "_silent_until", 0.0)
     monkeypatch.setattr(session, "_stranded", None)
 
 
@@ -149,6 +150,49 @@ def test_ctrl_c_during_a_read_ends_the_hidden_project_first() -> None:
     assert time.monotonic() - began < 5
     released.set()
     assert processes.ended == [100]
+
+
+def test_ctrl_c_before_project_has_answered_ends_it_too(monkeypatch) -> None:
+    """Nothing had been noted as started yet, so nothing was ended."""
+    monkeypatch.setattr(session, "ANSWER_SECONDS", 30.0)
+    processes = _Processes()
+    silent = FakeMSProjectApp()
+    del silent.UserControl
+
+    def dispatch(_prog_id: str) -> FakeMSProjectApp:
+        processes.running.add(100)
+        return silent
+
+    class Interrupted(threading.Thread):
+        def join(self, timeout: float | None = None) -> None:
+            if processes.running and not processes.ended:
+                raise KeyboardInterrupt
+            super().join(timeout)
+
+    with patch.object(session.threading, "Thread", Interrupted), pytest.raises(KeyboardInterrupt):
+        _run(lambda d: d("x"), processes, dispatch=dispatch, timeout=60.0, exit_wait=5.0)
+    assert processes.ended == [100]
+    assert session._stranded is None, "it went on asking a Project that was gone"
+
+
+def test_the_other_files_of_a_drop_do_not_wait_a_minute_each(monkeypatch) -> None:
+    starts: list[str] = []
+    processes = _Processes()
+
+    def dispatch(prog_id: str) -> FakeMSProjectApp:
+        starts.append(prog_id)
+        silent = FakeMSProjectApp()
+        del silent.UserControl
+        return silent
+
+    for _ in range(4):
+        with pytest.raises(ProjectBusyError, match="got no answer from it"):
+            _run(lambda d: d("x"), processes, dispatch=dispatch)
+    assert len(starts) == 1
+
+    # Once they have dealt with it, it is asked again.
+    monkeypatch.setattr(session, "_silent_until", time.monotonic() - 1)
+    assert _run(lambda d: d("x").UserControl, processes) is False
 
 
 def test_an_owner_that_answers_on_the_second_try_is_believed() -> None:
