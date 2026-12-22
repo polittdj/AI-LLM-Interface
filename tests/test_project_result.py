@@ -12,6 +12,7 @@ from app.engine import compute_cpm
 from app.engine.project_result import (
     compare_critical,
     result_from_project,
+    undated_work,
     without_summaries,
 )
 from app.metrics.dashboard.real_metrics_builder import build_dashboard_metrics
@@ -145,6 +146,32 @@ def test_slack_nobody_read_is_not_taken_for_projects() -> None:
     assert "not available for every task" in metrics.notices[0]
     for slug in ("high_float", "negative_float", "critical_path_test", "cpli"):
         assert "Calculated by this tool" in (cards[f"dcma_{slug}"].basis or "")
+
+
+@pytest.mark.parametrize("date", ["early_start", "early_finish", "late_start", "late_finish"])
+def test_one_unfinished_task_without_a_date_is_enough_to_use_none(date: str) -> None:
+    """It may be the last to finish, and CPLI would measure to another."""
+
+    def missing_from(uid: int, schedule: Schedule) -> Schedule:
+        tasks = [
+            t.model_copy(update={date: None}) if t.unique_id == uid else t
+            for t in schedule.tasks
+        ]
+        return schedule.model_copy(update={"tasks": tasks})
+
+    late = missing_from(2, _late())
+    assert undated_work(late) == (2,)
+    assert result_from_project(late) is None
+    metrics, _ = _dashboard(late)
+    assert "not available for every task" in metrics.notices[0]
+
+    unused = _in_step(
+        _task(3, _at(1, 5), _at(1, 12), percent_complete=100.0),
+        _task(4, _at(1, 5), _at(1, 12), is_active=False),
+        _task(5, _at(1, 5), _at(1, 12), is_summary=True),
+    )
+    for uid in (3, 4, 5):
+        assert result_from_project(missing_from(uid, unused)) is not None
 
 
 def test_what_was_not_read_is_on_the_dashboard() -> None:

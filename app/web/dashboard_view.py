@@ -107,8 +107,10 @@ def dashboard(file_id: str) -> Response | tuple[Response, int] | tuple[str, int]
         "mock_scenario": metrics.mock_scenario or "unknown",
     }
     for card in metrics.cards:
+        # With its basis: a narrative given "n/a" and not why would guess.
         ai_metrics_payload[card.display_name] = (
             f"{card.value_display} [severity={card.severity.value}]"
+            + (f" {card.basis}" if card.basis else "")
         )
 
     ai_sensitive_strings: list[str] = [metrics.original_filename]

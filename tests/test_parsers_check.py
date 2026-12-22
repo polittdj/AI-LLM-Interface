@@ -101,29 +101,53 @@ def test_a_file_that_opens_is_read_and_counted(
     assert _nothing_left(tmp_path)
 
 
+def _dated(*tasks: FakeTask) -> None:
+    for task in tasks:
+        task.EarlyStart = task.EarlyFinish = datetime(2026, 1, 9, 17)
+        task.LateStart = task.LateFinish = datetime(2026, 1, 9, 17)
+
+
 def test_it_says_where_the_time_went_and_how_far_the_two_calculations_agree(
     file: pathlib.Path, monkeypatch, capsys
 ) -> None:
     app = _App()
     first, second = (app._project.Tasks.Item(i) for i in (1, 2))
-    for task in (first, second):
-        task.EarlyFinish = datetime(2026, 1, 9, 17)
-    second.TotalSlack = 960
+    _dated(first, second)
+    second.TotalSlack, second.Predecessors = 960, "1"
     assert _run(app, file, monkeypatch) == 0
     out = capsys.readouterr().out
     assert "tasks, quarter 4 of 4: 0.0 s" in out
-    assert "about 1 kinds of thing" in out
+    assert "about 0 kinds of thing" in out
     # Both have no length, so this tool finds no slack where Project has two days.
     assert "disagree on 1 of 2 unfinished tasks" in out
     assert "STOP COPYING" not in out
     assert "2026" not in out, "a date from the file is in the part meant for pasting"
 
 
+def test_nothing_is_compared_when_part_of_the_network_is_missing(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    """A link this tool left out would show as Project being wrong."""
+    app = _App()
+    first, second = (app._project.Tasks.Item(i) for i in (1, 2))
+    _dated(first, second)
+    assert _run(app, file, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "not compared, because links were left out" in out
+    assert "disagree on" not in out
+
+    second.Predecessors, second.LateFinish = "1", None
+    assert _run(app, file, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "1 unfinished tasks lack a date" in out
+    assert "disagree on" not in out
+
+
 def test_a_summary_row_is_not_a_disagreement(file: pathlib.Path, monkeypatch, capsys) -> None:
     """Longer than the work under it, it would move this tool's finish."""
     app = _App()
     work, summary = (app._project.Tasks.Item(i) for i in (1, 2))
-    work.EarlyFinish = datetime(2026, 1, 9, 17)
+    _dated(work)
     summary.Summary, summary.Duration, summary.Predecessors = True, 9600, ""
     assert _run(app, file, monkeypatch) == 0
     assert "disagree on 0 of 1 unfinished tasks" in capsys.readouterr().out

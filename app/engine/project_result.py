@@ -57,14 +57,34 @@ def _can_be_critical(task: Task) -> bool:
     return task.is_active and not task.is_summary and task.percent_complete < 100.0
 
 
+def undated_work(schedule: Schedule) -> tuple[int, ...]:
+    """UniqueIDs of unfinished tasks that lack an early or a late date.
+
+    A date Project answers with "NA" is not a failed read, so
+    ``Schedule.slack_is_from_project`` does not see it.
+    """
+    return tuple(
+        sorted(
+            t.unique_id
+            for t in schedule.tasks
+            if _can_be_critical(t)
+            and None in (t.early_start, t.early_finish, t.late_start, t.late_finish)
+        )
+    )
+
+
 def result_from_project(schedule: Schedule) -> CPMResult | None:
-    """What Project calculated, or ``None`` if the reader did not bring it.
+    """What Project calculated, or ``None`` if any of it is missing.
+
+    One undated task is enough: it may be the one that finishes last, and
+    CPLI would then measure to another. Finished and inactive tasks and
+    summaries are not looked at, because no figure here uses their dates.
 
     Critical means the same as in :func:`compute_cpm`: no slack, and not
     complete. Project's own flag is not used, because a file can set it to
     mark tasks that do have some slack.
     """
-    if not schedule.slack_is_from_project:
+    if not schedule.slack_is_from_project or undated_work(schedule):
         return None
     critical = frozenset(
         t.unique_id
@@ -117,5 +137,6 @@ __all__ = [
     "CriticalComparison",
     "compare_critical",
     "result_from_project",
+    "undated_work",
     "without_summaries",
 ]

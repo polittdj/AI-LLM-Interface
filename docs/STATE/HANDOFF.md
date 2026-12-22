@@ -4778,7 +4778,13 @@ card printed it under the opposite name. Take the screenshot.
   tasks to hold against Project's window. Those carry dates, come after a
   line that says to stop copying, and name nothing.
 
-Suite: **`2973 passed`**, `ruff` clean. Twenty-five deliberate breakages: 22
+**Codex found three things on `41c9ee3`, all real, each now with a test.** A
+date Project answers with "NA" is not a failed read, so one undated task
+passed as complete and CPLI could measure to another; the narrative model got
+"n/a" without the reason; and `check` compared the two critical paths on a
+network with links left out.
+
+Suite: **`2978 passed`**, `ruff` clean. Thirty deliberate breakages: 27
 caught, three gaps closed with a test each. **None of this has run against
 Microsoft Project.** It makes no call to it that `a6c6b95` did not make.
 

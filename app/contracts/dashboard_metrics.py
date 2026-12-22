@@ -143,7 +143,8 @@ class MetricCard(BaseModel):
 
     basis: str | None = None
     """Whose calculation the value rests on, or why there is no value.
-    ``None`` when it is counted straight from the file's own fields."""
+    ``None`` when it is counted straight from the file's own fields. A
+    fixed sentence with no file content: it goes to the narrative model."""
 
     @field_validator("slug")
     @classmethod

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pathlib
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
 import pytest
@@ -521,6 +521,8 @@ def _behind_its_deadline(_path: str) -> Schedule:
                 duration_minutes=2400,
                 early_start=early,
                 early_finish=late,
+                late_start=early + timedelta(minutes=slack),
+                late_finish=late + timedelta(minutes=slack),
                 total_slack_minutes=slack,
             )
             for uid, slack in ((1, 480), (2, -7200))
@@ -552,4 +554,5 @@ def test_the_limits_of_the_figures_are_on_the_page(
     if page == "dashboard":
         payload = html.split('id="ai-narrative-payload"')[1].split("</script>")[0]
         assert "Negative Float" in payload
+        assert "Not reported. This tool's own critical path does not match" in payload
         assert "Night" not in payload

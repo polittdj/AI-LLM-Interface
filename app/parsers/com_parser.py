@@ -804,10 +804,6 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 f"{unread_link_count} predecessor link(s) were not read and are "
                 f"missing from the task list",
             )
-        slack_is_from_project = self._not_given.isdisjoint(_SCHEDULED_BY_PROJECT) and any(
-            task.early_finish is not None for task in tasks
-        )
-
         try:
             return Schedule(
                 name=safe_get(project, "Name", "") or "",
@@ -827,7 +823,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 calendars=calendars,
                 reader_notes=[*self._notes, *self._default_notes()],
                 reader_summary=summary,
-                slack_is_from_project=slack_is_from_project,
+                slack_is_from_project=self._not_given.isdisjoint(_SCHEDULED_BY_PROJECT),
                 tasks_with_unread_links=unread_links,
             )
         except ValueError as exc:

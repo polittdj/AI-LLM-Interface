@@ -43,6 +43,7 @@ from app.engine import compute_cpm
 from app.engine.project_result import (
     compare_critical,
     result_from_project,
+    undated_work,
     without_summaries,
 )
 from app.models import Schedule
@@ -108,9 +109,15 @@ def _opens(
 
 def _agreement(schedule: Schedule) -> str:
     """How far this tool's own critical path is Project's, as counts."""
+    if schedule.tasks_with_unread_links:
+        # The file was read without them, so a difference would be ours.
+        return "Critical path: not compared, because links were left out."
     project = result_from_project(schedule)
     if project is None:
-        return "Project's own slack was not given for every task, so nothing was compared."
+        return (
+            f"Critical path: not compared. Project did not give slack and dates for "
+            f"every task; {len(undated_work(schedule))} unfinished tasks lack a date."
+        )
     own = compute_cpm(without_summaries(schedule))
     found = compare_critical(schedule, project, own)
     return (

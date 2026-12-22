@@ -1163,10 +1163,7 @@ class TestReaderNotes:
 
     def test_slack_is_projects_only_when_every_task_gave_it(self) -> None:
         def project(**broken: Any) -> FakeProject:
-            finish = datetime(2026, 1, 9, 17)
-            tasks = [
-                FakeTask(unique_id=i, task_id=i, early_finish=finish) for i in (1, 2)
-            ]
+            tasks = [FakeTask(unique_id=i, task_id=i) for i in (1, 2)]
             for prop, value in broken.items():
                 if value is None:
                     delattr(tasks[1], prop)
@@ -1186,9 +1183,6 @@ class TestReaderNotes:
         ):
             assert not self._tolerant(project(**{prop: None})).slack_is_from_project, prop
         assert not self._tolerant(project(TotalSlack="#ERROR")).slack_is_from_project
-        # Dates that never arrive are not Project's dates either.
-        undated = FakeProject(tasks=[FakeTask(unique_id=1, task_id=1)])
-        assert not self._tolerant(undated).slack_is_from_project
 
     def test_where_the_time_went_is_kept(self) -> None:
         project = FakeProject(tasks=[FakeTask(unique_id=i, task_id=i) for i in range(1, 4)])
@@ -1233,8 +1227,7 @@ class TestReaderNotes:
             assert _parse_with(parser, app._project).reader_notes == []
 
     def test_slack_missing_from_one_file_is_not_missing_from_the_next(self) -> None:
-        finish = datetime(2026, 1, 9, 17)
-        good, bad = (FakeTask(unique_id=1, task_id=1, early_finish=finish) for _ in "ab")
+        good, bad = (FakeTask(unique_id=1, task_id=1) for _ in "ab")
         del bad.TotalSlack
         app = FakeMSProjectApp(FakeProject(tasks=[bad]))
         with _parser_with(app) as parser:

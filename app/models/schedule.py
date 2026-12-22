@@ -109,9 +109,10 @@ class Schedule(BaseModel):
     a calendar."""
 
     slack_is_from_project: bool = False
-    """``True`` when every task's early and late dates and slack are what
-    Microsoft Project calculated. ``False`` is the safe default: a zero
-    nobody read must not be taken for a task with no slack."""
+    """``True`` when Microsoft Project answered for every task's early and
+    late dates and slack. The answer for a date can still be that there is
+    none; ``app.engine.project_result`` looks for that. ``False`` is the
+    safe default: a zero nobody read must not be taken for no slack."""
 
     tasks_with_unread_links: list[int] = Field(default_factory=list)
     """UniqueIDs whose predecessor list had a link the reader left out.
