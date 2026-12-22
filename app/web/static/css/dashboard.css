@@ -57,6 +57,20 @@
   font-family: ui-monospace, SFMono-Regular, "Menlo", monospace;
 }
 
+.figure-notices {
+  background-color: var(--color-mock-banner-bg);
+  color: var(--color-mock-banner-fg);
+  border: 1px solid var(--color-mock-banner-border);
+  padding: var(--space-md);
+  margin-bottom: var(--space-lg);
+  border-radius: var(--radius-sm);
+}
+
+.figure-notices ul {
+  margin: var(--space-xs) 0 0;
+  padding-left: 1.25rem;
+}
+
 /* --- Dashboard header / gauge -------------------------------------- */
 
 .dashboard-header {
@@ -259,6 +273,11 @@
   margin: var(--space-xs) 0;
   font-size: 0.875rem;
   color: var(--color-muted);
+}
+
+.card-basis {
+  margin: var(--space-xs) 0;
+  font-size: 0.875rem;
 }
 
 .card-tooltip {

@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 3ad6f77
-git rev-list --count origin/main          # expect: 170
+git rev-parse origin/main                 # expect: a6c6b95
+git rev-list --count origin/main          # expect: 171
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -30,6 +30,7 @@ ls app/documents/xlsx_cache.py            # expect: present; absent means the ca
 ls tests/test_xlsx_unreliable_zero.py     # expect: present; absent means the stored-zero commit has not merged
 ls app/documents/mpp.py                   # expect: present; absent means the native-.mpp commits have not merged
 ls app/engine/network.py                  # expect: present; absent means the inactive-task commit has not merged
+ls app/engine/project_result.py           # expect: present; absent means the Project-slack commit has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -2038,8 +2039,8 @@ Run against the operator's own file in this container:
 | `rapidocr-onnxruntime` 1.4.4 | 100 | **0.92** |
 | `rapidocr-onnxruntime` 1.2.3 | 87 | **0.82** |
 
-Both recovered `Leidos Proprietary`, `Mechanical Systems IPT Lead`,
-`$153,701.77`, `2080`, `$73.90`. Nothing was wrong with the scan.
+Both recovered the page's marking, a labour title and its dollar figures.
+Nothing was wrong with the scan.
 
 #### 2. The dependency marker locked them out — `§8.1s`'s fix was itself a defect
 
@@ -2490,7 +2491,7 @@ by a different branch.
 
 **A zip of twenty files is still twenty files.** Ingest was never the
 bottleneck. On 2026-09-22 the operator attached their twenty-file
-Dynetics/Leidos descope submission and the assembled prompt measured
+cost submission and the assembled prompt measured
 **173,339,309 characters** — refused locally by
 `REQUEST_SANITY_LIMIT_BYTES`, nothing transmitted. Roughly two hundred
 times what a 200K-token context holds (*estimate: ~4 chars/token; this
@@ -4738,3 +4739,77 @@ their order from the parser; a test now holds Microsoft's list written out.
 - A read that reaches the five-minute limit still suggests a password or a
   pool question, which nobody has checked.
 - A row Project will not give is still taken for a blank row, and noted.
+
+### 8.1ap Session of 2026-12-22 (fifth unit) — the file opened, and the dashboard was not using what it said
+
+**The reader opens and reads the operator's file.** On the workstation,
+2026-12-22, commit `a6c6b95`, `python -m app.parsers.check` printed: file of
+9,263,104 bytes, opened in 17 s by Microsoft Project 16.0 build
+16.0.20625, read in 123 s, 2125 tasks, 2702 links, 88 resources, 6
+inactive, 6 notes on what could not be read, no task with a link left out.
+`§8.1ao` is therefore confirmed there. The same file went into `/chat` the
+same morning and was accepted in under two minutes. **No question was asked
+of it, and the dashboard was not opened**: the server's log has no request
+for it. Whether the values are right has still not been checked.
+
+**The six notes were two calendars.** The log had 2119 warnings, one per
+task. One calendar covers 1955 tasks and a note names at most 400, so it
+made five notes; the other 164 made the sixth. Nothing else was unread. The
+chat showed the first note whole, four hundred UIDs in a shape meant for a
+file name.
+
+**Could that make the dashboard wrong? Yes, and calendars were the small
+part.** `compute_cpm` uses no actual date, status date, deadline or holiday
+either. `BUILD-PLAN.md §2.33` has the defect, the fix and its limits. In
+short: slack is Project's own now, the Critical Path Test is withheld when
+the two calculations disagree, and the page says which is which. **The
+reader had been bringing Project's slack all along and nothing on the
+dashboard used it.**
+
+**Looking at the page found what 2949 tests had not.** Logic Density read
+"100.0%, FAIL" beside "Pass: ≥ 95%": the metric counts missing logic and the
+card printed it under the opposite name. Take the screenshot.
+
+- One sentence for each kind of thing not read, in chat and on the dashboard
+  (`Schedule.reader_summary`). The text the model gets still lists every UID.
+- One line in the launcher's window, with a count, in place of one per task.
+- `python -m app.parsers.check` prints where the time went, the number of
+  tasks on which the two calculations disagree, and with `--compare` ten
+  tasks to hold against Project's window. Those carry dates, come after a
+  line that says to stop copying, and name nothing.
+
+**Codex found three things on `41c9ee3`, all real, each now with a test.** A
+date Project answers with "NA" is not a failed read, so one undated task
+passed as complete and CPLI could measure to another; the narrative model got
+"n/a" without the reason; and `check` compared the two critical paths on a
+network with links left out. On `e179510` it found a fourth: a task in a loop
+of links was scored on Project's slack, where the metrics had always skipped
+it. Project Server refuses such a link; nothing was found that says desktop
+Project does.
+
+Suite: **`2979 passed`**, `ruff` clean. Thirty-three deliberate breakages: 30
+caught, three gaps closed with a test each. **None of this has run against
+Microsoft Project.** It makes no call to it that `a6c6b95` did not make.
+
+#### The five-minute limit: what is known, and a proposal nobody has approved
+
+Counted here against the fake: about 44 properties a task and 3 for each
+resource assignment. On the workstation that came to 0.05 s a task, near one
+millisecond a call. **Whether twice the tasks is twice the time is not
+known**; `check` now times each quarter of the table, which will say.
+
+Proposed, to be confirmed with those timings and the operator **before it is
+built**: stop a read that has made no progress for a minute or two, in place
+of one that has taken five minutes in all. A large file then gets the time it
+needs, and one that hangs is found sooner. Fewer calls per task would help
+second. A longer fixed limit would only move the wall.
+
+This tool's own calculation is not free: 3.2 s for 2125 made-up tasks and 26 s
+for 6000, in the container. The dashboard runs it twice for a file with
+summary rows.
+
+#### Next in this line
+
+Read the calendars, working hours and holidays both, and give the engine
+those, actual dates and the status date. Until then `/series` rests on a
+calculation that the dashboard now declines to use.

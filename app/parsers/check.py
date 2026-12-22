@@ -4,13 +4,17 @@ Run on the workstation, with Project closed, from the repository folder::
 
     .\\.venv\\Scripts\\python.exe -m app.parsers.check
 
+With ``--compare`` it then prints ten tasks as the reader read them, to hold
+against Project's own window (:mod:`app.parsers.compare_rows`). That part
+has the file's dates in it and is not for pasting; it says so.
+
 It exists because the only machine with Microsoft Project is not the one
 this tool is written on. It opens a copy as the reader does. If that works
 it reads the whole file and prints the counts and the time. If it is
 refused, it tries the original file and then the fewest options, and at
 last lets Project show its own message.
 
-The output is meant to be pasted into a conversation. It is made of fixed
+The rest of the output is meant to be pasted into a conversation. It is made of fixed
 sentences, numbers and exception class names, so it carries no file name,
 folder, user name or task name. Project's own error text can name any of
 them and is not printed.
@@ -35,9 +39,18 @@ from typing import Any
 
 from app.config import Config
 from app.documents.scratch import discard
+from app.engine import compute_cpm
+from app.engine.project_result import (
+    compare_critical,
+    result_from_project,
+    undated_work,
+    without_summaries,
+)
+from app.models import Schedule
 from app.parsers import com_parser
 from app.parsers._com_helpers import failure_code, safe_get
 from app.parsers.com_parser import OPEN_OPTIONS, MPProjectParser, parse_mpp
+from app.parsers.compare_rows import rows
 from app.parsers.exceptions import (
     MPOpenError,
     ParserError,
@@ -94,25 +107,59 @@ def _opens(
     return opened
 
 
-def _reads(copy: Path) -> None:
+def _agreement(schedule: Schedule) -> str:
+    """How far this tool's own critical path is Project's, as counts."""
+    if schedule.tasks_with_unread_links:
+        # The file was read without them, so a difference would be ours.
+        return "Critical path: not compared, because links were left out."
+    project = result_from_project(schedule)
+    if project is None:
+        return (
+            f"Critical path: not compared. Project did not give slack and dates for "
+            f"every task; {len(undated_work(schedule))} unfinished tasks lack a date."
+        )
+    own = compute_cpm(without_summaries(schedule))
+    found = compare_critical(schedule, project, own)
+    return (
+        f"Critical path: Project and this tool's own calculation disagree on "
+        f"{len(found.differing)} of {found.compared} unfinished tasks."
+    )
+
+
+def _reads(copy: Path, *, compare: bool = False) -> None:
     print("Reading all of it. This can take many minutes. Ctrl+C stops it.", flush=True)
     began = time.monotonic()
-    schedule = parse_mpp(copy, strict_links=False, timeout=_WHOLE_READ_SECONDS)
+    timings: dict[str, float] = {}
+    schedule = parse_mpp(
+        copy, strict_links=False, timeout=_WHOLE_READ_SECONDS, timings=timings
+    )
     took = time.monotonic() - began
     print(
         f"READ in {took:.0f} s: {len(schedule.tasks)} tasks, "
         f"{len(schedule.relations)} links, {len(schedule.resources)} resources, "
         f"{sum(not task.is_active for task in schedule.tasks)} inactive, "
-        f"{len(schedule.reader_notes)} notes on what could not be read, "
+        f"{len(schedule.reader_notes)} notes on what could not be read, about "
+        f"{len(schedule.reader_summary)} kinds of thing, "
         f"{len(schedule.tasks_with_unread_links)} tasks with a link left out."
     )
+    for part, seconds in timings.items():
+        print(f"  {part}: {seconds:.1f} s")
+    print(f"  resource assignments read: {len(schedule.assignments)}")
+    print(_agreement(schedule))
     if took > PARSE_TIMEOUT_SECONDS:
         print(f"The tool itself gives up after {PARSE_TIMEOUT_SECONDS:.0f} s.")
+    if compare:
+        print(
+            "\nSTOP COPYING HERE. What follows is from the file. Compare it with "
+            "Microsoft Project yourself and do not paste it anywhere."
+        )
+        for line in rows(schedule):
+            print(line)
 
 
-def _check(copy: Path, original: Path) -> bool:
+def _check(copy: Path, original: Path, *, compare: bool = False) -> bool:
     if _opens("a copy, as the reader does it", copy, OPEN_OPTIONS):
-        _reads(copy)
+        _reads(copy, compare=compare)
         return True
     others = [
         _opens("the original file", original, OPEN_OPTIONS),
@@ -177,7 +224,9 @@ def _versions() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     """0 when the file was read, 1 when it was not."""
-    given = sys.argv[1:] if argv is None else argv
+    given = list(sys.argv[1:] if argv is None else argv)
+    compare = "--compare" in given
+    given = [argument for argument in given if argument != "--compare"]
     # The same kind of name in the same folder the reader is given.
     copy = Path(Config.UPLOAD_ROOT) / uuid.uuid4().hex / f"{uuid.uuid4().hex}.mpp"
     try:
@@ -194,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{_versions()}, file of {len(payload):,} bytes")
         copy.parent.mkdir(parents=True)
         copy.write_bytes(payload)
-        return 0 if _check(copy, original.resolve()) else 1
+        return 0 if _check(copy, original.resolve(), compare=compare) else 1
     except KeyboardInterrupt:
         print("\nStopped.")
     except ParserError as exc:
@@ -207,7 +256,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    # The reader warns once per task about some things. Those are counted
-    # in the last line, and would bury the lines meant to be pasted.
+    # What the reader warns about is counted in the lines above.
     logging.getLogger("app.parsers").setLevel(logging.CRITICAL)
     sys.exit(main())

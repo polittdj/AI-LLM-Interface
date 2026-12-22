@@ -58,6 +58,17 @@
   <p class="health-headline">{{ metrics.health.headline }}</p>
 </section>
 
+{% if metrics.notices %}
+<section class="figure-notices" aria-label="Limits of these figures">
+  <strong>Before using these figures</strong>
+  <ul>
+    {% for notice in metrics.notices %}
+    <li>{{ notice }}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
 <section
   id="classification-toggle"
   class="classification-toggle"
@@ -212,6 +223,9 @@
       <p class="card-thresholds">
         Pass: {{ card.threshold_pass }}{% if card.threshold_warn %} &middot; Warn: {{ card.threshold_warn }}{% endif %}{% if card.threshold_fail %} &middot; Fail: {{ card.threshold_fail }}{% endif %}
       </p>
+      {% endif %}
+      {% if card.basis %}
+      <p class="card-basis">{{ card.basis }}</p>
       {% endif %}
       {% if card.slug in sparkline_lookup %}
       {% set sl = sparkline_lookup[card.slug] %}

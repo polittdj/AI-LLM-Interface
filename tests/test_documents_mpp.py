@@ -131,7 +131,7 @@ def test_a_chat_attachment_reaches_the_prompt(
     assert not _SCRATCH.search(prompt), "a scratch file name reached the model"
     assert project_app.quit_called
     warnings = " ".join(response.get_json()["warnings"])
-    assert "1 item(s) could not be read" in warnings
+    assert "1 predecessor link(s) were not read" in warnings
 
 
 def test_a_workspace_document_is_stored_with_its_units_and_no_scratch_name(

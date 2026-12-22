@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pathlib
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
 import pytest
@@ -19,12 +20,13 @@ from app import create_app
 from app.config import Config
 from app.engine.exceptions import CircularDependencyError
 from app.metrics.dashboard.parser_backed_provider import ParserBackedMetricsProvider
+from app.models import Schedule, Task
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
     MPOpenError,
 )
-from app.web import dashboard_view
+from app.web import dashboard_series_view, dashboard_view
 
 
 @pytest.fixture()
@@ -502,3 +504,55 @@ def test_a_schedule_that_cannot_be_read_says_so_without_its_path(
     assert response.status_code == 503
     assert said in response.get_data(as_text=True)
     assert "secret-program" not in response.get_data(as_text=True)
+
+
+def _behind_its_deadline(_path: str) -> Schedule:
+    """What the reader brings back from a file with a late task in it."""
+    early, late = datetime(2026, 2, 9, 8, tzinfo=UTC), datetime(2026, 2, 13, 17, tzinfo=UTC)
+    return Schedule(
+        project_calendar_hours_per_day=8.0,
+        project_start=datetime(2026, 1, 5, 8, tzinfo=UTC),
+        status_date=datetime(2026, 2, 6, 17, tzinfo=UTC),
+        tasks=[
+            Task(
+                unique_id=uid,
+                task_id=uid,
+                name=f"T{uid}",
+                duration_minutes=2400,
+                early_start=early,
+                early_finish=late,
+                late_start=early + timedelta(minutes=slack),
+                late_finish=late + timedelta(minutes=slack),
+                total_slack_minutes=slack,
+            )
+            for uid, slack in ((1, 480), (2, -7200))
+        ],
+        reader_summary=["Task calendar 'Night <b>Shift</b>' was not read, for 2 task(s)"],
+        slack_is_from_project=True,
+    )
+
+
+@pytest.mark.parametrize("page", ["dashboard", "series"])
+def test_the_limits_of_the_figures_are_on_the_page(
+    upload_client: FlaskClient, monkeypatch: pytest.MonkeyPatch, page: str
+) -> None:
+    provider = ParserBackedMetricsProvider(parse_fn=_behind_its_deadline)
+    for view in (dashboard_view, dashboard_series_view):
+        monkeypatch.setattr(view, "get_active_provider", lambda: provider)
+    _, response = _upload_and_dashboard(upload_client)
+    if page == "series":
+        response = upload_client.get("/series")
+    html = response.get_data(as_text=True)
+
+    assert response.status_code == 200
+    assert "Before using these figures" in html
+    assert "1 of 2 unfinished tasks" in html
+    assert "Night &lt;b&gt;Shift&lt;/b&gt;" in html, "missing, or not escaped"
+    assert "Uses the total slack Microsoft Project calculated." in html
+    assert "Not reported. This tool" in html
+    # The narrative prompt is built from this block, and may leave the machine.
+    if page == "dashboard":
+        payload = html.split('id="ai-narrative-payload"')[1].split("</script>")[0]
+        assert "Negative Float" in payload
+        assert "Not reported. This tool's own critical path does not match" in payload
+        assert "Night" not in payload

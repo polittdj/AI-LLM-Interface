@@ -18,7 +18,8 @@
 > `main @ eb6a6a6` (167), in the inactive-task commit, against
 > `main @ c4112af` (168), in the dashboard-reader commit, against
 > `main @ 0603d84` (169), in the Stop-icon commit, and against
-> `main @ 3ad6f77` (170), in the open-options commit.**
+> `main @ 3ad6f77` (170), in the open-options commit, and against
+> `main @ a6c6b95` (171), in the Project-slack commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -36,8 +37,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 3ad6f77 (170) or later
-git rev-list --count origin/main             # expect 170+
+git rev-parse origin/main                    # expect a6c6b95 (171) or later
+git rev-list --count origin/main             # expect 171+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -45,6 +46,7 @@ ls app/projects/                             # expect __init__.py, retrieval.py,
 ls app/documents/mpp.py                      # expect present (the native-.mpp unit)
 ls app/engine/network.py                     # expect present (the inactive-task unit)
 ls app/parsers/check.py                      # expect present (the open-options unit)
+ls app/engine/project_result.py              # expect present (the Project-slack unit)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
@@ -92,12 +94,12 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ 3ad6f77`**, 170 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#129 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ a6c6b95`**, 171 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#130 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `2949 passed`**, `ruff
-  check .` clean (2026-12-22, Python 3.13.18). `HANDOFF.md §8.1ao`. **Re-baseline; do not carry the number.**
+- **Baseline at the head that carries this file: `2979 passed`**, `ruff
+  check .` clean (2026-12-22, Python 3.13.18). `HANDOFF.md §8.1ap`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -230,21 +232,19 @@ start a Codex review; marking a draft ready does.
 Nothing here is pre-authorised. Confirm with the operator first.
 
 **→ THE UNIT FOR THE NEXT SESSION: finish native `.mpp` with the
-operator's answers.** The code landed 2026-12-21, `HANDOFF.md §8.1aj`:
-read it first. **It has run on Windows twice, 2026-12-22, and opened
-nothing**; the version that fixes that has not run there. In order:
+operator's answers.** The code landed 2026-12-21, `HANDOFF.md §8.1aj`.
+**It opened and read the operator's file on 2026-12-22**, `§8.1ap`: read
+that first. In order:
 
-0. **START HERE: does the file open now?** Why it did not is in
-   `HANDOFF.md §8.1ao`, reproduced here and not yet confirmed there. Ask for
-   the output of `.\.venv\Scripts\python.exe -m app.parsers.check` if it is
-   not in the chat; its first line says which commit it ran on. If it ends
-   in `READ in … s`, go to item 1. If not, each line says at which step it
-   stopped.
-1. **The workstation run.** The operator closes Microsoft Project, drops a
-   non-CUI `.mpp` in `/chat` and on the dashboard (`/`), and reports what
-   the screen says, how long it took and how many tasks it has. Until
-   that has happened, do not describe the reader as working.
-2. **Compare ten tasks with Microsoft Project's own window**, field by
+0. ~~Does the file open?~~ **Yes**, 2125 tasks in 123 s.
+1. **The dashboard, on the workstation.** The chat accepted the file; no
+   question was asked of it and the dashboard was not opened. Ask what it
+   shows, and for the output of `python -m app.parsers.check`: how many
+   unfinished tasks the two calculations disagree on, and the time each
+   quarter of the task table took. The second answers the proposal about the
+   five-minute limit in `§8.1ap`, **which is not approved**.
+2. **Compare ten tasks with Microsoft Project's own window**
+   (`python -m app.parsers.check --compare` prints them), field by
    field (`mpp-parsing-com-automation §4`): UID, start, finish, duration,
    total slack, critical, links with lag, baseline, constraint, and the
    status date.
@@ -262,6 +262,10 @@ nothing**; the version that fixes that has not run there. In order:
    `BUILD-PLAN.md §2.32` item 7. Question 7 is answered and
    built: the launcher turns the dashboard's reader on, `§8.1am`.
    Question 1 is half answered: Project was there in June 2026.
+
+   **After those: calendars, actual dates and the status date in the
+   engine**, `BUILD-PLAN.md §2.33`. The version comparison still rests on a
+   calculation without them.
 
 6. **The rest of the file's data**, which the operator asked for: notes,
    custom fields, costs, earned value, baselines 1 to 10 and calendars.

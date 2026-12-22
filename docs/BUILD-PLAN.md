@@ -3019,6 +3019,33 @@ AM21 adopted the clean leaf-parity result over a conflicting probe without recor
 
 ---
 
+## 2.33 Amendment AM25 — Slack on the dashboard is Microsoft Project's
+
+**Date:** 2026-12-22
+
+**Type:** Behaviour change (dashboard). `compute_cpm` is unchanged.
+
+**The defect.** `compute_cpm` works from links, durations, lags and constraint dates on one Monday-to-Friday calendar. It uses no actual date, remaining duration, status date, deadline, holiday or task calendar. The dashboard took High Float, Negative Float, the Critical Path Test and CPLI from it. A task fifteen days past its deadline, behind a predecessor that finished four weeks late, had zero slack and passed Negative Float.
+
+**Changes:**
+
+1. **Metrics 6, 7 and 13 use the slack and dates Microsoft Project calculated**, which the reader already brought and nothing used. `app/engine/project_result.py` gives them the shape of a `CPMResult`. Critical still means no slack and not complete; Project's own flag is not used, because a file can set it to include tasks with some slack.
+2. **All or nothing.** If Project would not give one slack, or one unfinished task has no early or late date, the tool's own calculation is used and the page says so. The model's default slack is zero, which would read as critical.
+3. **Metric 12 is reported only when the two calculations agree on every unfinished task.** It needs a driving path, and `driving-slack-and-paths §8` allows one only when the engine's passes match Project's. Otherwise the card reads N/A, says why, and is not in the score.
+4. **Summary rows are left out of Metric 12.** One that spans the project was taken for its finish, and a sound chain failed.
+5. **Each calculated card says whose calculation it rests on**, on the page and in what the narrative model is given, and `DashboardMetrics.notices` puts the disagreement and everything the reader could not read above the cards.
+6. **The Logic Density card shows the share that is tied.** It showed the share *missing* logic beside "Pass: ≥ 95%".
+
+**Limits:**
+
+- **CPLI counts weekdays**, so the path length still has holidays in it.
+- **The version comparison (`/series`) is not changed.** Driving paths, slack changes and manipulation scores still rest on `compute_cpm`. Project's dates cannot be put under the tracer until calendars are read: a holiday between two tasks looks like slack, and the path would stop there. The notice says so.
+- How often the two disagree on a real file is not known. `python -m app.parsers.check` now prints the count.
+
+**Refs:** `HANDOFF.md §8.1ap`; `tests/test_project_result.py`.
+
+---
+
 
 ## 3. Starting State
 

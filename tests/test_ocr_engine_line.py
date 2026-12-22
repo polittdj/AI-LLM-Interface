@@ -99,7 +99,7 @@ def read_by_older_engine(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         PdfExtractor,
         "_try_ocr",
-        lambda self, path, index: OcrResult(text="RATE 73.90", line_count=1, confidence=0.82),
+        lambda self, path, index: OcrResult(text="RATE 12.34", line_count=1, confidence=0.82),
     )
     monkeypatch.setattr(
         pdf_module, "sys", types.SimpleNamespace(version_info=(3, 13, 0, "final", 0))

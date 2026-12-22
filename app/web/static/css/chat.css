@@ -215,7 +215,9 @@ button { font: inherit; }
   color: var(--ink-faint); font-size: 15px; line-height: 1; padding: 2px 6px;
 }
 #attachment-list .drop:hover { color: var(--danger); }
-.attachment-warning {
+/* As specific as the chip rule above, which otherwise draws a long
+   warning as one tall pill. */
+#attachment-list li.attachment-warning {
   width: 100%; font-size: 12px; color: #7a5a12;
   background: var(--warn-bg); border: 1px solid var(--warn-line);
   border-radius: 6px; padding: 6px 10px; margin-top: 6px;
