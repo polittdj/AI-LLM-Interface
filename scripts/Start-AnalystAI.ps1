@@ -106,6 +106,13 @@ if ($inUse) {
 # ---------------------------------------------------------------- #
 $env:FLASK_RUN_PORT = "$Port"
 
+# A schedule dropped on the dashboard is read through Microsoft Project.
+# Without this the dashboard shows made-up figures under a MOCK DATA
+# banner. Set it to 0 before starting to get those back.
+if ([string]::IsNullOrWhiteSpace($env:SCHEDULE_PARSER_ENABLED)) {
+    $env:SCHEDULE_PARSER_ENABLED = "1"
+}
+
 # The server refuses to start without FLASK_SECRET_KEY, which signs the
 # browser's session cookie. A key already set on this machine is used as
 # it is. Otherwise one is generated for this run only: it lives in this

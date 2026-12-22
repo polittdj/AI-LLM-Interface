@@ -169,6 +169,26 @@ def test_launcher_supplies_the_secret_key_the_server_refuses_to_start_without() 
         assert leak not in body, f"the key block uses {leak}"
 
 
+def test_launcher_turns_the_real_schedule_reader_on() -> None:
+    """Nothing did, so a dropped .mpp came back as made-up figures.
+
+    Set before the server starts, and only when the operator has not set it.
+    """
+    from app.config import Config
+
+    code = _code(LAUNCHER)
+    guard = "if ([string]::IsNullOrWhiteSpace($env:SCHEDULE_PARSER_ENABLED)) {"
+    assert guard in code
+    body = code.split(guard, 1)[1].split("\n}", 1)[0].strip()
+    name, value = body.removeprefix("$env:").split(" = ")
+    assert code.count("$env:SCHEDULE_PARSER_ENABLED =") == 1, "set outside the guard"
+    assert code.index(guard) < code.index("Start-Process -FilePath $venvPython")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(name, value.strip('"'))
+        assert Config.is_real_parser_enabled()
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [(None, 5000), ("", 5000), ("  ", 5000), ("5001", 5001), (" 5001 ", 5001)],

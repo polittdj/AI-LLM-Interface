@@ -17,6 +17,14 @@ from flask.testing import FlaskClient
 
 from app import create_app
 from app.config import Config
+from app.engine.exceptions import CircularDependencyError
+from app.metrics.dashboard.parser_backed_provider import ParserBackedMetricsProvider
+from app.parsers.exceptions import (
+    COMUnavailableError,
+    CorruptScheduleError,
+    MPOpenError,
+)
+from app.web import dashboard_view
 
 
 @pytest.fixture()
@@ -452,3 +460,42 @@ def test_dashboard_classification_toggle_both_radios_disabled_in_step_a(
             f"unclassified radio not disabled when CUI_SAFE_MODE={cui_safe}"
         )
         assert 'aria-disabled="true"' in unclassified_radio.group(0)
+
+
+# ----------------------------------------------------------------------
+# A schedule that could not be read
+# ----------------------------------------------------------------------
+
+_PATH_IN_ERROR = r"C:\Users\analyst\AppData\Local\Temp\secret-program.mpp"
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (COMUnavailableError(_PATH_IN_ERROR), "could not start it on this computer"),
+        (MPOpenError(_PATH_IN_ERROR), "Microsoft Project would not open it"),
+        (CorruptScheduleError(_PATH_IN_ERROR), "CorruptScheduleError"),
+        (CircularDependencyError({1, 2}), "CircularDependencyError"),
+    ],
+)
+def test_a_schedule_that_cannot_be_read_says_so_without_its_path(
+    upload_client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+    said: str,
+) -> None:
+    """These were bare 500s, and the launcher now makes them reachable."""
+
+    def unreadable(_path: str) -> None:
+        raise error
+
+    monkeypatch.setattr(
+        dashboard_view,
+        "get_active_provider",
+        lambda: ParserBackedMetricsProvider(parse_fn=unreadable),
+    )
+    _, response = _upload_and_dashboard(upload_client)
+
+    assert response.status_code == 503
+    assert said in response.get_data(as_text=True)
+    assert "secret-program" not in response.get_data(as_text=True)

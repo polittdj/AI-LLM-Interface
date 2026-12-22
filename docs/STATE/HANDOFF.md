@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: eb6a6a6
-git rev-list --count origin/main          # expect: 167
+git rev-parse origin/main                 # expect: c4112af
+git rev-list --count origin/main          # expect: 168
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -4533,8 +4533,69 @@ unproven are in `BUILD-PLAN.md §2.32`. **A prescribed remedy is a claim**
 Project, by a choice the operator left to the session, `§2.32` item 7.
 
 Suite: `2779 passed` on `main`, **`2849 passed`** here, `ruff` clean.
-It splits cleanly into four processes, browser files in their own, and
-then takes 30 seconds instead of 60.
+Four processes, browser files in their own, take 30 seconds instead of
+60. **Give each its own `TMPDIR`**: `test_projects_store.py` compares the
+whole temporary folder before and after, and fails on a file another
+process wrote. Seen once in four runs.
 
 **Not verified:** nothing was compared with Microsoft Project, and the
 version on the workstation is not recorded.
+
+### 8.1am Session of 2026-12-22 (second unit) — a dropped schedule is read, not mocked
+
+`§8.1al` merged as #127, `c4112af`, by a session under the gate: both
+`test` logs read `2849 passed`, and Codex finished on that head with no
+findings, five and a half minutes after the pull request was marked ready.
+
+The operator, 2026-12-21: *"I just want to be able to drag and drop .mpp
+files into the program and have them parse the file and have access to
+all of the underlying data."* That answers `AUDIT §2.3` question 7.
+
+- **The launcher sets `SCHEDULE_PARSER_ENABLED=1`** unless the operator
+  has set it. Nothing did before, so a schedule dropped on the dashboard
+  came back as made-up figures under a MOCK DATA banner.
+- **A schedule that cannot be read gets a sentence, not a 500.** Only
+  "Project is busy" had one. With the flag on, "Project is not installed"
+  and "Project would not open it" became reachable.
+- **Reloading the dashboard no longer reads the file again.**
+  `metrics_for` did its own parse beside the cache the timeline uses, and
+  each parse starts Microsoft Project.
+
+**Codex found two things on `3dad3b6`, both real and both fixed.** The
+dashboard's cache kept the parsed schedule after "End session and delete
+all files", so with the reader on, a CUI task list outlived its file. Every
+route that deletes an upload now calls `forget_uploads`, and a read that
+finishes after its file is gone is not kept. And a page reloaded while it
+was loading started Microsoft Project a second time; requests for the same
+upload now share one read. **Turning a feature on by default is a review of everything
+behind the switch**: both were there before, and neither could happen while
+the switch was off.
+
+**Its second pass found two more, in those fixes.** The wipe listed the
+files through their records first, so one damaged record would have left
+every file on disk; it now goes by file name. And requests waiting on a
+read that failed each tried again, five minutes apiece; they now share the
+failure, and a later request retries. Its third pass found one: deleting a
+single file kept the parsed schedule if the deletion failed part way.
+
+Suite: **`2869 passed`**, `ruff` clean. Fifteen deliberate breakages, all
+caught. The launcher block was not executed: it copies the shape of the
+`FLASK_SECRET_KEY` block, which was.
+
+#### "All of the underlying data" is not done
+
+What the reader takes from a file is the list in
+`com_parser._build_task`. It leaves out **notes, custom fields and their
+names, costs, earned value, baselines 1 to 10, and calendar working
+time**; `schedule_text.NOT_READ` says so in every chat reply that uses a
+schedule. Early and late dates are read and not printed.
+
+It was not widened here on purpose. The reader has never run on Windows
+in its present form, a read has a five-minute limit, and each field costs
+one call to Microsoft Project per task, at a speed nobody has measured.
+So: **the workstation run first, with the time it took and the number of
+tasks.** Then choose between reading more properties one at a time and
+having Project itself write its XML copy into the session folder, which
+is one call and carries the lot. The parsing skill calls that XML lossy
+and says it has no slack; Microsoft's schema reference lists `TotalSlack`,
+`FreeSlack`, `LateStart` and `LateFinish`. Check it on a real file.

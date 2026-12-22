@@ -34,6 +34,7 @@ from flask import (
     url_for,
 )
 
+from app.metrics.dashboard.provider import forget_uploads
 from app.sessions.upload_session import clear_session, get_session_id
 from app.storage.file_store import FileStore
 
@@ -84,7 +85,12 @@ def end_session_form() -> Response:
     back to ``/`` so the browser issues a GET.
     """
     session_id = get_session_id()
-    _file_store().delete_session(session_id)
+    store = _file_store()
+    file_ids = store.stored_file_ids(session_id)
+    try:
+        store.delete_session(session_id)
+    finally:
+        forget_uploads(file_ids)
     clear_session()
     return redirect(url_for("upload_view.index"), code=303)
 

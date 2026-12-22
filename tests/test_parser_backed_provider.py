@@ -96,6 +96,30 @@ def test_metrics_for_happy_path_runs_full_pipeline(tmp_path: pathlib.Path) -> No
     assert seen_paths == [expected_path]
 
 
+def test_reloading_the_dashboard_does_not_read_the_file_again(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Each read starts Microsoft Project; the timeline shares the result."""
+    file_store = FileStore(tmp_path)
+    session_id = uuid.uuid4().hex
+    file_id = _persist_dummy_mpp(file_store, session_id)
+    schedule, _ = _make_schedule_and_cpm()
+    reads: list[str] = []
+
+    provider = ParserBackedMetricsProvider(
+        file_store=file_store,
+        session_id_getter=lambda: session_id,
+        parse_fn=lambda path: reads.append(path) or schedule,
+    )
+    first = provider.metrics_for(file_id=file_id, original_filename="schedule.mpp")
+    assert provider.metrics_for(
+        file_id=file_id, original_filename="schedule.mpp"
+    ) == first
+    provider.metrics_for_many([(file_id, "schedule.mpp")])
+
+    assert len(reads) == 1
+
+
 def test_metrics_for_unknown_file_id_raises_not_found(
     tmp_path: pathlib.Path,
 ) -> None:
