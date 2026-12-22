@@ -4571,7 +4571,7 @@ per upload. **Turning a feature on by default is a review of everything
 behind the switch**: both were there before, and neither could happen while
 the switch was off.
 
-Suite: **`2862 passed`**, `ruff` clean. Thirteen deliberate breakages, all
+Suite: **`2861 passed`**, `ruff` clean. Thirteen deliberate breakages, all
 caught. The launcher block was not executed: it copies the shape of the
 `FLASK_SECRET_KEY` block, which was.
 
