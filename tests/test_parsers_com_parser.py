@@ -40,6 +40,7 @@ from app.parsers.exceptions import (
     CorruptScheduleError,
     MacroSecurityError,
     MPOpenError,
+    ProjectBusyError,
 )
 from app.parsers.msproject_session import run_exclusively
 from tests.fixtures import (
@@ -1286,6 +1287,51 @@ class TestUnattendedOpen:
         assert {"open", "close", "quit", "row 1", "row 2"} <= refused
         assert {"set Visible", "set DisplayAlerts", "set AutomationSecurity"} <= refused
         assert app.closed and app.quit_called
+
+    @pytest.mark.parametrize("what", ["set", "open", "row", "Finish", "resource"])
+    def test_a_project_that_stays_busy_gives_no_schedule(self, monkeypatch, what: str) -> None:
+        """It recovers before the last question, so only the wait itself can tell."""
+        monkeypatch.setattr(_com_helpers, "BUSY_SECONDS", 0.0)
+
+        refused: list[str] = []
+
+        def busy(when: str) -> None:
+            if when == what and not refused:
+                refused.append(when)
+                raise FakeComError(-2147418111, "busy")
+
+        class Row(FakeTask):
+            def __getattribute__(self, name: str) -> Any:
+                busy(name)
+                return super().__getattribute__(name)
+
+        class Items:
+            Count = 1
+
+            def __init__(self, name: str, item: object) -> None:
+                self.name, self.item = name, item
+
+            def Item(self, _i: int) -> object:
+                busy(self.name)
+                return self.item
+
+        class Busy(FakeMSProjectApp):
+            def __setattr__(self, name: str, value: object) -> None:
+                if vars(self).get("starting") and name == "Visible":
+                    busy("set")
+                super().__setattr__(name, value)
+
+            def FileOpenEx(self, path: str, /, *args: object) -> bool:
+                busy("open")
+                return super().FileOpenEx(path, *args)
+
+        project = FakeProject()
+        project.Tasks = Items("row", Row(unique_id=1, task_id=1, name="T"))
+        project.Resources = Items("resource", FakeResource(unique_id=1, resource_id=1))
+        app = Busy(project)
+        app.starting = True
+        with _parser_with(app) as parser, pytest.raises(ProjectBusyError, match="stayed busy"):
+            parser.parse("x.mpp")
 
     @pytest.mark.parametrize("strict", [True, False])
     @pytest.mark.parametrize("rows_given", [0, 40, 100])

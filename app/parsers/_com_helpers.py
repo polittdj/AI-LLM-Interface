@@ -42,6 +42,7 @@ from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 from app.models.enums import ConstraintType, RelationType, ResourceType
+from app.parsers.exceptions import ProjectBusyError
 
 # ---------------------------------------------------------------------------
 # Date conversion
@@ -211,21 +212,31 @@ _BUSY = (-2147418111, -2147417846)
 BUSY_SECONDS = 60.0
 _BUSY_PAUSE_SECONDS = 0.25
 
+_STAYED_BUSY = (
+    "Microsoft Project stayed busy and did not answer for a minute, so the "
+    "file was not read. Add the file again. If it happens again, open "
+    "Microsoft Project yourself, deal with anything it asks, and close it."
+)
+
 T = TypeVar("T")
 
 
 def when_free(call: Callable[[], T]) -> T:  # noqa: UP047 — the launcher accepts 3.11
     """``call()``, made again for as long as Project answers that it is busy.
 
-    It does while it is starting, and may at any time after.
+    It does while it is starting, and may at any time after. One that stays
+    busy raises :class:`ProjectBusyError`, which nothing here may turn into
+    a blank or an empty row.
     """
     deadline = time.monotonic() + BUSY_SECONDS
     while True:
         try:
             return call()
         except Exception as exc:
-            if getattr(exc, "hresult", None) not in _BUSY or time.monotonic() >= deadline:
+            if getattr(exc, "hresult", None) not in _BUSY:
                 raise
+            if time.monotonic() >= deadline:
+                raise ProjectBusyError(_STAYED_BUSY) from exc
         time.sleep(_BUSY_PAUSE_SECONDS)
 
 
@@ -233,7 +244,7 @@ def safe_get(obj: Any, name: str, default: Any = None) -> Any:
     """Read ``obj.name``; return ``default`` if access raises.
 
     "Busy" is not an answer and is waited out: taken for one, it would turn
-    a date into a blank.
+    a date into a blank. If it goes on, the read fails.
 
     ``win32com`` proxies surface a missing property as
     ``AttributeError`` *or* a ``com_error`` depending on the COM
@@ -245,6 +256,8 @@ def safe_get(obj: Any, name: str, default: Any = None) -> Any:
     """
     try:
         return when_free(lambda: getattr(obj, name))
+    except ProjectBusyError:
+        raise
     except Exception:
         return default
 

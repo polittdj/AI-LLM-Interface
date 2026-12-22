@@ -167,6 +167,29 @@ def end_project_process(pid: int) -> None:
         return
 
 
+def started_by_automation(pid: int) -> bool:
+    """Was this process started for a program and not by a person?
+
+    Windows appends ``-Embedding`` to the command line when it does so
+    (https://learn.microsoft.com/windows/win32/com/localserver32). False
+    when unsure: the caller would end the process.
+    """
+    if sys.platform != "win32":
+        return False
+    asked = f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"
+    try:
+        answer = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", asked],
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    line = answer.stdout.decode("utf-8", errors="replace")
+    return line.strip().casefold().endswith(" -embedding")
+
+
 def shows_a_window(pid: int) -> bool:
     """Has this process a window a person can see? True when unsure.
 
@@ -205,7 +228,10 @@ def _run_by_us(app: Any, given_up: threading.Event) -> bool | None:
     """
     deadline = time.monotonic() + ANSWER_SECONDS
     while True:
-        answer = safe_get(app, "UserControl")
+        try:
+            answer = safe_get(app, "UserControl")
+        except ProjectBusyError:
+            return None
         if isinstance(answer, (bool, int)):
             return not answer
         if given_up.is_set() or time.monotonic() >= deadline:
@@ -222,6 +248,7 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
     list_pids: Callable[[], frozenset[int]] = running_project_pids,
     end_process: Callable[[int], None] = end_project_process,
     in_view: Callable[[int], bool] = shows_a_window,
+    by_automation: Callable[[int], bool] = started_by_automation,
 ) -> T:
     """Run ``work`` with sole use of a Project instance it starts itself.
 
@@ -258,6 +285,11 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
                 if not in_view(pid):
                     end_process(pid)
 
+        def end_unanswering() -> None:
+            # Project never said whose it is, so Windows is asked. The
+            # analyst may have started it a moment before this read did.
+            end_unseen(pid for pid in only_process() if by_automation(pid))
+
         def owned_dispatch(prog_id: str) -> Any:
             asked.set()
             app = dispatch(prog_id)
@@ -265,7 +297,7 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
             if ours is None:
                 global _silent_until
                 _silent_until = time.monotonic() + _SILENT_SECONDS
-                end_unseen(only_process())
+                end_unanswering()
                 raise ProjectBusyError(_NO_ANSWER)
             if not ours:
                 # Opened by the analyst between the check and here.
@@ -297,9 +329,12 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
         finally:
             if worker.is_alive():
                 given_up.set()
-                # Still starting: nothing is noted yet, and left hidden it
-                # would have every later read refused.
-                end_unseen(started or (only_process() if asked.is_set() else ()))
+                if started:
+                    end_unseen(started)
+                elif asked.is_set():
+                    # Still starting. Left hidden, it would have every
+                    # later read refused.
+                    end_unanswering()
                 worker.join(exit_wait)
                 if worker.is_alive():
                     _stranded = worker
@@ -343,4 +378,5 @@ __all__ = [
     "run_exclusively",
     "running_project_pids",
     "shows_a_window",
+    "started_by_automation",
 ]

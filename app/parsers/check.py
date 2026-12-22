@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import getpass
 import logging
+import os
 import platform
 import shutil
 import subprocess
@@ -141,9 +142,15 @@ def _remove(copy: Path) -> None:
                 shutil.rmtree(copy.parent, ignore_errors=True)
                 return
             input("Close Microsoft Project, then press Enter here: ")
+    # Named without its path, which has the user name in it.
+    where = (
+        "the folder that UPLOAD_ROOT names"
+        if os.environ.get("UPLOAD_ROOT")
+        else "the asas_uploads folder of your %TEMP% folder"
+    )
     print(
         "A copy of the schedule could not be deleted. Delete it yourself: it is in "
-        "the asas_uploads folder of your %TEMP% folder."
+        f"{where}."
     )
 
 

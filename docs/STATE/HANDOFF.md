@@ -4692,7 +4692,12 @@ workstation.
 - Project has a minute to start answering, not five seconds, and when it
   does not, the message says that and not "Project is open". Every call
   and every property waits while Project says it is busy
-  (`_com_helpers.when_free`).
+  (`_com_helpers.when_free`). One that stays busy for a minute fails the
+  read; it does not become a blank.
+- A Project that never answers is ended only if it shows no window and
+  Windows says a program started it, not a person (`-Embedding` on its
+  command line, `started_by_automation`). That question has not been asked
+  on a real machine; when it gets no answer, nothing is ended.
 - **Every failure says which step failed.** `ParserError.reason` holds
   fixed sentences, exception class names, numbers and UIDs. It is in the
   chat and dashboard messages and in one line in the launcher's window.
@@ -4714,7 +4719,9 @@ workstation.
   first fix made one case worse, by taking a file opened before ours for
   Project's own empty project.
 
-**Two reviews found these with every test green.** The first version of
+**Two reviews found these with every test green**, and Codex found three
+more things after them: the unverified ending above, the blank after a
+minute of "busy", and a wrong folder named for a copy left behind. The first version of
 `check` was also wrong: it left the file's path on the screen it asked to
 have pasted, and made nine attempts under one five-minute limit. It had
 its own copy of the open and close rules; it now uses the reader's,

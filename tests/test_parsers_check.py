@@ -268,7 +268,13 @@ def test_a_copy_project_still_holds_is_deleted_once_project_is_closed(
     with monkeypatch.context() as while_deleting:
         while_deleting.setattr(check, "discard", interrupted)
         _run(_App(), file, monkeypatch)
-    assert "A copy of the schedule could not be deleted" in capsys.readouterr().out
+    assert "in the asas_uploads folder of your %TEMP% folder." in capsys.readouterr().out
+    monkeypatch.setenv("UPLOAD_ROOT", str(tmp_path / "Secret Folder"))
+    held["by Project"] = True
+    _run(_App(), file, monkeypatch)
+    out = capsys.readouterr().out
+    assert "it is in the folder that UPLOAD_ROOT names." in out
+    assert _names_nothing(out)
     held["by Project"] = False
     scratch.retry_left_behind()
 

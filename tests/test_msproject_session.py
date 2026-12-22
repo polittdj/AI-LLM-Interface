@@ -53,7 +53,7 @@ def _run(work: Any, processes: _Processes, **kwargs: Any) -> Any:
         options.pop("dispatch", processes.dispatch),
         list_pids=processes.list,
         end_process=processes.end,
-        **{"in_view": lambda _pid: False, **options},
+        **{"in_view": lambda _pid: False, "by_automation": lambda _pid: True, **options},
     )
 
 
@@ -92,8 +92,15 @@ def test_a_project_opened_between_the_check_and_the_start_is_refused() -> None:
 
 
 @pytest.mark.parametrize("seen", [True, False])
-def test_a_project_that_never_answers_is_ended_only_if_nobody_can_see_it(seen: bool) -> None:
-    """Left hidden, it would have every later read refused as "Project is open"."""
+@pytest.mark.parametrize("ours", [True, False])
+def test_a_project_that_never_answers_is_ended_only_if_it_is_ours_and_hidden(
+    seen: bool, ours: bool
+) -> None:
+    """Left hidden, ours would have every later read refused as "Project is open".
+
+    The analyst's own, started between the check and the read, looks the
+    same until Windows is asked who started it.
+    """
     processes = _Processes()
     app = FakeMSProjectApp()
     del app.UserControl
@@ -108,8 +115,9 @@ def test_a_project_that_never_answers_is_ended_only_if_nobody_can_see_it(seen: b
             processes,
             dispatch=dispatch,
             in_view=lambda _pid: seen,
+            by_automation=lambda _pid: ours,
         )
-    assert processes.ended == ([] if seen else [7])
+    assert processes.ended == ([7] if ours and not seen else [])
     assert app.quit_called is False
 
 
@@ -152,7 +160,8 @@ def test_ctrl_c_during_a_read_ends_the_hidden_project_first() -> None:
     assert processes.ended == [100]
 
 
-def test_ctrl_c_before_project_has_answered_ends_it_too(monkeypatch) -> None:
+@pytest.mark.parametrize("ours", [True, False])
+def test_ctrl_c_before_project_has_answered_ends_it_too(monkeypatch, ours: bool) -> None:
     """Nothing had been noted as started yet, so nothing was ended."""
     monkeypatch.setattr(session, "ANSWER_SECONDS", 30.0)
     processes = _Processes()
@@ -165,14 +174,41 @@ def test_ctrl_c_before_project_has_answered_ends_it_too(monkeypatch) -> None:
 
     class Interrupted(threading.Thread):
         def join(self, timeout: float | None = None) -> None:
-            if processes.running and not processes.ended:
+            if processes.running and not interrupted:
+                interrupted.append(True)
                 raise KeyboardInterrupt
             super().join(timeout)
 
+    interrupted: list[bool] = []
     with patch.object(session.threading, "Thread", Interrupted), pytest.raises(KeyboardInterrupt):
-        _run(lambda d: d("x"), processes, dispatch=dispatch, timeout=60.0, exit_wait=5.0)
-    assert processes.ended == [100]
+        _run(
+            lambda d: d("x"),
+            processes,
+            dispatch=dispatch,
+            timeout=60.0,
+            exit_wait=5.0,
+            by_automation=lambda _pid: ours,
+        )
+    assert processes.ended == ([100] if ours else [])
     assert session._stranded is None, "it went on asking a Project that was gone"
+
+
+def test_a_start_that_blocks_is_ended_at_the_deadline() -> None:
+    """The thread that asked is stuck in the call and cannot end it itself."""
+    processes = _Processes()
+    released = threading.Event()
+
+    def dispatch(_prog_id: str) -> FakeMSProjectApp:
+        processes.running.add(100)
+        released.wait(10)
+        return FakeMSProjectApp()
+
+    with pytest.raises(ProjectTimeoutError):
+        _run(lambda d: d("x"), processes, dispatch=dispatch, timeout=0.05, exit_wait=0.01)
+    assert processes.ended == [100]
+    released.set()
+    assert session._stranded is not None
+    session._stranded.join(5)
 
 
 def test_the_other_files_of_a_drop_do_not_wait_a_minute_each(monkeypatch) -> None:
@@ -192,7 +228,7 @@ def test_the_other_files_of_a_drop_do_not_wait_a_minute_each(monkeypatch) -> Non
 
     # Once they have dealt with it, it is asked again.
     monkeypatch.setattr(session, "_silent_until", time.monotonic() - 1)
-    assert _run(lambda d: d("x").UserControl, processes) is False
+    assert _run(lambda d: d("x").UserControl, processes, exit_wait=0.01) is False
 
 
 def test_an_owner_that_answers_on_the_second_try_is_believed() -> None:
@@ -445,6 +481,26 @@ def test_a_process_is_ended_by_id_and_never_by_name_alone() -> None:
     assert command[command.index("/PID") + 1] == "4312"
     assert "/IM" not in command
     assert "IMAGENAME eq WINPROJ.EXE" in command
+
+
+@pytest.mark.parametrize(
+    ("line", "ours"),
+    [
+        (b'"C:\\Program Files\\Office16\\WINPROJ.EXE" /automation -Embedding\r\n', True),
+        (b'"C:\\Program Files\\Office16\\WINPROJ.EXE"\r\n', False),
+        (b'"C:\\Office16\\WINPROJ.EXE" "C:\\Work\\Plan -Embedding.mpp"\r\n', False),
+        (b"", False),
+    ],
+)
+def test_who_started_a_project_is_read_from_its_command_line(line: bytes, ours: bool) -> None:
+    with patch.object(session.sys, "platform", "win32"), patch.object(
+        session.subprocess, "run"
+    ) as run:
+        run.return_value.stdout = line
+        assert session.started_by_automation(4312) is ours
+        assert "ProcessId=4312" in run.call_args.args[0][-1]
+        run.side_effect = subprocess.TimeoutExpired("powershell", 30)
+        assert session.started_by_automation(4312) is False, "unsure must not end anything"
 
 
 def test_off_windows_nothing_is_run() -> None:

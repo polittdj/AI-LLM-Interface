@@ -99,6 +99,7 @@ from app.parsers.exceptions import (
     MacroSecurityError,
     MPOpenError,
     ParserError,
+    ProjectBusyError,
     reason_of,
 )
 from app.parsers.msproject_session import PARSE_TIMEOUT_SECONDS, run_exclusively
@@ -435,6 +436,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         try:
             self._set("Visible", self._visible)
             self._set("DisplayAlerts", self._visible)
+        except ProjectBusyError:
+            raise
         except Exception as exc:  # noqa: BLE001
             raise COMUnavailableError(
                 "Failed to configure MS Project headless mode",
@@ -457,6 +460,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         # without a prompt. If it does not take, the file is not opened.
         try:
             self._set("AutomationSecurity", _MACROS_FORCE_DISABLED)
+        except ProjectBusyError:
+            raise
         except Exception as exc:  # noqa: BLE001
             raise MacroSecurityError(_MACROS_NOT_DISABLED) from exc
         if safe_get(self._app, "AutomationSecurity") != _MACROS_FORCE_DISABLED:
@@ -591,6 +596,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         arguments = open_arguments(options)
         try:
             opened = when_free(lambda: self._app.FileOpenEx(abs_path, *arguments))
+        except ProjectBusyError:
+            raise
         except Exception as exc:
             raise MPOpenError(
                 f"MS Project refused to open {abs_path}: {exc}",
@@ -835,6 +842,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         for i in range(1, int(count) + 1):
             try:
                 item = when_free(partial(raw.Item, i))
+            except ProjectBusyError:
+                raise
             except Exception:  # noqa: BLE001
                 # A blank row may raise on Item access; treat as null. A
                 # real failure looks the same from here, so it is counted.
@@ -1247,6 +1256,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         for i in range(1, int(count) + 1):
             try:
                 item = when_free(partial(raw.Item, i))
+            except ProjectBusyError:
+                raise
             except Exception:  # noqa: BLE001
                 if counted_as is not None:
                     self._unreadable_items[counted_as] += 1

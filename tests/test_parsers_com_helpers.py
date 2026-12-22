@@ -28,6 +28,7 @@ from app.parsers._com_helpers import (
     safe_get,
     when_free,
 )
+from app.parsers.exceptions import ProjectBusyError
 from tests.fixtures import FakeComError
 
 
@@ -280,6 +281,8 @@ def test_any_other_refusal_is_final_at_once() -> None:
 def test_busy_is_not_waited_for_without_end(monkeypatch) -> None:
     monkeypatch.setattr(_com_helpers, "BUSY_SECONDS", 0)
     always = _BusyFor(10**9)
-    with pytest.raises(FakeComError):
+    with pytest.raises(ProjectBusyError, match="stayed busy"):
         when_free(lambda: always.Finish)
-    assert always.asked == 1
+    with pytest.raises(ProjectBusyError):
+        safe_get(always, "Finish", "a blank")
+    assert always.asked == 2
