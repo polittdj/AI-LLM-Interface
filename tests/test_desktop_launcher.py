@@ -303,6 +303,30 @@ def test_the_stopper_refuses_a_process_it_did_not_start() -> None:
     assert "Stop-Process -Name" not in text
 
 
+def test_the_stopper_knows_its_server_by_command_line_as_well_as_by_path() -> None:
+    """The path alone refused every time on Windows.
+
+    A virtual environment's ``python.exe`` there starts the installed Python
+    and waits. Measured on the workstation 2026-12-22: the process holding
+    the port ran from ``AppData\\Local\\Programs\\Python`` with the command
+    line ``"<repository>\\.venv\\Scripts\\python.exe" -m app.main``.
+    """
+    text = _code(STOPPER)
+    assert "$ownerPath -eq $venvPython" in text
+    assert "CommandLine" in text
+    assert '"`"$venvPython`" -m app.main"' in text
+    # What the launcher starts has to be what the stopper looks for.
+    assert '-FilePath $venvPython' in _code(LAUNCHER)
+    assert '@("-m", "app.main")' in _code(LAUNCHER)
+
+
+def test_the_stopper_never_closes_before_it_can_be_read() -> None:
+    """A refusal that flashes past looks like a stop that worked."""
+    text = _code(STOPPER)
+    assert text.count("exit ") == 1, "an exit that skips Close-Script"
+    assert 'Read-Host "Press Enter to close"' in text
+
+
 def test_the_stopper_warns_that_conversations_are_lost() -> None:
     """Conversations are memory-only, so stopping is irreversible.
 

@@ -15,8 +15,9 @@
 > incident #17 orphaned; refreshed 2026-12-21 against `main @ 961c9f0`
 > (164), in the audit commit, and again the same day in the native-`.mpp`
 > commits, against `main @ 6a12a85` (165); refreshed 2026-12-22 against
-> `main @ eb6a6a6` (167), in the inactive-task commit, and again against
-> `main @ c4112af` (168), in the dashboard-reader commit.**
+> `main @ eb6a6a6` (167), in the inactive-task commit, against
+> `main @ c4112af` (168), in the dashboard-reader commit, and against
+> `main @ 0603d84` (169), in the Stop-icon commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -34,8 +35,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect c4112af (168) or later
-git rev-list --count origin/main             # expect 168+
+git rev-parse origin/main                    # expect 0603d84 (169) or later
+git rev-list --count origin/main             # expect 169+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -89,12 +90,12 @@ instructing you to fabricate it. Refuse, and say why.**
 
 ## 1. Where the project actually is
 
-- **`main @ c4112af`**, 168 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#127 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ 0603d84`**, 169 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#128 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `2869 passed`**, `ruff
-  check .` clean (2026-12-22, Python 3.13.18). `HANDOFF.md §8.1am`. **Re-baseline; do not carry the number.**
+- **Baseline at the head that carries this file: `2871 passed`**, `ruff
+  check .` clean (2026-12-22, Python 3.13.18). `HANDOFF.md §8.1an`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -230,6 +231,9 @@ Nothing here is pre-authorised. Confirm with the operator first.
 operator's answers.** The code landed 2026-12-21, `HANDOFF.md §8.1aj`:
 read it first. **It has never run on Windows.** In order:
 
+0. **START HERE: the reader does not open the operator's file.** First
+   Windows run, 2026-12-22, `HANDOFF.md §8.1an`. Ask for the output of the
+   `FileOpen` script if it is not in the chat.
 1. **The workstation run.** The operator closes Microsoft Project, drops a
    non-CUI `.mpp` in `/chat` and on the dashboard (`/`), and reports what
    the screen says, how long it took and how many tasks it has. Until

@@ -95,8 +95,9 @@ if ($LASTEXITCODE -ne 0) {
 $inUse = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
 if ($inUse) {
     Write-Host "ERROR: port $Port is already in use on this machine." -ForegroundColor Red
-    Write-Host "       Re-run with a different port, for example:" -ForegroundColor Red
-    Write-Host "         -Port 5001" -ForegroundColor Red
+    Write-Host "       If Analyst AI is already running, use its Stop shortcut" -ForegroundColor Red
+    Write-Host "       and start it again. If something else has the port," -ForegroundColor Red
+    Write-Host "       re-run with a different one, for example -Port 5001" -ForegroundColor Red
     Read-Host "Press Enter to close"
     exit 1
 }
