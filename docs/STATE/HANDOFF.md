@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 3fe53c4
-git rev-list --count origin/main          # expect: 182
+git rev-parse origin/main                 # expect: ae97813
+git rev-list --count origin/main          # expect: 183
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md, designs
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -37,6 +37,7 @@ ls tests/test_parsers_read_check.py       # expect: present; absent means the wh
 ls tests/test_parsers_calendars.py        # expect: present; absent means the calendars commit has not merged
 ls tests/test_question_before_the_file_browser.py  # expect: present; absent means the commit that holds a question back during a read has not merged
 ls app/chat/listening.py                  # expect: present; absent means the commit that makes the chat show that it is working has not merged
+ls tests/test_stop_script_runs.py         # expect: present; absent means the commit that made Enter stop Analyst AI has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -5626,9 +5627,7 @@ or `Temp\3`; `PROJECT_ROOT` is set to a folder of its own; **`EGRESS_LOG_PATH` i
 not set**, and the trail in `Temp\3` is one file of 6,646 bytes. There is no other
 numbered folder, so whatever trail earlier sessions had is not in `Temp` any more.
 The operator was given a script that sets the variable for their user and copies the
-file. **To do in the code**: the trail is the control that replaced the ATO halt, so
-its default should not be a folder that ends with a sign-out. `%LOCALAPPDATA%` does
-not roam and is not in OneDrive by default; it was not decided.
+file, and ran it. ~~To do in the code~~: done, `§8.1ax`.
 
 ### 8.1aw Session of 2026-12-23, the third, third unit: a cost has no units
 
@@ -5655,3 +5654,43 @@ nothing of a work or material resource is lost in silence. The first version did
 ask a cost resource at all, and would have passed over a number without a word.
 
 Suite: **`3657 passed`**, `ruff` clean.
+
+### 8.1ax Session of 2026-12-23, the fourth: Enter stops it, and the trail stays
+
+**The Stop icon.** The operator clicked it several times and Analyst AI kept
+running. The process was one that the script recognizes. **Reproduced here by
+running the script**: it asked `Stop it? (y/N)`, Enter meant no, it said "Left
+running." and asked for Enter again. That is what the operator most likely met; what
+they pressed was not recorded. Enter stops it now, N leaves it running, and an answer
+that is neither is not taken for a yes. The last thing said is STOPPED, NOT STOPPED
+with the reason, or NOT CONFIRMED.
+
+**Seen on the way**: where Windows refused to end the process, or any call failed,
+the script ended there and its window closed with it, so nothing was said at all.
+And the process is asked for again after the question, which can stand for hours,
+because Windows gives a process number out again.
+
+`tests/test_stop_script_runs.py` **runs** the script in PowerShell, with the port and
+the processes made up. The tests before it looked for words in its text and were all
+green while it did the wrong thing. They skip where there is no PowerShell, as in the
+managed container (`PWSH` can name one: the Linux archive of PowerShell's GitHub
+releases runs from any folder), and **fail** on a CI runner without one. Windows
+PowerShell 5.1 itself is only on the workstation.
+
+**The audit trail's default place** is `%LOCALAPPDATA%\AnalystAI-Log\ai-transactions.jsonl`
+now, and `~/.local/state/AnalystAI-Log` elsewhere. It was the temporary folder, which
+on the workstation is `Temp\3`, one for each remote desktop session. **The operator's
+own trail was moved by them the same day**: `EGRESS_LOG_PATH` is set for their user to
+`C:\Tool\AnalystAI-Log\ai-transactions.jsonl`, with the 15 entries that were left,
+the first of 2026-12-23. Do not ask them to move it again. A trail that somebody else
+has in a temporary folder is not brought along.
+
+**The test suite wrote into the trail of whoever ran it**, wherever the variable
+pointed: tests are refused on purpose, and a refusal is a line. It has one of its own
+now (`conftest.py`).
+
+**Left as it is**: `PROJECT_ROOT` still defaults to the temporary folder, on purpose
+(`app/projects/store.py`), because it holds content. The operator has it set.
+
+Suite: **`3692 passed`**, `ruff` clean. Twenty deliberate
+breakages, all caught, each by a test of what was broken.

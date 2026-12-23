@@ -380,6 +380,16 @@ def test_the_stopper_never_closes_before_it_can_be_read() -> None:
     assert 'Read-Host "Press Enter to close"' in text
 
 
+@pytest.mark.parametrize("path", BOTH, ids=lambda p: p.name)
+def test_what_the_scripts_run_is_plain_ascii(path: pathlib.Path) -> None:
+    """Windows PowerShell 5.1 reads a file without a byte order mark as ANSI.
+
+    A long dash in UTF-8 then ends in a curly quote, which PowerShell takes
+    for a quote: in a comment nothing happens, in a string the string ends.
+    """
+    assert _code(path).isascii()
+
+
 def test_the_stopper_warns_that_conversations_are_lost() -> None:
     """Conversations are memory-only, so stopping is irreversible.
 

@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import json
 import pathlib
+import sys
+import tempfile
 
 import pytest
 
@@ -146,13 +148,95 @@ def test_the_sink_path_is_configurable(
     assert egress_log_path() == tmp_path / "trail.jsonl"
 
 
-def test_the_sink_path_defaults_outside_the_repository(
+def _default_path(monkeypatch: pytest.MonkeyPatch, platform: str) -> pathlib.Path:
+    monkeypatch.delenv("EGRESS_LOG_PATH", raising=False)
+    monkeypatch.setattr(sys, "platform", platform)
+    return egress_log_path()
+
+
+def test_the_default_place_on_windows_is_the_users_local_data(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The temporary folder there is numbered by session and ends with it.
+
+    Seen on the workstation 2026-12-23: the trail was in ``Temp\\3``. The
+    trail is what the ATO halt was traded for, so its default place has to
+    be there tomorrow.
+    """
+    local = tmp_path / "AppData" / "Local"
+    monkeypatch.setenv("LOCALAPPDATA", str(local))
+    monkeypatch.setenv("TEMP", str(local / "Temp" / "3"))
+    path = _default_path(monkeypatch, "win32")
+    assert path == local / "AnalystAI-Log" / "ai-transactions.jsonl"
+
+
+@pytest.mark.parametrize("value", [None, "", "not/absolute"])
+def test_windows_without_that_variable_uses_the_same_folder_of_the_profile(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, value: str | None
+):
+    monkeypatch.setattr(pathlib.Path, "home", lambda: tmp_path)
+    if value is None:
+        monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    else:
+        monkeypatch.setenv("LOCALAPPDATA", value)
+    path = _default_path(monkeypatch, "win32")
+    assert path.parent == tmp_path / "AppData" / "Local" / "AnalystAI-Log"
+
+
+@pytest.mark.parametrize("value", [None, "", "not/absolute"])
+def test_the_default_place_elsewhere_is_the_users_state_folder(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, value: str | None
+):
+    monkeypatch.setattr(pathlib.Path, "home", lambda: tmp_path)
+    if value is None:
+        monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    else:
+        monkeypatch.setenv("XDG_STATE_HOME", value)
+    path = _default_path(monkeypatch, "linux")
+    assert path.parent == tmp_path / ".local" / "state" / "AnalystAI-Log"
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    path = _default_path(monkeypatch, "linux")
+    assert path.parent == tmp_path / "state" / "AnalystAI-Log"
+
+
+def test_the_sink_path_defaults_outside_the_repository_and_the_temporary_folder(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """A trail inside the tree could be committed. It must not be."""
-    monkeypatch.delenv("EGRESS_LOG_PATH", raising=False)
+    path = _default_path(monkeypatch, sys.platform).resolve()
     repo_root = pathlib.Path(__file__).resolve().parent.parent
-    assert repo_root not in egress_log_path().resolve().parents
+    assert repo_root not in path.parents
+    assert pathlib.Path(tempfile.gettempdir()).resolve() not in path.parents
+
+
+def test_a_user_without_a_home_folder_still_gets_an_answer(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """``Path.home()`` raises ``RuntimeError`` then, which is no ``OSError``."""
+
+    def no_home() -> pathlib.Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(pathlib.Path, "home", no_home)
+    monkeypatch.delenv("EGRESS_LOG_PATH", raising=False)
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    monkeypatch.setattr("app.ai.egress_log._DEFAULT_LOG", None)
+    assert default_log().sink_paths() == ()
+
+
+def test_the_suite_does_not_write_into_the_users_own_trail(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Tests are refused on purpose, and a real trail must not say so.
+
+    Wherever the variable points for this user, and wherever the default
+    is, a test's records go to a folder of the test run (``conftest.py``).
+    """
+    in_force = egress_log_path().resolve()
+    assert pathlib.Path(tempfile.gettempdir()).resolve() in in_force.parents
+    assert in_force != _default_path(monkeypatch, sys.platform).resolve()
 
 
 def test_records_reach_disk_as_json_lines(

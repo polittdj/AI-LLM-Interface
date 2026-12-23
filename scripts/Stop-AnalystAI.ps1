@@ -44,6 +44,34 @@ function Close-Script {
     exit $Code
 }
 
+# Whatever happened, this is the last thing said. On 2026-12-23 the
+# operator clicked this several times and the server kept running: Enter
+# meant no, and "Left running." did not stand out.
+function Close-WithVerdict {
+    param([string]$Verdict, [string[]]$Why)
+    $color = if ($Verdict -eq "STOPPED.") { "Green" } else { "Red" }
+    Write-Host ""
+    Write-Host "$Verdict $($Why[0])" -ForegroundColor $color
+    foreach ($line in ($Why | Select-Object -Skip 1)) {
+        Write-Host $line -ForegroundColor $color
+    }
+    Write-Host ""
+    Close-Script $(if ($Verdict -eq "STOPPED.") { 0 } else { 1 })
+}
+
+function Get-Listener {
+    Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+}
+
+# A fault this script did not foresee. Without this the window closes on it.
+trap {
+    Close-WithVerdict "NOT CONFIRMED." @(
+        "Something went wrong, and Analyst AI may still be running.",
+        "Reason: $($_.Exception.Message)"
+    )
+}
+
 Write-Host ""
 Write-Host "Stopping Analyst AI" -ForegroundColor Cyan
 Write-Host "===================" -ForegroundColor Cyan
@@ -52,21 +80,20 @@ Write-Host ""
 # ---------------------------------------------------------------- #
 # 1. Who is listening?
 # ---------------------------------------------------------------- #
-$listener = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
-    Select-Object -First 1
+$listener = Get-Listener
 
 if (-not $listener) {
-    Write-Host "Nothing is listening on port $Port - it is already stopped." -ForegroundColor Green
-    Write-Host ""
-    Close-Script 0
+    Close-WithVerdict "STOPPED." @(
+        "It was already stopped: nothing is listening on port $Port."
+    )
 }
 
 $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
 if (-not $owner) {
-    Write-Host "Port $Port is held by process $($listener.OwningProcess), which could" -ForegroundColor Yellow
-    Write-Host "not be read. It is probably owned by another user. Not touching it." -ForegroundColor Yellow
-    Write-Host ""
-    Close-Script 1
+    Close-WithVerdict "NOT STOPPED." @(
+        "Port $Port is held by process $($listener.OwningProcess), which could",
+        "not be read. It is probably owned by another user. Not touching it."
+    )
 }
 
 # ---------------------------------------------------------------- #
@@ -101,10 +128,10 @@ if (-not $isOurs) {
     Write-Host "  its path  : $(if ($ownerPath) { $ownerPath } else { '<unreadable>' })" -ForegroundColor Gray
     Write-Host "  expected  : $venvPython" -ForegroundColor Gray
     Write-Host ""
-    Write-Host "Refusing to stop a process this tool did not start." -ForegroundColor Red
-    Write-Host "If your server runs on another port, pass -Port <number>." -ForegroundColor Yellow
-    Write-Host ""
-    Close-Script 1
+    Close-WithVerdict "NOT STOPPED." @(
+        "Refusing to stop a process this tool did not start.",
+        "If your server runs on another port, pass -Port <number>."
+    )
 }
 
 # ---------------------------------------------------------------- #
@@ -122,34 +149,57 @@ if (-not $Force) {
     Write-Host "so they cannot be recovered. Project workspaces are on disk" -ForegroundColor Yellow
     Write-Host "and are unaffected." -ForegroundColor Yellow
     Write-Host ""
-    $answer = Read-Host "Stop it? (y/N)"
-    if ($answer -notmatch '^[Yy]') {
-        Write-Host "Left running." -ForegroundColor Cyan
-        Write-Host ""
-        Close-Script 0
+    # Enter stops it (operator, 2026-12-23): whoever clicked an icon named
+    # Stop has said what they want. An answer that is neither yes nor Enter
+    # is not taken for one, because the conversations cannot be recovered.
+    $answer = "$(Read-Host "Press Enter to stop it, or type N and Enter to leave it running")"
+    if ($answer.Trim() -notmatch '^(y|yes)?$') {
+        Close-WithVerdict "NOT STOPPED." @(
+            "Analyst AI is still running, because you answered '$($answer.Trim())'."
+        )
     }
 }
 
 # ---------------------------------------------------------------- #
 # 4. Stop it
 # ---------------------------------------------------------------- #
-Stop-Process -Id $owner.Id -ErrorAction Stop
+# The question can stand for hours, and Windows gives a process number out
+# again. So the port is asked once more who holds it.
+$listener = Get-Listener
+if ($listener -and $listener.OwningProcess -ne $owner.Id) {
+    Close-WithVerdict "NOT STOPPED." @(
+        "Another process has taken port $Port since the question was asked.",
+        "Analyst AI may have been started again. Run Stop once more."
+    )
+}
+
+$refusal = $null
+if ($listener) {
+    try { Stop-Process -Id $owner.Id -ErrorAction Stop }
+    catch { $refusal = $_.Exception.Message }
+}
 
 # Confirm rather than assume. A stop that reports success while the
 # port is still held is the failure this loop exists to catch.
 $stopped = $false
 foreach ($attempt in 1..20) {
+    if (-not (Get-Listener)) { $stopped = $true; break }
     Start-Sleep -Milliseconds 250
-    $still = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-    if (-not $still) { $stopped = $true; break }
 }
 
-Write-Host ""
 if ($stopped) {
-    Write-Host "Stopped. Port $Port is free." -ForegroundColor Green
-} else {
-    Write-Host "WARNING: sent the stop, but port $Port is still held after 5s." -ForegroundColor Yellow
-    Write-Host "         Check for a second instance, or re-run this script." -ForegroundColor Yellow
+    Close-WithVerdict "STOPPED." @(
+        "Analyst AI is no longer running, and port $Port is free.",
+        "Its page in the browser stays open but no longer works. Close it."
+    )
 }
-Write-Host ""
-Close-Script $(if ($stopped) { 0 } else { 1 })
+if ($refusal) {
+    Close-WithVerdict "NOT STOPPED." @(
+        "Analyst AI is still running. Windows refused to end it.",
+        "Reason: $refusal"
+    )
+}
+Close-WithVerdict "NOT STOPPED." @(
+    "Analyst AI was told to stop, but port $Port is still held after 5 seconds.",
+    "Run Stop once more, or close the window that Analyst AI was started in."
+)
