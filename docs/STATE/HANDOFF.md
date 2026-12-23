@@ -4934,6 +4934,23 @@ of the change, and did not repeat the forty-one.** Three reviews were in
 when this was first committed: wording to correct, nothing that breaks.
 The fourth, which runs the mutants again, was still out.
 
+**A second commit, `3dd7249`, carries the fixes the four asked for:
+`3115 passed`, `ruff` clean.** The agent that wrote them was stopped
+before it reported, when the operator's weekly allowance for the model
+ran out. This session ran the suite on its work and read the one change
+outside tests and documents, a field's docstring in `app/config.py`.
+**It did not check the six review items one by one**: they are listed in
+a comment on the pull request, and the session that merges it holds each
+against that commit's diff first.
+
+**A guard that is not chained is not a guard.** The check written to stop
+that commit if `app/config.py` had changed in code did fail, on the
+docstring, which it took for code; the commands after it were not joined
+to it, so the commit and the push went ahead and the note meant for this
+file was skipped. The change was read afterwards and is documentation.
+`3dd7249`'s message says this section records its limits; it did not until
+the commit after it.
+
 #### What exists against each clause of the ruling
 
 Nine agents read one subsystem each and nine more attacked what they
