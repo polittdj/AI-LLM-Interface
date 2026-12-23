@@ -7,6 +7,10 @@
             "mcp__github__list_branches",
             "mcp__github__get_file_contents",
 
+            "mcp__Microsoft_Learn__microsoft_docs_search",
+            "mcp__Microsoft_Learn__microsoft_docs_fetch",
+            "mcp__Microsoft_Learn__microsoft_code_sample_search",
+
             "Bash(git rev-list)",
             "Bash(git rev-list *)",
             "Bash(git fetch)",

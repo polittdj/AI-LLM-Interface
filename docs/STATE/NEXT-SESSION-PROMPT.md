@@ -24,8 +24,8 @@
 > `main @ 53edc35` (173), in the hidden-dashboard commit; refreshed
 > 2026-12-23 against `main @ 75890a6` (174), in the commit that gave the
 > stand-in for Project its shape, against `main @ d12b76f` (175), in the Stop
-> and Resume commit, and against `main @ b327ae8` (176), in the
-> failed-launch commit.**
+> and Resume commit, against `main @ b327ae8` (176), in the failed-launch
+> commit, and against `main @ cfd9d14` (177), in the whole-or-refused commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -43,8 +43,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect b327ae8 (176) or later
-git rev-list --count origin/main             # expect 176+
+git rev-parse origin/main                    # expect cfd9d14 (177) or later
+git rev-list --count origin/main             # expect 177+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -56,6 +56,7 @@ ls app/engine/project_result.py              # expect present (the Project-slack
 ls tests/test_parsers_leveling.py            # expect present (the leveling unit)
 ls tests/test_legacy_dashboard_switch.py     # expect present (the hidden-dashboard unit)
 ls tests/test_fake_project_shape.py          # expect present (reader unit, build-order step 2)
+ls tests/test_parsers_read_check.py          # expect present (reader unit, build-order steps 5 and 6)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
@@ -113,11 +114,11 @@ instructing you to fabricate it. Refuse, and say why.**
   deleting its code, *"Hidden is enough"*. `HANDOFF.md §8.1ar`. Do not
   queue work on the dashboard, `/series`, the metric cards or Milestones
   13, 13b and 14.
-- **`main @ b327ae8`**, 176 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#135 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ cfd9d14`**, 177 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#136 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `3176 passed`**, `ruff
+- **Baseline at the head that carries this file: `3366 passed`**, `ruff
   check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1as`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
@@ -284,9 +285,11 @@ the way. Nothing after step 2 is approved; propose, then build.
    **Build from `docs/STATE/READER-UNIT-DESIGN.md`.** It is agents'
    testimony, attacked but not built: re-read the code it cites, and put
    its three decisions to the operator first. **Done 2026-12-23: all
-   three are answered at its top, and steps 2 to 4 of its build order
-   are built (`HANDOFF.md §8.1as`). Next is step 5, the proof that a read
-   is whole.**
+   three are answered at its top, and steps 2 to 6 of its build order
+   are built (`HANDOFF.md §8.1as`). Next in the reader is step 7, the limit
+   on silence, by itself: the operator put steps 8 and 9 after items 5 to 7
+   below. Items 5 to 7 are worked on at the same time as the reader, on a
+   branch and a pull request of their own.**
    Not approved, propose it: keeping the parsed `Schedule` beside the
    text, which the chat throws away.
 5. **The file's data, and checking it.** The operator asked for "all of
@@ -316,6 +319,10 @@ the way. Nothing after step 2 is approved; propose, then build.
 - **Never pass a named argument to a call on Project.** It raises when
   the object was wrapped while Project was starting, and otherwise drops
   what follows a gap and says nothing. `HANDOFF.md §8.1ao`.
+- **An agent you send out uses no connected tool** (Microsoft Learn, GitHub
+  and the rest). Each such call stops and asks the operator, who on
+  2026-12-23 had to click through dozens and ordered it to end. Say it in the
+  agent's prompt; look things up yourself.
 - **End a session's hand-over prompt with the model, the effort level and
   whether to use ultracode** (operator, 2026-12-22).
 

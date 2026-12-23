@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: b327ae8
-git rev-list --count origin/main          # expect: 176
+git rev-parse origin/main                 # expect: cfd9d14
+git rev-list --count origin/main          # expect: 177
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -33,6 +33,7 @@ ls app/engine/network.py                  # expect: present; absent means the in
 ls app/engine/project_result.py           # expect: present; absent means the Project-slack commit has not merged
 ls tests/test_legacy_dashboard_switch.py  # expect: present; absent means the hidden-dashboard commit has not merged
 ls tests/test_fake_project_shape.py       # expect: present; absent means the stand-in-for-Project commit has not merged
+ls tests/test_parsers_read_check.py       # expect: present; absent means the whole-or-refused commit has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -5306,3 +5307,40 @@ the figure and not the file.
 Project gives no count; and a row lost on a file that also has rows standing for
 other projects' tasks, if Project answers it with nothing and leaves exactly as
 many of those out of its count.
+
+#### Fifth unit: one walk, and a row withheld on purpose (build-order step 6)
+
+- **The assignments are read while their task's row is held.** The second walk
+  over the task table is gone, and with it about four calls a task. Every row,
+  every task's `Assignments` and every item is fetched once, which a test
+  counts.
+- The timing lines have new names, so that an old paste is not taken for the
+  same measure: "resources", and "tasks and their assignments, quarter n of 4".
+- **`check --withhold-a-row`** reads the file once more through a stand-in for
+  Project's task table that answers nothing for one row that holds a task. That
+  read must be refused, for that row: any other refusal, or none, fails the
+  check. It is the only way to see the rule work on a real file.
+
+Suite: **`3366 passed`**, `ruff` clean, after both units. Deliberate
+breakages: 51 for the fourth unit and 14 for this one, each caught. The reader
+of #136 and this one gave the same schedules for 600 made-up healthy projects,
+but for MaxUnits, which is no longer asked of materials and costs. **Neither
+unit has run against Microsoft Project.**
+
+#### What the operator decided on 2026-12-23, after #136
+
+- Steps 5 and 6 share one pull request, as two commits. That is an exception to
+  "one step per pull request", for these two.
+- Then step 7, the limit on silence. **Steps 8 and 9, the live count and the Stop
+  button, wait until after the chat work**: accurate answers, trends, several
+  models.
+- The reader and the chat are worked on at the same time, on two branches with
+  one pull request each. They touch different files.
+- "I approve all requests for this session", of that session's plan.
+
+**Agents must use no connected tool.** That session's agents made 118 lookups
+through them, 115 on Microsoft's documentation, and each one that asked stopped
+until the operator clicked, up to nine minutes. A rule in
+`.claude/settings.json` allows those lookups; it did not stop the prompts in the
+session that added it, and whether it does in a new one has not been seen. The
+session itself looks things up, or an agent works from pages already read.

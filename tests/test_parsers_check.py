@@ -123,7 +123,8 @@ def test_it_says_where_the_time_went_and_how_far_the_two_calculations_agree(
     second.TotalSlack, second.Predecessors = 960, "1"
     assert _run(app, file, monkeypatch) == 0
     out = capsys.readouterr().out
-    assert "tasks, quarter 4 of 4: 0.0 s" in out
+    assert "  resources: 0.0 s" in out
+    assert "tasks and their assignments, quarter 4 of 4: 0.0 s" in out
     assert "about 0 kinds of thing" in out
     # Both have no length, so this tool finds no slack where Project has two days.
     assert "disagree on 1 of 2 unfinished tasks" in out
@@ -315,6 +316,92 @@ def test_a_read_that_is_not_whole_shows_the_figures_and_stops(
         f"STOPPED (IncompleteReadError): {why}",
     ]
     assert "READ in" not in shown.out and "\nREAD IN FULL" not in shown.out
+
+
+def _withheld(app: FakeMSProjectApp, path: object, monkeypatch: pytest.MonkeyPatch) -> int:
+    monkeypatch.setattr(com_parser, "_default_dispatch", lambda _prog_id: app)
+    return check.main(["--withhold-a-row", str(path)])
+
+
+def test_a_row_withheld_on_purpose_is_refused_with_both_figures(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, capsys
+) -> None:
+    """The one way to see the rule at work on a real file and a real Project."""
+    app = _App()
+    app._project.Tasks = [None, app._project.Tasks.Item(1), app._project.Tasks.Item(2)]
+    assert _withheld(app, file, monkeypatch) == 0
+    shown = capsys.readouterr()
+    lines = [line for line in shown.out.splitlines() if line]
+    assert lines[-2:] == [
+        "Proving the check: reading again with one task row withheld from the reader. This "
+        "read must be refused.",
+        "REFUSED, AS IT SHOULD BE: Microsoft Project counts 2 tasks and 1 were read; 2 row(s) "
+        "were blank and 0 would not answer",
+    ]
+    # After the ordinary read, which is whole, and each in a Project of its own.
+    assert shown.out.index("READ IN FULL") < shown.out.index("Proving the check")
+    assert len(app.opened) == app.call_log.count("Quit:SaveChanges=0") == 3
+    assert app.call_log.count("FileClose:Save=0") == 3
+    assert _names_nothing(shown.out + shown.err)
+    assert _nothing_left(tmp_path)
+
+    assert _run(app, file, monkeypatch) == 0
+    assert "Proving the check" not in capsys.readouterr().out
+    assert len(app.opened) == 3 + 2
+
+
+def test_the_ten_tasks_stay_below_the_line_that_ends_the_copying(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(com_parser, "_default_dispatch", lambda _prog_id: _App())
+    assert check.main(["--compare", "--withhold-a-row", str(file)]) == 0
+    for_pasting, for_the_screen = capsys.readouterr().out.split("STOP COPYING HERE")
+    assert "REFUSED, AS IT SHOULD BE" in for_pasting
+    assert "UNIQUE ID " in for_the_screen and "UNIQUE ID " not in for_pasting
+
+
+def test_a_check_that_misses_the_row_says_so_and_fails(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(com_parser, "shortfall", lambda _check: "")
+    assert _withheld(_App(), file, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "THE CHECK DID NOT CATCH A MISSING ROW. Paste all of this." in out
+    assert "AS IT SHOULD BE" not in out
+
+
+def test_a_refusal_for_another_reason_proves_nothing(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    first, second = (app._project.Tasks.Item(i) for i in (1, 2))
+
+    class ThenRefuses(FakeTask):
+        def __getattribute__(self, name: str) -> object:
+            if name == "WBS" and len(app.opened) == 3:
+                raise FakeComError(-2147352567, "Exception occurred.")
+            return super().__getattribute__(name)
+
+    second.__class__ = ThenRefuses
+    monkeypatch.setattr(com_parser, "_AGAIN_SECONDS", 0.0)
+    monkeypatch.setattr(com_parser, "shortfall", lambda _check: "")
+    assert first.UniqueID == 1
+    assert _withheld(app, file, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "REFUSED, BUT NOT FOR THE MISSING ROW: Microsoft Project would not give" in out
+    assert "AS IT SHOULD BE" not in out
+
+
+def test_nothing_is_proven_on_a_file_that_is_refused_anyway(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    app._project.Tasks = [None, *(app._project.Tasks.Item(i) for i in (1, 2))]
+    app._project.NumberOfTasks = 3
+    assert _withheld(app, file, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "NOT READ IN FULL" in out
+    assert "Proving the check" not in out
 
 
 def test_a_resources_side_that_was_not_given_is_said_so(

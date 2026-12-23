@@ -778,10 +778,11 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         """Walk the ``Project`` COM graph into a :class:`Schedule`, or refuse.
 
         Resources come first, so that an assignment to one that is not in
-        the list is refused where it is read. The task table is walked
-        twice, once for the tasks and once for their assignments. Links
-        come last, because Project writes them by row ID and not by
-        UniqueID (parser gotcha P6): ``id_map`` has to be complete.
+        the list is refused where it is read. Everything about a task is
+        read while its row is held: until 2026-12-23 a second walk over the
+        table fetched the assignments, and what it could not fetch again was
+        left out. Links come last, because Project writes them by row ID and
+        not by UniqueID (parser gotcha P6): ``id_map`` has to be complete.
         """
         self._notes = []
         self._noted = defaultdict(list)
@@ -812,16 +813,17 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 
         began = time.monotonic()
         resource_table, resources = self._extract_resources(project)
-        on_resources = time.monotonic() - began
+        resource_types = {each.unique_id: each.resource_type for each in resources}
+        self.timings["resources"] = time.monotonic() - began
 
         # ------------------------------------------------------------
-        # Pass 1 — tasks (by index per P15)
+        # Tasks and their assignments (by index per P15)
         # ------------------------------------------------------------
         task_table = self._table(project, "Tasks")
         check.rows_before = self._count(task_table, "Tasks")
         check.tasks_counted = self._count(project, "NumberOfTasks")
         tasks: list[Task] = []
-        rows: list[tuple[int, int, int]] = []
+        assignments: list[ResourceAssignment] = []
         id_map: dict[int, int] = {}
         raw_predecessors: list[tuple[int, str | None]] = []
         delayed: list[int] = []
@@ -853,8 +855,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             check.assignments_listed += listed
             check.rows_numbered_as_fetched += task.task_id == row
             tasks.append(task)
-            if held is not None:
-                rows.append((row, unique_id, listed))
+            assignments.extend(
+                self._read_assignments(held, unique_id, listed, resource_types)
+            )
             id_map[task.task_id] = task.unique_id
             delay = self._minutes(raw_task, unique_id, "LevelingDelay")
             if delay and task.is_active and not task.is_summary:
@@ -865,7 +868,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         marks.append(time.monotonic())
         for quarter in range(4):
             first, last = (len(marks) - 1) * quarter // 4, (len(marks) - 1) * (quarter + 1) // 4
-            self.timings[f"tasks, quarter {quarter + 1} of 4"] = marks[last] - marks[first]
+            self.timings[f"tasks and their assignments, quarter {quarter + 1} of 4"] = (
+                marks[last] - marks[first]
+            )
 
         without_hours = sum(
             len(uids)
@@ -882,19 +887,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 without_hours,
             )
 
-        # ------------------------------------------------------------
-        # Pass 2 — assignments, held to what each task listed in pass 1
-        # ------------------------------------------------------------
-        began = time.monotonic()
-        assignments = self._extract_assignments(
-            task_table, rows, {each.unique_id: each.resource_type for each in resources}
-        )
         check.rows_after = self._count(task_table, "Tasks")
         check.resource_rows_after = self._count(resource_table, "Resources")
-        self.timings["resources and assignments"] = (
-            on_resources + time.monotonic() - began
-        )
-
         calendars = self._extract_calendars(
             project,
             default_calendar_name,
@@ -1464,54 +1458,30 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             self._not_given("task", "Assignments")
         return None if held is _REFUSED else held
 
-    def _extract_assignments(
+    def _read_assignments(
         self,
-        table: Any,
-        rows: list[tuple[int, int, int]],
+        held: Any,
+        unique_id: int,
+        listed: int,
         resource_types: dict[int, ResourceType],
-    ) -> list[ResourceAssignment]:
-        """Every assignment each task said it has: ``rows`` is pass 1's list
-        of (row, UniqueID, number of assignments).
+    ) -> Iterator[ResourceAssignment]:
+        """Every one of the ``listed`` assignments a task holds, or a refusal.
 
-        Walked through the tasks because Project documents no collection of
-        a project's assignments.
+        One that names no resource is read and noted, and is not among them.
+        Read through the tasks because Project documents no collection of a
+        project's assignments.
         """
-        check = self._check
-        found: list[ResourceAssignment] = []
-        for row, unique_id, listed in rows:
-            raw_task = self._row(table, "Tasks", row)
-            if (
-                raw_task is _REFUSED
-                or raw_task is None
-                or self._unique_id(raw_task, "task", row) != unique_id
-            ):
-                raise self._incomplete(
-                    f"row {row} no longer holds UniqueID={unique_id}",
-                    reason=f"the task on row {row} was not there again when its resource "
-                    f"assignments were read",
-                )
-            held = self._assignments_of(raw_task)
-            if held is None:  # given in pass 1 and not now: refused at the end
-                continue
-            now = self._count(held, "Assignments", unique_id)
-            if now != listed:
-                raise self._incomplete(
-                    f"Assignments.Count of UniqueID={unique_id} changed",
-                    reason=f"UID {unique_id} listed {listed} resource assignments and "
-                    f"then {now} while the file was being read",
-                )
-            for number in range(1, listed + 1):
-                raw = self._item(
-                    held,
-                    number,
-                    "resource assignment",
-                    f"resource assignment {number} of {listed} on UID {unique_id}",
-                )
-                assignment = self._build_assignment(raw, unique_id, resource_types)
-                check.assignments_read += 1
-                if assignment is not None:
-                    found.append(assignment)
-        return found
+        for number in range(1, listed + 1):
+            raw = self._item(
+                held,
+                number,
+                "resource assignment",
+                f"resource assignment {number} of {listed} on UID {unique_id}",
+            )
+            assignment = self._build_assignment(raw, unique_id, resource_types)
+            self._check.assignments_read += 1
+            if assignment is not None:
+                yield assignment
 
     def _build_assignment(
         self, raw: Any, unique_id: int, resource_types: dict[int, ResourceType]

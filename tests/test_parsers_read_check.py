@@ -320,8 +320,6 @@ def test_a_table_that_changes_during_the_read_is_refused(which: str) -> None:
     project = FakeProject(tasks=[task], resources=[resource])
     project.NumberOfTasks = project.NumberOfResources = 1
     item = task if which == "Tasks" else resource
-    # The task table is counted a third time, by the walk for assignments,
-    # if that walk is one that counts.
     setattr(project, which, _Answers([1, 2], {1: [item], 2: [None]}))
     table = "task" if which == "Tasks" else "resource"
     assert _refusal(project).reason == (
@@ -442,35 +440,6 @@ def test_a_task_that_will_not_give_its_assignments_has_not_got_none(given: str |
     assert "Assignments for 1 task(s)" in _refusal(project).reason
 
 
-def test_assignments_that_differ_between_the_two_walks_are_refused() -> None:
-    project, first, _, held = _staffed()
-    first.Assignments = _Answers([2, 1], {1: [held], 2: [held]})
-    project.Resources.Item(1).Assignments = project.Resources.Item(2).Assignments = []
-    assert _refusal(project).reason == (
-        "UID 101 listed 2 resource assignments and then 1 while the file was being read"
-    )
-
-
-@pytest.mark.parametrize("then", ["another task", "nothing", "an error"])
-def test_a_row_that_is_another_one_in_the_second_walk_is_refused(then: str) -> None:
-    """Its assignments were left out, silently."""
-    first, second = _tasks(2)
-
-    class Rows(_Answers):
-        def Item(self, index: int, /) -> Any:
-            found = super().Item(index)
-            if found == "an error":
-                raise FakeComError(-2147352567, "Exception occurred.")
-            return found
-
-    answer = {"another task": first, "nothing": None, "an error": "an error"}[then]
-    project = FakeProject(tasks=[first, second])
-    project.NumberOfTasks = 2
-    project.Tasks = Rows([2], {1: [first], 2: [second, answer]})
-    reason = _refusal(project).reason
-    assert reason.startswith("the task on row 2 was not there again when its resource assignments")
-
-
 def test_the_resources_side_is_reported_and_decides_nothing() -> None:
     project, _, crane, _ = _staffed()
     assert _read(project).read_check.assignments_on_resources == 3
@@ -495,6 +464,47 @@ def test_a_cross_check_that_is_refused_costs_the_figure_and_not_the_file(
     assert check.assignments_on_resources is None
     assert (check.assignments_read, check.values_refused, check.asked_again) == (3, 0, 0)
     assert schedule.reader_notes == []
+
+
+def test_everything_is_fetched_once() -> None:
+    """Two walks over one table can disagree, and the second is a sixth of the calls."""
+    fetched: Counter[str] = Counter()
+    project, *_ = _staffed()
+
+    class Counted(FakeCollection):
+        def __init__(self, name: str, items: list[Any]) -> None:
+            super().__init__(items)
+            self._name = name
+
+        def Item(self, index: int, /) -> Any:
+            fetched[f"{self._name} {index}"] += 1
+            return super().Item(index)
+
+    class Once(FakeTask):
+        def __getattribute__(self, name: str) -> Any:
+            if not name.startswith("_"):
+                fetched[f"{object.__getattribute__(self, 'UniqueID')}.{name}"] += 1
+            return super().__getattribute__(name)
+
+    tasks = [project.Tasks.Item(i) for i in (1, 2)]
+    for task in tasks:
+        held = task.Assignments
+        task.Assignments = Counted(
+            f"assignment on {task.UniqueID}", [held.Item(i) for i in range(1, held.Count + 1)]
+        )
+        task.__class__ = Once
+    resources = [project.Resources.Item(i) for i in (1, 2)]
+    for resource in resources:
+        resource.Assignments = []
+    project.Tasks = Counted("row", tasks)
+    project.Resources = Counted("resource", resources)
+    project.NumberOfTasks = project.NumberOfResources = 2
+    fetched.clear()  # what building it asked
+    schedule = _read(project)
+    assert len(schedule.assignments) == schedule.read_check.assignments_read == 3
+    assert {"row 1", "row 2", "resource 2", "assignment on 101 2"} <= fetched.keys()
+    assert {"101.Assignments", "102.UniqueID", "101.Name"} <= fetched.keys()
+    assert {name for name, times in fetched.items() if times > 1} == set()
 
 
 # ---------------------------------------------------------------------------

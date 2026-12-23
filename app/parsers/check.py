@@ -13,6 +13,10 @@ launch failed when it did not, and shows what the clean-up after a failed
 launch then does to a real process: the one thing no test can show, and no
 real failure can be asked for.
 
+With ``--withhold-a-row`` it reads the file once more, through a stand-in for
+Project's task table that answers nothing for one row that holds a task. That
+read must be refused. It shows on a real file that a lost row is noticed.
+
 It exists because the only machine with Microsoft Project is not the one
 this tool is written on. It opens a copy as the reader does. If that works
 it reads the whole file and prints the counts and the time. If it is
@@ -36,7 +40,7 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from importlib import metadata
 from pathlib import Path
@@ -75,7 +79,7 @@ from app.parsers.msproject_session import (
     started_by_automation,
     wait_until_gone,
 )
-from app.parsers.read_check import block, verdict
+from app.parsers.read_check import block, shortfall, verdict
 
 # openPool stays: without it Project may ask about a resource pool on a
 # window nobody can see.
@@ -148,11 +152,11 @@ def _agreement(schedule: Schedule) -> str:
     )
 
 
-def _show(lines: list[str]) -> None:
+def _show(lines: Iterable[str]) -> None:
     print("\n".join(lines))
 
 
-def _reads(copy: Path, *, compare: bool = False) -> None:
+def _reads(copy: Path) -> Schedule:
     print("Reading all of it. This can take many minutes. Ctrl+C stops it.", flush=True)
     began = time.monotonic()
     timings: dict[str, float] = {}
@@ -188,19 +192,84 @@ def _reads(copy: Path, *, compare: bool = False) -> None:
     print(_agreement(schedule))
     if took > PARSE_TIMEOUT_SECONDS:
         print(f"The tool itself gives up after {PARSE_TIMEOUT_SECONDS:.0f} s.")
-    if compare:
-        print(
-            "\nSTOP COPYING HERE. What follows is from the file. Compare it with "
-            "Microsoft Project yourself and do not paste it anywhere."
+    return schedule
+
+
+class _OneRowShort:
+    """Project's task table, answering nothing for the first row with a task.
+
+    It is what the reader would meet if Project lost a row without a word.
+    """
+
+    def __init__(self, table: Any) -> None:
+        self._table = table
+        self._row: int | None = None
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._table, name)
+
+    def Item(self, row: int, /) -> Any:
+        item = self._table.Item(row)
+        if item is None or self._row not in (None, row):
+            return item
+        self._row = row
+        return None
+
+
+class _ProjectOneRowShort:
+    """The open project as it is, but for its task table."""
+
+    def __init__(self, project: Any) -> None:
+        self._project = project
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self._project, name)
+        return _OneRowShort(found) if name == "Tasks" and found is not None else found
+
+
+def _withholds_a_row(copy: Path) -> bool:
+    """Was the read refused, and for the row that was withheld?"""
+    print(
+        "Proving the check: reading again with one task row withheld from the reader. "
+        "This read must be refused.",
+        flush=True,
+    )
+
+    def work(dispatch: Callable[[str], Any]) -> None:
+        with (
+            MPProjectParser(
+                dispatch=dispatch, sweep=lambda: None, strict_links=False
+            ) as parser,
+            parser.opened(copy) as project,
+        ):
+            parser._extract_schedule(_ProjectOneRowShort(project))
+
+    try:
+        run_exclusively(
+            work, com_parser._default_dispatch, timeout=_WHOLE_READ_SECONDS
         )
-        for line in rows(schedule):
-            print(line)
+    except IncompleteReadError as exc:
+        missing = shortfall(exc.read_check)
+        if missing and exc.reason.startswith(missing):
+            print(f"REFUSED, AS IT SHOULD BE: {exc.reason}")
+            return True
+        print(f"REFUSED, BUT NOT FOR THE MISSING ROW: {exc.reason}")
+        return False
+    print("THE CHECK DID NOT CATCH A MISSING ROW. Paste all of this.")
+    return False
 
 
-def _check(copy: Path, original: Path, *, compare: bool = False) -> bool:
+def _check(copy: Path, original: Path, *, compare: bool = False, withhold: bool = False) -> bool:
     if _opens("a copy, as the reader does it", copy, OPEN_OPTIONS):
-        _reads(copy, compare=compare)
-        return True
+        schedule = _reads(copy)
+        good = not withhold or _withholds_a_row(copy)
+        if compare:
+            print(
+                "\nSTOP COPYING HERE. What follows is from the file. Compare it with "
+                "Microsoft Project yourself and do not paste it anywhere."
+            )
+            _show(rows(schedule))
+        return good
     others = [
         _opens("the original file", original, OPEN_OPTIONS),
         _opens("a copy, with the fewest options", copy, _FEWEST),
@@ -365,15 +434,14 @@ def _versions() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """0 when the file was read, 1 when it was not."""
+    """0 when the file was read, and what was asked to be proven was; else 1."""
     given = list(sys.argv[1:] if argv is None else argv)
-    compare = "--compare" in given
-    drill = "--drill" in given
-    given = [argument for argument in given if argument not in ("--compare", "--drill")]
+    asked = {name for name in ("--compare", "--drill", "--withhold-a-row") if name in given}
+    given = [argument for argument in given if argument not in asked]
     # The same kind of name in the same folder the reader is given.
     copy = Path(Config.UPLOAD_ROOT) / uuid.uuid4().hex / f"{uuid.uuid4().hex}.mpp"
     try:
-        if drill:
+        if "--drill" in asked:
             print(_versions())
             return 0 if _drill() else 1
         # Not echoed: the path would be the first line of what gets pasted.
@@ -389,7 +457,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{_versions()}, file of {len(payload):,} bytes")
         copy.parent.mkdir(parents=True)
         copy.write_bytes(payload)
-        return 0 if _check(copy, original.resolve(), compare=compare) else 1
+        good = _check(
+            copy,
+            original.resolve(),
+            compare="--compare" in asked,
+            withhold="--withhold-a-row" in asked,
+        )
+        return 0 if good else 1
     except KeyboardInterrupt:
         print("\nStopped.")
     except ParserError as exc:

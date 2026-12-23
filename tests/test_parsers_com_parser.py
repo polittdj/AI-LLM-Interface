@@ -848,16 +848,11 @@ class TestLargeSchedule:
             f"Microsoft Project would not give the number of {of_what} (AttributeError)"
         )
 
-    @pytest.mark.parametrize("which", ["Tasks", "Assignments"])
-    def test_a_count_refused_the_second_time_gives_no_schedule_either(self, which: str) -> None:
-        """Both are counted twice, and the assignments are read the second time.
-
-        They would be missing from a schedule that said nothing about it.
-        """
+    def test_a_count_refused_after_the_rows_gives_no_schedule_either(self) -> None:
+        """The table is counted again at the end, to see that it is the same."""
 
         class CountedOnce:
-            def __init__(self, item: object) -> None:
-                self._item, self._asked = item, 0
+            _asked = 0
 
             @property
             def Count(self) -> int:
@@ -867,21 +862,15 @@ class TestLargeSchedule:
                 return 1
 
             def Item(self, _i: int) -> object:
-                return self._item
+                return FakeTask(unique_id=7, task_id=1)
 
-        assignment = FakeAssignment(resource_unique_id=1, task_unique_id=7)
-        task = FakeTask(unique_id=7, task_id=1, assignments=[assignment])
-        project = FakeProject(tasks=[task], resources=[FakeResource(unique_id=1)])
-        if which == "Tasks":
-            project.NumberOfTasks = 1
-            project.Tasks = CountedOnce(task)
-        else:
-            task.Assignments = CountedOnce(assignment)
+        project = FakeProject()
+        project.NumberOfTasks = 1
+        project.Tasks = CountedOnce()
         with _parser_with(FakeMSProjectApp(project)) as parser:
             with pytest.raises(CorruptScheduleError) as exc:
                 _parse_with(parser, project)
-        what = "rows in its task table" if which == "Tasks" else "resource assignments on UID 7"
-        assert what in exc.value.reason
+        assert "rows in its task table" in exc.value.reason
         # A Project that has gone away is told by its number and nothing else.
         assert "0x800706BA" in exc.value.reason
 
@@ -1203,8 +1192,8 @@ class TestReaderNotes:
             _parse_with(parser, project)
             assert list(parser.timings) == [
                 "starting Project and opening the file",
-                *(f"tasks, quarter {n} of 4" for n in (1, 2, 3, 4)),
-                "resources and assignments",
+                "resources",
+                *(f"tasks and their assignments, quarter {n} of 4" for n in (1, 2, 3, 4)),
             ]
             assert min(parser.timings.values()) >= 0
 

@@ -69,6 +69,10 @@ not, it tries the original file and the fewest options, and then lets
 Project show its own message. The output is fixed sentences, numbers and
 exception class names, so it can be pasted.
 
+`--withhold-a-row` then reads the file once more with one task row kept from
+the reader. That read must be refused, which shows on a real file that a lost
+row is noticed.
+
 `--drill` reads no file. It starts a hidden Project of the tool's own, acts
 as if the start had failed, and shows what the clean-up does.
 
