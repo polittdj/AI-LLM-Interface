@@ -200,12 +200,25 @@ def test_application_registered_with_static_url_path(
     assert owners == ["static"], "exactly one rule, and it is the application's"
     assert upload_view_bp.static_folder is None
 
+    # The page that links the stylesheet, from the same application: the
+    # stylesheet alone is served with this blueprint or without it.
+    page = upload_client.get("/")
+    assert page.status_code == 200
+    assert 'href="/static/css/upload.css"' in page.get_data(as_text=True)
+
     response = upload_client.get("/static/css/upload.css")
     assert response.status_code == 200
     assert response.headers["Content-Type"].startswith("text/css")
 
 
 def test_application_registered_with_js_static(upload_client: FlaskClient) -> None:
+    # The upload page first, and that it asks for this script. Fetching the
+    # script alone passed against an application without the page
+    # (review, 2026-12-23).
+    page = upload_client.get("/")
+    assert page.status_code == 200
+    assert 'src="/static/js/upload.js"' in page.get_data(as_text=True)
+
     response = upload_client.get("/static/js/upload.js")
     assert response.status_code == 200
     content_type = response.headers["Content-Type"]

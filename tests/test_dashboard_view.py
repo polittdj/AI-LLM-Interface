@@ -225,6 +225,15 @@ def test_dashboard_view_blueprint_registered(upload_app: Flask) -> None:
 def test_static_assets_still_served_after_dashboard_blueprint(
     upload_client: FlaskClient,
 ) -> None:
+    # The dashboard first, and that it asks for its own two files. Without
+    # this the four fetches below passed against an application that has no
+    # dashboard blueprint at all (review, 2026-12-23).
+    _, dashboard = _upload_and_dashboard(upload_client)
+    assert dashboard.status_code == 200
+    page = dashboard.get_data(as_text=True)
+    assert 'href="/static/css/dashboard.css"' in page
+    assert 'src="/static/js/dashboard.js"' in page
+
     css_response = upload_client.get("/static/css/upload.css")
     assert css_response.status_code == 200
     js_response = upload_client.get("/static/js/upload.js")
@@ -494,7 +503,12 @@ def test_a_schedule_that_cannot_be_read_says_so_without_its_path(
     error: Exception,
     said: str,
 ) -> None:
-    """These were bare 500s, and the launcher now makes them reachable."""
+    """These were bare 500s.
+
+    They are reachable where ``LEGACY_DASHBOARD_ENABLED`` and
+    ``SCHEDULE_PARSER_ENABLED`` are both set. From #128 until 2026-12-22
+    the launcher set the second; it sets neither now.
+    """
 
     def unreadable(_path: str) -> None:
         raise error

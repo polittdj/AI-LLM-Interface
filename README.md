@@ -222,10 +222,15 @@ Without it their addresses answer 404 and `/` opens `/chat`.
 `SCHEDULE_PARSER_ENABLED=1` is needed as well for figures read from
 your file through Microsoft Project; without it they are sample data
 under a MOCK DATA banner. A file uploaded to these pages stays in the
-uploads folder (`UPLOAD_ROOT`; unset, `asas_uploads` in the system's
-temporary folder) until it is removed on the upload page or **End
+uploads folder until it is removed on the upload page or **End
 Session** is used there, and that page is reachable only while the
-pages are on.
+pages are on. End Session removes only the files of the browser session
+it is clicked in. The launcher makes a new session key for each run
+unless you have set your own, so a file left by an earlier run cannot be
+seen or removed from inside the tool, with the pages on or off: delete
+it by hand. The uploads folder is the one `UPLOAD_ROOT` names; with that
+unset it is `asas_uploads` in the temporary folder Python uses, which on
+Windows is normally `%TEMP%\asas_uploads`.
 
 Switched on, they are a schedule forensics dashboard at `/`, separate
 from `/chat`: upload one or two Microsoft Project files and get a DCMA
@@ -314,12 +319,14 @@ app/
   -- schedules, for the chat and for the legacy dashboard --
   parsers/      .mpp reader (drives Microsoft Project)
   models/       schedule data model
+  engine/       CPM, comparator, driving path, manipulation scoring;
+                the chat's schedule text uses its duration arithmetic
+                and the reader check its CPM
+  contracts/    result types the engine and the dashboard share
 
   -- the legacy schedule dashboard (off by default) --
   metrics/      DCMA 14-point checks, one module per check
-  engine/       CPM, comparator, driving path, manipulation scoring
   overlay/      NASA overlay on the DCMA results
-  contracts/    interface contracts between the above
 docs/
   BUILD-PLAN.md          the specification
   DESKTOP-INSTALL.md     Windows install and removal

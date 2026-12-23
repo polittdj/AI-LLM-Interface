@@ -63,10 +63,19 @@ $env:SCHEDULE_PARSER_ENABLED = "1"
 powershell -ExecutionPolicy Bypass -File scripts\Start-AnalystAI.ps1
 ```
 
+Started that way the launcher still opens the chat. The upload page is
+at the address its window prints, `http://127.0.0.1:5000` unless you
+chose another port.
+
 If you use those pages, click **End Session** there before you stop the
-tool: files uploaded to them stay in the uploads folder until you do, a
-later run cannot see them, and End Session is reachable only while the
-pages are on.
+tool: files uploaded to them stay in the uploads folder until you do,
+and End Session is reachable only while the pages are on. It removes
+only the files of the browser session it is clicked in, and a later run
+has a new session key unless `FLASK_SECRET_KEY` is set on your account.
+So a file left by an earlier run cannot be seen or removed from inside
+the tool, with the pages on or off. Delete it by hand from
+`%TEMP%\asas_uploads`, or from the folder `UPLOAD_ROOT` names if you
+have set that.
 
 ## Stopping it
 
@@ -120,7 +129,7 @@ repository folder can be deleted separately.
 
 | | |
 |---|---|
-| Chat interface | `http://127.0.0.1:5000/chat` (`http://127.0.0.1:5000/` leads there) |
+| Chat interface | `http://127.0.0.1:5000/chat` (`http://127.0.0.1:5000/` leads there while the legacy pages are off) |
 | Legacy upload and dashboard pages | `http://127.0.0.1:5000/`, only when started with `LEGACY_DASHBOARD_ENABLED=1` |
 | Gateway and key settings | the **Settings** drawer inside chat |
 

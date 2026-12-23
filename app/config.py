@@ -27,10 +27,15 @@ class Config:
             os.path.join(tempfile.gettempdir(), "asas_uploads"),
         )
     )
-    """Directory under which the M13 upload-session backend writes
-    per-session subdirectories. Files written here MUST be deleted on
-    session end. CUI requires zero persistence beyond active session
-    (cui-compliance-constraints §2c)."""
+    """Where a file is put on disk so that it can be read.
+
+    Always: the chat's scratch copy of an attachment and the reader
+    check's copy of a schedule, each deleted once it has been read, and
+    reported where it could not be. Where the legacy schedule pages are
+    on, also what is uploaded to them, in a subdirectory per session (the
+    M13 upload-session backend), kept until that session is ended. Files
+    written here MUST be deleted on session end. CUI requires zero
+    persistence beyond active session (cui-compliance-constraints §2c)."""
 
     MAX_UPLOAD_BYTES: int = int(
         os.environ.get("MAX_UPLOAD_BYTES", 100 * 1024 * 1024)

@@ -16,6 +16,7 @@ compliance problem rather than a convenience.
 from __future__ import annotations
 
 import pathlib
+import re
 
 import pytest
 
@@ -178,7 +179,8 @@ def test_launcher_leaves_both_dashboard_switches_to_the_operator() -> None:
     is now off unless ``LEGACY_DASHBOARD_ENABLED`` is set, and the chat
     reads an ``.mpp`` without either variable, so the launcher touches
     neither: whoever wants the pages back sets both before starting it,
-    and the server inherits exactly what they set.
+    and the server inherits what they set. The test after this one holds
+    the launcher to that, as far as it can be held here.
 
     Each name must still be a switch the application reads, or this
     would pass on a misspelling.
@@ -197,6 +199,47 @@ def test_launcher_leaves_both_dashboard_switches_to_the_operator() -> None:
             assert not is_enabled()
             patch.setenv(name, "1")
             assert is_enabled()
+
+
+def test_the_server_is_started_in_the_environment_the_launcher_has() -> None:
+    """Everything the launcher hands the server, it hands through the environment.
+
+    The port and the session key it sets itself, and whatever the
+    operator set before starting it: ``LEGACY_DASHBOARD_ENABLED`` and
+    ``SCHEDULE_PARSER_ENABLED`` reach the server only because
+    ``Start-Process`` gives the new process the launcher's own
+    environment. Microsoft's page for the cmdlet says that is the default,
+    that ``-UseNewEnvironment`` starts the process with its own variables
+    instead, and that ``-Environment`` replaces or removes the ones it
+    names. With ``-UseNewEnvironment`` added, every test in this module
+    still passed (review, 2026-12-23).
+
+    PowerShell cannot be run here, so what is pinned is the statement and
+    not the inheritance: the parameters it has are these five and no
+    other, spelled this way, with nothing splatted in. A list of forbidden
+    names would miss another spelling of one: the same page gives
+    parameters aliases, ``-nnw`` for ``-NoNewWindow`` among them.
+    """
+    code = _code(LAUNCHER)
+    start = "Start-Process -FilePath $venvPython"
+    assert code.count(start) == 1
+
+    statement: list[str] = []
+    for line in code[code.index(start) :].splitlines():
+        statement.append(line)
+        if not line.rstrip().endswith("`"):
+            break
+    # Quoted text is an argument, not a parameter: "-m" is Python's.
+    bare = re.sub(r'"[^"]*"', '""', "\n".join(statement))
+
+    assert not re.search(r"@[A-Za-z_]", bare), "a splatted hashtable can carry any parameter"
+    assert set(re.findall(r"(?<![\w$])-([A-Za-z]+)", bare)) == {
+        "FilePath",
+        "ArgumentList",
+        "WorkingDirectory",
+        "PassThru",
+        "NoNewWindow",
+    }
 
 
 @pytest.mark.parametrize(

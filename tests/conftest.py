@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import os
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Sequence
 from typing import Any
 
+import flask
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
@@ -136,6 +139,153 @@ def app(request: pytest.FixtureRequest) -> Flask:
 def client(app: Flask) -> Iterator[FlaskClient]:
     with app.test_client() as test_client:
         yield test_client
+
+
+# ---------------------------------------------------------------------------
+# ... and no test talks to the other application
+# ---------------------------------------------------------------------------
+#
+# Everything above decides which application a test is *handed*. It cannot
+# see which one the test then talks to. A module that mixes marked and
+# unmarked tests keeps fixtures of its own to choose between two applications
+# or two live servers, and a slip there is one line. Five were tried on
+# 2026-12-23: ``build_app(legacy_dashboard=True)`` where ``False`` was meant,
+# for one application and for a pair of live servers; a picker that hands the
+# legacy application, or the legacy server, to every test; and the marker on a
+# chat module. Each left the whole suite green, with chat tests passing
+# against an application the operator never runs.
+#
+# So every request that any Flask application in this process answers while a
+# test runs is held against that test's marker:
+#
+# * not marked: each one was answered by an application without the legacy
+#   pages;
+# * marked: each one was answered by an application with them, and at least
+#   one by a legacy page itself, or the marker is on a test that has no use
+#   for it.
+#
+# A test that makes no request is left alone. So is one that asks for
+# ``both_applications``, which is the only way out and is there to be found
+# by name.
+
+LEGACY_DASHBOARD_BLUEPRINT_NAMES = frozenset(
+    {"ai_analyze", "upload", "upload_view", "dashboard_view", "dashboard_series_view"}
+)
+"""The legacy pages' blueprints, by name.
+
+Typed here, and held against the blueprints themselves in
+``tests/test_legacy_dashboard_switch.py``. Not read from
+``app.LEGACY_DASHBOARD_BLUEPRINTS``: that tuple is what those tests test.
+"""
+
+
+@dataclasses.dataclass(frozen=True)
+class AnsweredRequest:
+    """One request, and what answered it."""
+
+    line: str
+    """Method and path, as in ``GET /series``."""
+    legacy_application: bool
+    """The application that took it has the legacy pages registered."""
+    legacy_page: bool
+    """It was routed to one of them."""
+
+
+@contextlib.contextmanager
+def requests_answered() -> Iterator[list[AnsweredRequest]]:
+    """Every request a Flask application in this process answers while this is open.
+
+    ``request_started`` is sent by the application that takes the request,
+    on the thread that handles it and after routing. So a live server's
+    requests are seen as well as a test client's, and so is one that ends
+    in a 404.
+    """
+    seen: list[AnsweredRequest] = []
+
+    def note(sender: Flask, **_: object) -> None:
+        seen.append(
+            AnsweredRequest(
+                line=f"{flask.request.method} {flask.request.path}",
+                legacy_application=bool(
+                    LEGACY_DASHBOARD_BLUEPRINT_NAMES & set(sender.blueprints)
+                ),
+                legacy_page=flask.request.blueprint in LEGACY_DASHBOARD_BLUEPRINT_NAMES,
+            )
+        )
+
+    with flask.request_started.connected_to(note):
+        yield seen
+
+
+def held_against_the_marker(
+    seen: Sequence[AnsweredRequest], *, legacy_dashboard: bool
+) -> list[str]:
+    """What is wrong with these requests for a test that is, or is not, marked.
+
+    Empty when nothing is. ``legacy_dashboard`` says whether the test
+    carries the marker.
+    """
+    wrong = [
+        f"{request.line} was answered by an application "
+        f"{'with' if request.legacy_application else 'without'} the legacy pages"
+        for request in seen
+        if request.legacy_application is not legacy_dashboard
+    ]
+    if legacy_dashboard and seen and not wrong and not any(r.legacy_page for r in seen):
+        asked = ", ".join(sorted({request.line for request in seen}))
+        wrong.append(f"none of its requests reached a legacy page ({asked})")
+    return wrong
+
+
+@pytest.fixture()
+def both_applications() -> None:
+    """Asked for by a test that talks to both applications on purpose.
+
+    The comparisons in ``tests/test_legacy_dashboard_switch.py`` hold a
+    stock launch against one with the legacy pages, request by request, so
+    no marker describes them. Asking for this fixture is what exempts a
+    test from ``_no_test_talks_to_the_other_application``, and nothing
+    else does.
+    """
+
+
+@pytest.fixture(autouse=True)
+def _no_test_talks_to_the_other_application(
+    request: pytest.FixtureRequest,
+) -> Iterator[None]:
+    """Fail a test whose requests reached an application its marker does not describe.
+
+    Or, for a marked test, never reached a legacy page: the two rules
+    above, as ``held_against_the_marker`` applies them.
+
+    Autouse and function-scoped, so it is set up before the test's other
+    function-scoped fixtures and torn down after them: a request made by
+    one of those, on the way in or on the way out, counts as the test's.
+    One made while a module- or session-scoped fixture is being built or
+    torn down is not seen, because that happens outside this one. The
+    verdict is given at teardown, which pytest reports as an error beside
+    the test's own outcome.
+    """
+    if "both_applications" in request.fixturenames:
+        yield
+        return
+
+    marked = _wants_legacy_dashboard(request.node)
+    with requests_answered() as seen:
+        yield
+    wrong = held_against_the_marker(seen, legacy_dashboard=marked)
+    if wrong:
+        pytest.fail(
+            f"{request.node.nodeid} is {'' if marked else 'not '}marked "
+            f"{LEGACY_DASHBOARD_MARKER}, and:\n  "
+            + "\n  ".join(wrong)
+            + "\nA stock launch has no legacy schedule pages (operator ruling "
+            "2026-12-22), and a test runs against one unless it carries the marker. "
+            "Look at the fixture that chose this test's application or live server, "
+            "or at the marker. A test that compares the two applications on purpose "
+            "asks for the both_applications fixture.",
+            pytrace=False,
+        )
 
 
 # ---------------------------------------------------------------------------
