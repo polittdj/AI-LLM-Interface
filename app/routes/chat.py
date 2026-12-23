@@ -25,6 +25,7 @@ import json
 import os
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -217,9 +218,14 @@ def read_conversation(conversation_id: str) -> tuple[Response, int]:
                     }
                     for m in conversation.messages
                 ],
-                "attachments": [
-                    a.summary() for a in conversation.attachments.values()
+                # Before the attachments: a file that arrives in between is
+                # then in both lists. The other way round it is in neither,
+                # and the page takes it for one that did not arrive.
+                "reading": [
+                    {"attachment_id": attachment_id, "filename": name}
+                    for attachment_id, name in list(conversation.reading.items())
                 ],
+                "attachments": [a.summary() for a in conversation.attached()],
                 "project": _project_summary(conversation),
                 "effective_classification": _effective_classification(
                     conversation
@@ -316,6 +322,14 @@ def clear_conversations() -> tuple[Response, int]:
     return jsonify({"removed": _store().clear_session(_session_id())}), 200
 
 
+def _display_name(upload: FileStorage) -> str:
+    """What the analyst calls the file, for every message about it."""
+    # ``or "upload"`` twice: a part named "." or "/" is truthy but has an
+    # empty basename, and an empty display name would leave the scratch
+    # name in every message about the file (review, 2026-09-23).
+    return Path(upload.filename or "upload").name or "upload"
+
+
 def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment, None]:
     """Write, extract, then delete. Returns the attachment.
 
@@ -323,10 +337,7 @@ def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment,
     failed one cannot quietly leave a CUI file behind on disk.
     """
     payload = upload.read()
-    # ``or "upload"`` twice: a part named "." or "/" is truthy but has an
-    # empty basename, and an empty display name would leave the scratch
-    # name in every message about the file (review, 2026-09-23).
-    filename = Path(upload.filename or "upload").name or "upload"
+    filename = _display_name(upload)
     scratch_dir.mkdir(parents=True, exist_ok=True)
     scratch = scratch_dir / f"{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
 
@@ -378,13 +389,16 @@ def add_attachment(conversation_id: str) -> tuple[Response, int]:
     scratch_dir = Path(current_app.config["UPLOAD_ROOT"]) / _session_id()
 
     try:
-        attachment, _ = _extract_upload(upload, scratch_dir)
+        # Read and attached in one block: see Conversation.reading_file.
+        with conversation.reading_file(_display_name(upload)) as attachment_id:
+            attachment, _ = _extract_upload(upload, scratch_dir)
+            attachment = replace(attachment, attachment_id=attachment_id)
+            conversation.attach(attachment)
     except UnsupportedDocumentError as exc:
         return jsonify({"error": "unsupported_format", "message": str(exc)}), 415
     except DocumentError as exc:
         return jsonify({"error": "extraction_failed", "message": str(exc)}), 422
 
-    conversation.attach(attachment)
     return jsonify(attachment.summary()), 201
 
 
@@ -558,6 +572,46 @@ def _refuse_if_impossible(
     )
 
 
+def _refuse_while_reading(
+    conversation: Conversation,
+) -> tuple[Response, int] | None:
+    """Refuse a question whose file is still being read, or return ``None``.
+
+    Answered now, it would be answered without the file, and nothing in the
+    answer would say so. The page says the same sentence itself, for the
+    files of a drop this server has not been sent yet: ``stillReading`` in
+    ``chat.js``.
+    """
+    names = list(conversation.reading.values())
+    if not names:
+        return None
+
+    if len(names) == 1:
+        listed, verb, them, files = names[0], "is", "it", "file is"
+    else:
+        # Three and a count: a long drop would fill the screen each time.
+        named, more = names[:3], len(names) - 3
+        if more > 0:
+            named.append(f"{more} more file{'' if more == 1 else 's'}")
+        listed = f"{', '.join(named[:-1])} and {named[-1]}"
+        verb, them, files = "are", "them", "files are"
+    return (
+        jsonify(
+            {
+                "error": "still_reading",
+                "files": names,
+                "message": (
+                    f"Not sent: {listed} {verb} still being read, and the "
+                    f"answer would have been given without {them}. Send the "
+                    f"question again when the {files} listed under Attached, "
+                    f"or ask in a new chat."
+                ),
+            }
+        ),
+        409,
+    )
+
+
 def _export_payload(conversation: Conversation, backend: str) -> ConversationExport:
     """Assemble what the export is entitled to state. Nothing more.
 
@@ -582,7 +636,7 @@ def _export_payload(conversation: Conversation, backend: str) -> ConversationExp
             is_empty=item.document.is_empty,
             warnings=tuple(item.document.warnings),
         )
-        for item in conversation.attachments.values()
+        for item in conversation.attached()
     )
 
     notes: list[str] = []
@@ -749,6 +803,12 @@ def send_message(conversation_id: str):
             400,
         )
 
+    # Before the gate, so that a question about to be sent again leaves
+    # nothing behind: no turn, no client, no line in the audit trail.
+    too_early = _refuse_while_reading(conversation)
+    if too_early is not None:
+        return too_early
+
     # The gate is given every classification bearing on this request,
     # not just the session's. See _effective_classification: a
     # workspace's text is about to be transmitted, so its marking
@@ -783,16 +843,6 @@ def send_message(conversation_id: str):
     except CuiViolationError as exc:
         return jsonify({"error": "gate_refused", "message": str(exc)}), 409
 
-    # Appended before the wire is built so the question being asked is
-    # the last turn in it. The return value is deliberately unused: it
-    # was only ever read by the degraded generate() path below.
-    conversation.append(
-        Message(
-            role=Role.USER,
-            content=content.strip(),
-            attachment_ids=tuple(conversation.attachments),
-        )
-    )
     project_id = conversation.project_id
     provider = None
     if project_id:
@@ -805,13 +855,28 @@ def send_message(conversation_id: str):
         def provider(budget: int) -> str:
             return render_context(store, project_id, message_text, budget)
 
-    wire = conversation.build_wire_messages(
-        system_prompt=SYSTEM_PROMPT, project_context_provider=provider
+    # In the conversation before the request is put together: it is the last
+    # turn in it, and a page opened during a long search has to show it.
+    question = conversation.append(
+        Message(
+            role=Role.USER,
+            content=content.strip(),
+            attachment_ids=tuple(conversation.attachments),
+        )
     )
-
-    oversize = _refuse_if_impossible(wire)
-    if oversize is not None:
-        return oversize
+    going_out = False
+    try:
+        wire = conversation.build_wire_messages(
+            system_prompt=SYSTEM_PROMPT, project_context_provider=provider
+        )
+        oversize = _refuse_if_impossible(wire)
+        if oversize is not None:
+            return oversize
+        going_out = True
+    finally:
+        # Left in, it would go a second time with the next question.
+        if not going_out:
+            conversation.withdraw(question)
 
     def stream() -> Iterator[str]:
         collected: list[str] = []

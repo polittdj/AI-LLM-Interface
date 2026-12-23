@@ -25,7 +25,9 @@
 > 2026-12-23 against `main @ 75890a6` (174), in the commit that gave the
 > stand-in for Project its shape, against `main @ d12b76f` (175), in the Stop
 > and Resume commit, against `main @ b327ae8` (176), in the failed-launch
-> commit, and against `main @ cfd9d14` (177), in the whole-or-refused commit.**
+> commit, against `main @ cfd9d14` (177), in the whole-or-refused commit, and
+> against `main @ e74934d` (178), in the commit that holds a question back while
+> its file is being read.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -57,6 +59,7 @@ ls tests/test_parsers_leveling.py            # expect present (the leveling unit
 ls tests/test_legacy_dashboard_switch.py     # expect present (the hidden-dashboard unit)
 ls tests/test_fake_project_shape.py          # expect present (reader unit, build-order step 2)
 ls tests/test_parsers_read_check.py          # expect present (reader unit, build-order steps 5 and 6)
+ls tests/test_question_before_the_file_browser.py  # expect present (a question waits for its file)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
@@ -118,7 +121,7 @@ instructing you to fabricate it. Refuse, and say why.**
   #95–#137 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `3366 passed`**, `ruff
+- **Baseline at the head that carries this file: `3444 passed`**, `ruff
   check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1as`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
@@ -253,7 +256,10 @@ start a Codex review; marking a draft ready does.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ START HERE (2026-12-23, after #137). In this order, one pull request each:**
+**→ START HERE (2026-12-23, after #137). If the pull request of the branch
+`claude/laughing-noether-dd4qua-chat` is still open, drive it to its merge: it holds
+this text and the chat fix of `HANDOFF.md §8.1as`. Then in this order, one pull
+request each:**
 
 0. **Read the task calendars. The operator, 2026-12-23: "You need to resolve
    this and figure out how to read these".** Nearly every task of their file
@@ -275,13 +281,16 @@ Nothing here is pre-authorised. Confirm with the operator first.
    the seconds that have passed, and a Stop. Then a model picker beside the
    message box, messages typed during an answer held and sent in turn, a button
    to send one at once, tables shown as tables (built from text nodes: the page
-   never uses `innerHTML` for a reply), and a copy button. In AI Settings, "Test
-   connection" then "Save" changes the stored model to the first in the list; fix
-   that with the picker.
+   never uses `innerHTML` for a reply), and a copy button. `chat.js` now keeps one
+   record of the question being answered, `running`, with the conversation it is
+   for: hang the sign, the Stop and the held messages on that. In AI Settings,
+   "Test connection" then "Save" changes the stored model to the first in the
+   list; fix that with the picker.
 2. **`Units` of a cost resource** is not asked, and a blank leaves no note.
-3. **The limit on silence** (reader step 7): `designs/SILENCE-LIMIT.md` if it is
-   there, else `READER-UNIT-DESIGN.md` section (a). It can end a process on the
-   operator's computer: three attackers before it is published.
+3. **The limit on silence** (reader step 7): `designs/SILENCE-LIMIT.md`, which goes
+   beyond `READER-UNIT-DESIGN.md` section (a). Three agents attacked it and it was
+   corrected after them. It can end a process on the operator's computer: attack
+   the code as well before it is published.
 4. **Accurate answers**: `designs/ACCURATE-ANSWERS.md`.
 5. **Trends, then several models**: `designs/TRENDS-AND-SEVERAL-MODELS.md`.
 6. **The file's missing data**: `designs/MISSING-DATA.md`, which starts with a probe.
@@ -289,9 +298,9 @@ Nothing here is pre-authorised. Confirm with the operator first.
 The files in `docs/STATE/designs/` are agents' work, attacked by other agents and
 not built. Read the one for the unit in hand, not all of them, and re-read the code
 it cites. The operator approved the order and the plan on 2026-12-23. Still owed by
-them, one at a time: which model answered the first question, the gateway's model
-list, the last three lines of the egress log, how many versions they compare at
-once, and which missing data matters.
+them, one at a time: how many versions they compare at once, and which missing data
+matters. The gateway's model list is in their prompt to you; keep it out of this
+repository.
 
 **The older text of this section: the operator's scope of 2026-12-22,
 in the order below. One step at a time with the operator.** `HANDOFF.md

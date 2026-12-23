@@ -288,6 +288,31 @@ def test_dropping_on_the_project_bar_adds_a_workspace_document(
     assert "exhibit.xlsx" in page.inner_text("#project-documents")
 
 
+def test_every_file_of_a_drop_on_the_project_bar_is_added(page: Page, live_server: str):
+    """A zone is handed the whole drop, and this one goes through it itself."""
+    project_id = _create_project(page, live_server, "Dropped together")
+    page.reload()
+    page.wait_for_selector(
+        f'#project-select option[value="{project_id}"]', state="attached"
+    )
+    _select_project(page, project_id)
+
+    transfer = _transfer(page, "exhibit-1.xlsx", _XLSX_MIME, _xlsx())
+    page.evaluate(
+        "([transfer, bytes]) => transfer.items.add("
+        "new File([new Uint8Array(bytes)], 'exhibit-2.xlsx'))",
+        [transfer, list(_xlsx("a second exhibit"))],
+    )
+    _drop(page, "#project-bar", transfer)
+
+    page.wait_for_function(
+        "() => document.querySelectorAll('#project-documents li').length === 2"
+    )
+    added = page.inner_text("#project-documents")
+    assert "exhibit-1.xlsx" in added
+    assert "exhibit-2.xlsx" in added
+
+
 def test_the_project_bar_does_not_also_trigger_the_transcript_zone(page: Page):
     """The bar is inside the pane; without stopPropagation both light up."""
     transfer = _transfer(page, "a.xlsx", _XLSX_MIME, _xlsx())

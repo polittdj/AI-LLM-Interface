@@ -57,6 +57,10 @@ required.
 conversation or use the attach control. The file is read, its text is
 extracted, and the text is added to the prompt. The bytes are discarded
 in the same request — only extracted text is kept, and only in memory.
+While a file is being read, a question in that conversation is not
+sent: it would be answered without the file. It stays in the box, and
+the page says which file it is waiting for. A new conversation can be
+used meanwhile.
 
 **Build a project workspace.** A project is a named library of
 documents that persists across conversations, in the way Claude
@@ -148,9 +152,10 @@ XML. What to expect:
 - **A read stops after five minutes.** A file that asks a question when
   it opens, such as one with a password, cannot be read.
 
-**Not yet run on a Windows machine.** The rules above are tested against
-a stand-in for Microsoft Project. The earlier version of this reader did
-read real files on the workstation, in May and June 2026.
+**Run on one real schedule so far.** On 2026-12-23 this reader read a
+file of about 2,100 tasks through Microsoft Project on the workstation,
+and every count agreed with Project's own. Everything else is tested
+against a stand-in for Microsoft Project.
 
 ### Not yet, and honestly labelled
 

@@ -1,6 +1,6 @@
 # Units C2 to C5: accurate answers in the chat
 
-Designed 2026-12-23 against commit `0108a3f` on `claude/laughing-noether-dd4qua`, which holds Unit A. Not built. C1 is being built on `claude/laughing-noether-dd4qua-chat` and is left out. Paths are under /home/user/AI-LLM-Interface.
+Designed 2026-12-23 against commit `0108a3f` on `claude/laughing-noether-dd4qua`, which holds Unit A. Not built. C1 was built after this was written (`HANDOFF.md §8.1as`, its last section) and moved `send()`, `open()` and `send_message()`: line numbers of `chat.js`, `chat.py` and `conversation.py` below are from before it. Paths are relative to the repository.
 
 How sure each thing is:
 
@@ -276,7 +276,7 @@ def read_sent(conversation_id: str, message_id: str):
   }
 ```
 
-`open()` keeps what `turn()` returns and calls `drawSent` with it. `send()` calls it on the frame `sent`, on the question's own turn, which C1 keeps in `question`.
+`open()` keeps what `turn()` returns and calls `drawSent` with it. `send()` calls it on the frame `sent`, on the question's own turn. C1 does not keep it: write `const question = turn("user", run.text, "", run);`, which returns the element of its text.
 
 ### 5.2 C3, tasks by Unique ID
 

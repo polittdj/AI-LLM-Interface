@@ -35,6 +35,7 @@ import itertools
 import threading
 import uuid
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -221,6 +222,13 @@ class Conversation:
     """
     messages: list[Message] = field(default_factory=list)
     attachments: dict[str, Attachment] = field(default_factory=dict)
+    reading: dict[str, str] = field(default_factory=dict)
+    """Files on their way in and not attached yet: the id each will have as
+    an attachment, and its name. While there is one, a question is refused,
+    because it would be answered without that file. See
+    :meth:`reading_file`. Whatever else needs to know what is being read
+    should look here, so that there is one answer to it.
+    """
     created_at: str = field(default_factory=_now)
     updated_at: str = field(default_factory=_now)
     touch_seq: int = field(default_factory=_next_touch)
@@ -244,10 +252,45 @@ class Conversation:
             self.title = _derive_title(message.content)
         return message
 
+    def withdraw(self, message: Message) -> None:
+        """Take out a turn that did not go out, and the title if it gave it.
+
+        That turn alone: another tab can have added one since.
+        """
+        self.messages.remove(message)
+        if self.title == _derive_title(message.content):
+            asked = (m.content for m in self.messages if m.role is Role.USER)
+            self.title = _derive_title(next(asked, ""))
+
+    @contextmanager
+    def reading_file(self, name: str) -> Iterator[str]:
+        """Mark ``name`` as being read for as long as the block runs.
+
+        Attach the file inside the block. Attached after it, there is a
+        moment when the file is neither being read nor attached, and a
+        question asked then goes without it. Give it the id this yields:
+        whoever saw the mark can then tell whether that file arrived. Its
+        name would not say so, because two files can share one.
+        """
+        attachment_id = uuid.uuid4().hex
+        self.reading[attachment_id] = name
+        try:
+            yield attachment_id
+        finally:
+            del self.reading[attachment_id]
+
     def attach(self, attachment: Attachment) -> Attachment:
         self.attachments[attachment.attachment_id] = attachment
         self._touch()
         return attachment
+
+    def attached(self) -> list[Attachment]:
+        """The attachments, for going through them one by one.
+
+        A list of its own: another request can attach a file meanwhile, and
+        a dict that grows stops the loop with an error.
+        """
+        return list(self.attachments.values())
 
     def detach(self, attachment_id: str) -> bool:
         removed = self.attachments.pop(attachment_id, None) is not None
@@ -328,6 +371,9 @@ class Conversation:
         that it found none.
         """
         wire: list[dict[str, str]] = []
+        # As they stand now. Searching a workspace takes a while, and a
+        # question from another tab would come after the one asked here.
+        turns = list(self.messages)
 
         if system_prompt:
             wire.append({"role": str(Role.SYSTEM), "content": system_prompt})
@@ -374,7 +420,7 @@ class Conversation:
         if context:
             wire.append({"role": str(Role.SYSTEM), "content": context})
 
-        kept, dropped = _fit_recent(self.messages, transcript_budget)
+        kept, dropped = _fit_recent(turns, transcript_budget)
         if dropped:
             wire.append(
                 {
@@ -397,15 +443,14 @@ class Conversation:
         The budget is shared across attachments so one large export
         cannot consume the whole window and silently exclude the others.
         """
-        if not self.attachments:
+        attachments = self.attached()
+        if not attachments:
             return ""
 
-        share = (
-            None if budget is None else max(budget // len(self.attachments), 1000)
-        )
+        share = None if budget is None else max(budget // len(attachments), 1000)
         blocks: list[str] = []
 
-        for attachment in self.attachments.values():
+        for attachment in attachments:
             if attachment.is_empty:
                 blocks.append(
                     f"=== {attachment.filename} ({attachment.kind}) ===\n"
