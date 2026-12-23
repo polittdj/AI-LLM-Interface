@@ -170,12 +170,18 @@ def test_the_ten_tasks_come_after_the_warning_and_only_when_asked_for(
     file: pathlib.Path, monkeypatch, capsys
 ) -> None:
     app = _App()
-    app._project.Tasks.Item(1).Start = datetime(2026, 3, 2, 8)
+    first = app._project.Tasks.Item(1)
+    first.Start, first.Stop = datetime(2026, 3, 2, 8), datetime(2026, 3, 3, 17)
+    # Every row counts, a summary row and an inactive one too.
+    second = app._project.Tasks.Item(2)
+    second.Summary, second.Active, second.Stop = True, False, datetime(2026, 3, 3, 17)
     monkeypatch.setattr(com_parser, "_default_dispatch", lambda _prog_id: app)
     assert check.main(["--compare", str(file)]) == 0
     out = capsys.readouterr().out
     for_pasting, for_the_screen = out.split("STOP COPYING HERE")
     assert "READ in" in for_pasting and "2026" not in for_pasting
+    assert "tasks with a Stop date: 2; with a Resume date: 0" in for_pasting
+    assert "2026-03-03 17:00" in for_the_screen
     assert "Start:                  Mon 2026-03-02 08:00" in for_the_screen
     assert for_the_screen.count("UNIQUE ID ") == 2
     assert _names_nothing(out)

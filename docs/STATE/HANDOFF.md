@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 75890a6
-git rev-list --count origin/main          # expect: 174
+git rev-parse origin/main                 # expect: d12b76f
+git rev-list --count origin/main          # expect: 175
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -5118,8 +5118,8 @@ here and left to be built by the next session.
 **#133 was merged as `75890a6` without a bot review.** Codex reported its
 usage limit eleven seconds after the pull request was marked ready and
 posted no findings. The session stopped and asked; the operator answered
-*"Merge 133 now"*. That was about #133. It is not a ruling that a failed
-review counts as one.
+*"Merge 133 now"*. On #134 the same happened, and the answer became a
+standing rule: `CLAUDE.md §7`.
 
 **The six review items `§8.1ar` left unchecked were checked**: five by
 undoing each on purpose and watching a test fail, the sixth, a docstring,
@@ -5165,3 +5165,35 @@ hours. They passed on a property only the double had.
 `test_no_reason_is_built_from_a_path_an_error_or_file_content` stopped the
 first draft of the new refusal, which took its wording from the caller; the
 wording is now a closed set.
+
+**#134 on the workstation, 2026-12-23**, at its head `5514f00`: every count
+equal to the day before (tasks, links, resources, assignments, inactive,
+notes, links left out, the critical path), and the time within the range of
+the six reads before it. **The task table has as many rows as the
+file has tasks, so that file has no blank row** and says nothing about what
+Project answers for one. Its first try was refused because a Project was
+running, which is the refusal working.
+
+#### Second unit: Stop and Resume (build-order step 3)
+
+- `Task.stop` and `Task.resume`, read as Project gives them. "NA" is blank
+  and leaves no note, because it is the file's own answer until progress is
+  entered. Two more requests for each task, against three dropped by #134.
+- Two columns in the task table the model gets, after "Actual finish", and
+  a note in the summary. The design's wording for it, "a task can also be
+  split elsewhere", made any night between the two dates sound like a split;
+  it now says that is not one, and that a split inside either part does not
+  show. The headings say what each date is, because a workspace hands out
+  table passages without the summary. The operator's own split task has its idle
+  days inside the finished part, so both dates look ordinary there.
+  "The parts of a split task" joined the list of what is not read.
+- `check --compare` prints both after "Finish", fourteen values a task, and
+  the part that is safe to paste counts how many tasks have each.
+- A refusal of either is a note, like any other task value today. Decision 2,
+  refusing the file, comes for all values at once in step 5.
+
+Suite: **`3144 passed`**, `ruff` clean. **What a completed task, a summary
+row or an inactive task gives is not documented.** A date is kept as it
+comes, and an answer that is neither a date nor "NA" leaves a note, so the
+workstation shows it. Fifteen deliberate breakages, each caught. One agent
+reviewed it before the push; its six findings are fixed here.

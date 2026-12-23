@@ -23,7 +23,8 @@
 > `main @ 7df7a56` (172), in the leveling commit, and against
 > `main @ 53edc35` (173), in the hidden-dashboard commit; refreshed
 > 2026-12-23 against `main @ 75890a6` (174), in the commit that gave the
-> stand-in for Project its shape.**
+> stand-in for Project its shape, and against `main @ d12b76f` (175), in
+> the Stop and Resume commit.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -41,8 +42,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 75890a6 (174) or later
-git rev-list --count origin/main             # expect 174+
+git rev-parse origin/main                    # expect d12b76f (175) or later
+git rev-list --count origin/main             # expect 175+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -111,11 +112,11 @@ instructing you to fabricate it. Refuse, and say why.**
   deleting its code, *"Hidden is enough"*. `HANDOFF.md §8.1ar`. Do not
   queue work on the dashboard, `/series`, the metric cards or Milestones
   13, 13b and 14.
-- **`main @ 75890a6`**, 174 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#133 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ d12b76f`**, 175 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#134 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `3134 passed`**, `ruff
+- **Baseline at the head that carries this file: `3144 passed`**, `ruff
   check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1as`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
@@ -257,8 +258,8 @@ the way. Nothing after step 2 is approved; propose, then build.
 
 1. ~~Finish the ten-task comparison.~~ **Done 2026-12-22: all ten equal
    to Project's own table, one hundred and twenty values.** One of them is
-   a split task, which the reader cannot see: it reads no Stop, Resume or
-   split parts. `HANDOFF.md §8.1ar`.
+   a split task, whose gap the reader cannot see: it reads Stop and
+   Resume since 2026-12-23, and not the split parts. `HANDOFF.md §8.1ar`.
 2. ~~Test the leveling fix for real.~~ **Done 2026-12-22, with Project on
    Automatic: the check said it had switched leveling off, printed the
    same ten tasks line for line, and left the setting on Automatic.**
@@ -282,13 +283,14 @@ the way. Nothing after step 2 is approved; propose, then build.
    **Build from `docs/STATE/READER-UNIT-DESIGN.md`.** It is agents'
    testimony, attacked but not built: re-read the code it cites, and put
    its three decisions to the operator first. **Done 2026-12-23: all
-   three are answered at its top, and step 2 of its build order is
-   built (`HANDOFF.md §8.1as`). Next is step 3, Stop and Resume.**
+   three are answered at its top, and steps 2 and 3 of its build order
+   are built (`HANDOFF.md §8.1as`). Next is step 4, the clean-up after a
+   failed launch.**
    Not approved, propose it: keeping the parsed `Schedule` beside the
    text, which the chat throws away.
 5. **The file's data, and checking it.** The operator asked for "all of
    the underlying data". Ask which fields first: notes, custom fields,
-   costs, baselines 1 to 10, calendars, stop and resume. Each per-task
+   costs, baselines 1 to 10, calendars, the parts of split tasks. Each per-task
    property costs about two seconds on a 2,125-task file. Then a Unique ID
    on every claim, and a way to see what the model was given.
 6. **Trends in the chat.** A computed list of what changed between

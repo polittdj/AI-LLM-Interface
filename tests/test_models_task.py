@@ -55,11 +55,16 @@ class TestG1NaiveDatetimeRejection:
             "baseline_finish",
             "actual_start",
             "actual_finish",
+            "stop",
+            "resume",
             "deadline",
         ],
     )
     def test_naive_datetime_rejected_per_field(self, field: str) -> None:
-        with pytest.raises(ValidationError):
+        aware = _minimal_task(**{field: _dt()})
+        assert getattr(aware, field) == _dt()
+        # A field that does not exist is refused as well, so the reason counts.
+        with pytest.raises(ValidationError, match="Value error"):
             _minimal_task(**{field: datetime(2026, 4, 1, 8)})  # naive
 
     def test_constraint_date_naive_rejected(self) -> None:

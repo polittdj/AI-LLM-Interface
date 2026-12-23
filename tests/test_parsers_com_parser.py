@@ -1030,6 +1030,65 @@ class TestRareBranches:
 # ---------------------------------------------------------------------------
 
 
+class TestStopAndResume:
+    """Where a started task's finished part ends and where the rest goes on."""
+
+    @staticmethod
+    def _read(**progress: Any) -> Any:
+        project = FakeProject(tasks=[FakeTask(unique_id=9, task_id=1, **progress)])
+        with _parser_with(FakeMSProjectApp(project)) as parser:
+            return _parse_with(parser, project)
+
+    def test_each_comes_from_its_own_property(self) -> None:
+        schedule = self._read(
+            percent_complete=40.0,
+            stop=datetime(2026, 3, 31, 17),
+            resume=datetime(2026, 4, 1, 8),
+        )
+        task = schedule.tasks[0]
+        assert task.stop == datetime(2026, 3, 31, 17, tzinfo=UTC)
+        assert task.resume == datetime(2026, 4, 1, 8, tzinfo=UTC)
+        assert schedule.reader_notes == []
+
+    def test_one_without_the_other_is_kept_as_it_is(self) -> None:
+        """What a finished task gives is not documented, so nothing is evened out."""
+        finish = datetime(2026, 3, 31, 17)
+        task = self._read(percent_complete=100.0, actual_finish=finish, stop=finish).tasks[0]
+        assert task.stop == task.actual_finish == finish.replace(tzinfo=UTC)
+        assert task.resume is None
+
+    def test_na_is_the_files_own_answer_and_leaves_no_note(self) -> None:
+        started = self._read(stop=datetime(2026, 3, 31, 17)).tasks[0]
+        assert started.stop is not None  # or what follows would prove nothing
+        schedule = self._read()
+        assert (schedule.tasks[0].stop, schedule.tasks[0].resume) == (None, None)
+        assert schedule.reader_notes == []
+
+    @pytest.mark.parametrize("prop", ["stop", "resume"])
+    def test_an_answer_that_is_no_date_is_not_shown_as_no_progress(self, prop: str) -> None:
+        schedule = self._read(percent_complete=40.0, **{prop: "Thu 3/5/26 5:00 PM"})
+        assert getattr(schedule.tasks[0], prop) is None
+        assert schedule.reader_notes == [
+            f"{prop.title()} is not a date this tool can read and is shown as blank, "
+            f"for 1 task(s): UID 9"
+        ]
+        for empty in ("NA", " na ", "", None):
+            assert self._read(**{prop: empty}).reader_notes == []
+
+    @pytest.mark.parametrize("prop", ["Stop", "Resume"])
+    def test_a_refusal_is_not_shown_as_no_progress(self, prop: str) -> None:
+        task = FakeTask(unique_id=9, task_id=1)
+        delattr(task, prop)
+        project = FakeProject(tasks=[task])
+        with _parser_with(FakeMSProjectApp(project)) as parser:
+            schedule = _parse_with(parser, project)
+        assert schedule.reader_notes == [
+            f"{prop} could not be read and is shown as blank or zero, for 1 task(s): UID 9"
+        ]
+        # Neither decides whether slack is Project's own.
+        assert schedule.slack_is_from_project
+
+
 class TestDocumentedProperties:
     """``safe_get`` turns a property that does not exist into a default.
 

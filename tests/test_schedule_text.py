@@ -90,6 +90,42 @@ def test_what_was_never_asked_for_is_declared() -> None:
         assert left_out in NOT_READ
 
 
+def test_stop_and_resume_are_shown_and_not_taken_for_the_parts_of_a_split() -> None:
+    """A split inside the finished part leaves both dates looking ordinary.
+
+    The operator's file has such a task. "Resume follows Stop" would then be
+    read as "this task is not split".
+    """
+    started = _task(
+        1,
+        percent_complete=40.0,
+        stop=datetime(2026, 3, 31, 17, 0, tzinfo=UTC),
+        resume=datetime(2026, 4, 1, 8, 0, tzinfo=UTC),
+    )
+    rows = _rows(_schedule([started, _task(2)]))
+    # The meaning is in the heading: a workspace hands out table passages
+    # without the summary.
+    stop, resume = "Stop (end of the completed part)", "Resume (start of the rest)"
+    assert (rows["1"][stop], rows["1"][resume]) == ("2026-03-31 17:00", "2026-04-01 08:00")
+    assert (rows["2"][stop], rows["2"][resume]) == ("", "")
+
+    text = _text(_schedule([started, _task(2)]))
+    for said in (
+        "Stop is where the completed part of a task ends",
+        "Resume is where the rest is scheduled to begin",
+        "both are blank until progress is entered",
+        "a night or a weekend between them is not a split",
+        "A split inside the completed part, or inside the rest, does not show",
+    ):
+        assert said in text
+    assert "the parts of a split task" in NOT_READ
+
+    # Nothing in progress: the two columns go, and the text says so.
+    untouched = _text(_schedule([_task(1), _task(2)]))
+    dropped = next(line for line in untouched.splitlines() if "empty for every row" in line)
+    assert stop in dropped and resume in dropped
+
+
 def test_start_and_finish_are_the_right_way_round_and_identify_the_file() -> None:
     schedule = _schedule(
         [_task(1)],

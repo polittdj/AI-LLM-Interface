@@ -119,7 +119,7 @@ def test_the_reader_asks_only_for_names_project_has() -> None:
     invented = {kind: names - DOCUMENTED[kind] for kind, names in asked.items()}
     assert not any(invented.values()), invented
     # So that a name the note-taking missed does not pass for one not asked.
-    assert len(asked["Task"]) == 35
+    assert len(asked["Task"]) == 37
     assert len(asked["Resource"]) == 7
     assert asked["Assignment"] == {"ResourceUniqueID", "Units", "Work"}
 

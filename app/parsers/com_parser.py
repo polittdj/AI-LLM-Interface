@@ -65,6 +65,7 @@ import time
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager, suppress
+from datetime import datetime
 from functools import partial
 from pathlib import PureWindowsPath
 from types import TracebackType
@@ -1014,6 +1015,21 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         baseline_finish = coerce_datetime_to_utc(self._read(raw, unique_id, "BaselineFinish"))
         actual_start = coerce_datetime_to_utc(self._read(raw, unique_id, "ActualStart"))
         actual_finish = coerce_datetime_to_utc(self._read(raw, unique_id, "ActualFinish"))
+        # "NA" until progress is entered. Kept as Project gives them.
+        progress = {
+            prop: self._read(raw, unique_id, prop) for prop in ("Stop", "Resume")
+        }
+        for prop, value in progress.items():
+            # What Project gives here for a finished task or a summary row is
+            # not documented, and a blank says that nothing was started.
+            if not (value is None or isinstance(value, datetime)) and str(
+                value
+            ).strip().upper() not in ("", "NA"):
+                self._defaulted[
+                    f"{prop} is not a date this tool can read and is shown as blank"
+                ].append(unique_id)
+        stop = coerce_datetime_to_utc(progress["Stop"])
+        resume = coerce_datetime_to_utc(progress["Resume"])
         deadline = coerce_datetime_to_utc(self._read(raw, unique_id, "Deadline"))
 
         # Durations / slack — Gotcha 5, minutes (skill §3.5). cast_minutes
@@ -1130,6 +1146,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             baseline_finish=baseline_finish,
             actual_start=actual_start,
             actual_finish=actual_finish,
+            stop=stop,
+            resume=resume,
             deadline=deadline,
             duration_minutes=duration_minutes,
             remaining_duration_minutes=remaining_duration_minutes,

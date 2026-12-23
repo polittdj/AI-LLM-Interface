@@ -95,6 +95,8 @@ def rows(schedule: Schedule) -> Iterator[str]:
             ("% Complete", f"{task.percent_complete:g}%"),
             ("Start", _date(task.start)),
             ("Finish", _date(task.finish)),
+            ("Stop", _date(task.stop)),
+            ("Resume", _date(task.resume)),
             ("Total Slack", days(task.total_slack_minutes)),
             ("Critical", "Yes" if task.is_critical_from_msp else "No"),
             ("Unique ID Predecessors", links),

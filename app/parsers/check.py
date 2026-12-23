@@ -151,6 +151,10 @@ def _reads(copy: Path, *, compare: bool = False) -> None:
         print(f"  {part}: {seconds:.1f} s")
     print(f"  resource assignments read: {len(schedule.assignments)}")
     print(f"  tasks delayed by leveling: {len(schedule.tasks_delayed_by_leveling)}")
+    print(
+        f"  tasks with a Stop date: {sum(task.stop is not None for task in schedule.tasks)}; "
+        f"with a Resume date: {sum(task.resume is not None for task in schedule.tasks)}"
+    )
     print(_agreement(schedule))
     if took > PARSE_TIMEOUT_SECONDS:
         print(f"The tool itself gives up after {PARSE_TIMEOUT_SECONDS:.0f} s.")
