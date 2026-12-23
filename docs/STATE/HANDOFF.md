@@ -5400,5 +5400,17 @@ shown as real; and rows for other projects' tasks were said to follow this file'
 calendar.
 
 Suite: **`3425 passed`**, `ruff` clean. Thirty-seven deliberate breakages, each
-caught; six were caught only after a test was added for them. **The reader itself
-has not run against Microsoft Project yet**, only the probe has.
+caught; six were caught only after a test was added for them.
+
+**On the workstation, 2026-12-23**, at `d2803dc`: both calendars read with every
+exception Project lists, no value refused, nothing asked again, and each of the
+2,125 rows accounted for by exactly one calendar. The two exceptions shown as
+days worked are the ones for which `Calendar.Period(day).Working` had answered
+True in the probe; for those of the rest that the probe asked about, it answered
+False. The calendars took 7.8 s of a read of 117 s. The task calendar notes are
+gone; the one note left is about `Units` (START HERE, item 2).
+
+**An idea from that run, not built and not asked for**: a calendar whose holidays
+stop before the schedule does makes later dates look earlier than they will be.
+Both calendars of that file do. It could be counted under POINTS TO CHECK, from
+the last exception and the project's finish.
