@@ -14,6 +14,7 @@ import pathlib
 import pytest
 
 import app.parsers
+from app.parsers import com_parser
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
@@ -96,6 +97,14 @@ def test_no_reason_is_built_from_a_path_an_error_or_file_content() -> None:
                 for call in ast.walk(node.value)
                 if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "_absent"
                 for name in ast.walk(call)
+            } | {
+                # ``_COUNTED[...]`` is one of the constant phrases in it,
+                # whatever picks it.
+                id(name)
+                for lookup in ast.walk(node.value)
+                if isinstance(lookup, ast.Subscript)
+                and getattr(lookup.value, "id", "") == "_COUNTED"
+                for name in ast.walk(lookup)
             }
             names = {
                 name.id
@@ -104,3 +113,4 @@ def test_no_reason_is_built_from_a_path_an_error_or_file_content() -> None:
             }
             assert names <= allowed, f"{source.name}:{node.value.lineno} uses {names - allowed}"
     assert seen > 12
+    assert com_parser._COUNTED.keys() == {"Tasks", "Resources", "BaseCalendars", "Assignments"}

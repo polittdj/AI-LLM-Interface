@@ -30,9 +30,7 @@ class _App(FakeMSProjectApp):
     def __init__(self, *refuses: str, task: str = "Mobilise") -> None:
         tasks = [FakeTask(unique_id=uid, task_id=uid, name=task) for uid in (1, 2)]
         tasks[1].Predecessors = r"1,C:\Other Folder\Pool.mpp\12"
-        project = FakeProject(tasks=tasks)
-        project.Tasks = type("Tasks", (), {"Count": 2, "Item": lambda _s, i: tasks[i - 1]})()
-        super().__init__(project)
+        super().__init__(FakeProject(tasks=tasks))
         self._refuses = set(refuses)
         self.contents: list[bytes] = []
 

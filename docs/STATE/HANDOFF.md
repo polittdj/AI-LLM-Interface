@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 53edc35
-git rev-list --count origin/main          # expect: 173
+git rev-parse origin/main                 # expect: 75890a6
+git rev-list --count origin/main          # expect: 174
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -32,6 +32,7 @@ ls app/documents/mpp.py                   # expect: present; absent means the na
 ls app/engine/network.py                  # expect: present; absent means the inactive-task commit has not merged
 ls app/engine/project_result.py           # expect: present; absent means the Project-slack commit has not merged
 ls tests/test_legacy_dashboard_switch.py  # expect: present; absent means the hidden-dashboard commit has not merged
+ls tests/test_fake_project_shape.py       # expect: present; absent means the stand-in-for-Project commit has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -5007,7 +5008,8 @@ Each is a unit of its own or part of one. The chat ones matter more now.
 10. The reader asks Project for three task properties Microsoft does not
     list (`com_parser.py:1094-1096`), so level of effort, rolling wave and
     margin are always False; and a calendar has no `HoursPerDay`, so no
-    task gets hours of its own (`com_parser.py:1273-1276`).
+    task gets hours of its own (`com_parser.py:1273-1276`). (**It no
+    longer asks, 2026-12-23, `§8.1as`.** The values are what they were.)
 11. `/series` prints a finish slip from this tool's own calculation
     (`parser_backed_provider.py:583`): on a made-up pair whose stored
     finish moved 21 days it read "+0 calendar days" above a list showing
@@ -5110,3 +5112,56 @@ remembers.
 The operator's weekly allowance for the model stood at 94% that evening.
 That, and this session's own context, is why the reader unit was designed
 here and left to be built by the next session.
+
+### 8.1as Session of 2026-12-23 — three rulings, and a stand-in shaped like Project
+
+**#133 was merged as `75890a6` without a bot review.** Codex reported its
+usage limit eleven seconds after the pull request was marked ready and
+posted no findings. The session stopped and asked; the operator answered
+*"Merge 133 now"*. That was about #133. It is not a ruling that a failed
+review counts as one.
+
+**The six review items `§8.1ar` left unchecked were checked**: five by
+undoing each on purpose and watching a test fail, the sixth, a docstring,
+by reading.
+
+**The operator's three decisions are answered**, at the top of
+`READER-UNIT-DESIGN.md`: read a file with a link the tool cannot follow and
+name the link; refuse the file when Project will not give a value; keep a
+60-minute backstop.
+
+#### What changed: the first step of that design
+
+- **The double for Microsoft Project has Project's shape.** Its collections
+  have `Count` and a one-based `Item` and nothing else. They were Python
+  lists, so the reader kept a second path for lists and nearly every test
+  took it. That path is gone from the reader.
+- **A collection that will not give its `Count` refuses the file.** It was
+  walked without one before, and what came was taken for all of it. This is
+  the only change a real file could meet, and only where Project refuses a
+  count: no read on the workstation has reported one. The refusal carries
+  the error's number, because a Project that has gone away fails there too.
+- **The reader no longer asks for four names Project does not have**:
+  `Task.IsLevelOfEffort`, `IsRollingWave`, `IsScheduleMargin` and
+  `Calendar.HoursPerDay`. They were always answered with the default, so no
+  value changes. Three requests fewer for each task.
+- `tests/test_fake_project_shape.py` holds the double, and every name the
+  reader asks of the open project and of anything under it, to a list read
+  off Microsoft's pages on 2026-12-23. What it asks of `Application` is not
+  covered.
+
+Suite: **`3134 passed`**, `ruff` clean. Fifteen deliberate breakages, the
+old reader among them. One survived, a Project that stays busy when asked
+for a count, and got a test; each is caught now. **Not run against Microsoft Project.**
+
+One agent reviewed it before it was pushed. By its account the old and the
+new reader gave the same schedule, notes, reasons and log lines on 1,500
+made-up projects read both ways. It found six holes, all closed in the same
+commit; the two that mattered were a lost error number and a second walk
+whose refusal no test reached.
+
+Two tests had asserted that a task on a 24-hour calendar comes back with 24
+hours. They passed on a property only the double had.
+`test_no_reason_is_built_from_a_path_an_error_or_file_content` stopped the
+first draft of the new refusal, which took its wording from the caller; the
+wording is now a closed set.

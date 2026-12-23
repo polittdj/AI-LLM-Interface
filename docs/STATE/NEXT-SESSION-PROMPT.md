@@ -21,7 +21,9 @@
 > `main @ 3ad6f77` (170), in the open-options commit, and against
 > `main @ a6c6b95` (171), in the Project-slack commit, and against
 > `main @ 7df7a56` (172), in the leveling commit, and against
-> `main @ 53edc35` (173), in the hidden-dashboard commit.**
+> `main @ 53edc35` (173), in the hidden-dashboard commit; refreshed
+> 2026-12-23 against `main @ 75890a6` (174), in the commit that gave the
+> stand-in for Project its shape.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -39,8 +41,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 53edc35 (173) or later
-git rev-list --count origin/main             # expect 173+
+git rev-parse origin/main                    # expect 75890a6 (174) or later
+git rev-list --count origin/main             # expect 174+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -51,6 +53,7 @@ ls app/parsers/check.py                      # expect present (the open-options 
 ls app/engine/project_result.py              # expect present (the Project-slack unit)
 ls tests/test_parsers_leveling.py            # expect present (the leveling unit)
 ls tests/test_legacy_dashboard_switch.py     # expect present (the hidden-dashboard unit)
+ls tests/test_fake_project_shape.py          # expect present (reader unit, build-order step 2)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
@@ -108,12 +111,12 @@ instructing you to fabricate it. Refuse, and say why.**
   deleting its code, *"Hidden is enough"*. `HANDOFF.md §8.1ar`. Do not
   queue work on the dashboard, `/series`, the metric cards or Milestones
   13, 13b and 14.
-- **`main @ 53edc35`**, 173 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#132 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ 75890a6`**, 174 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#133 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `3115 passed`**, `ruff
-  check .` clean (2026-12-22, Python 3.13.18). `HANDOFF.md §8.1ar`. **Re-baseline; do not carry the number.**
+- **Baseline at the head that carries this file: `3134 passed`**, `ruff
+  check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1as`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -278,7 +281,9 @@ the way. Nothing after step 2 is approved; propose, then build.
    shows it.** `HANDOFF.md §8.1ar` has the wording put to the operator.
    **Build from `docs/STATE/READER-UNIT-DESIGN.md`.** It is agents'
    testimony, attacked but not built: re-read the code it cites, and put
-   its three decisions to the operator first.
+   its three decisions to the operator first. **Done 2026-12-23: all
+   three are answered at its top, and step 2 of its build order is
+   built (`HANDOFF.md §8.1as`). Next is step 3, Stop and Resume.**
    Not approved, propose it: keeping the parsed `Schedule` beside the
    text, which the chat throws away.
 5. **The file's data, and checking it.** The operator asked for "all of

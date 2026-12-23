@@ -57,8 +57,8 @@ _SOURCE_DECM = "06A204b (Guideline 6 row 32) — dangling logic / missing predec
 def _is_loe(task: Task, options: MetricOptions) -> bool:
     """Return True when ``task`` should be treated as Level-of-Effort.
 
-    Honors :attr:`Task.is_loe` (set by the parser if a custom MS
-    Project field is present) and falls back to a case-insensitive
+    Honors :attr:`Task.is_loe` (which the COM parser never sets:
+    Microsoft Project has no property for it) and falls back to a case-insensitive
     name-substring check against
     :attr:`MetricOptions.loe_name_patterns` when the operator opts
     in. Default ``loe_name_patterns`` is empty — name-based detection
