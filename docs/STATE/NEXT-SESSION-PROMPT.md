@@ -255,6 +255,21 @@ Nothing here is pre-authorised. Confirm with the operator first.
 
 **→ START HERE (2026-12-23, after #137). In this order, one pull request each:**
 
+0. **Read the task calendars. The operator, 2026-12-23: "You need to resolve
+   this and figure out how to read these".** Nearly every task of their file
+   follows one of two calendars, and the chat says under the file that they were
+   not read. Ask Project directly, for the project's own calendar and each one a
+   task uses: the seven week days with their shifts, the exceptions (holidays)
+   and the work weeks. By the design's estimate that is under two seconds a read,
+   so do not wait for the XML probe that `designs/MISSING-DATA.md` (F4) puts
+   first. **Check every name on Microsoft's page before it is asked**: only
+   `Calendar.WeekDays`, `WeekDay.Working` and `WeekDay.Shift1` have been seen
+   there; `Exceptions`, `WorkWeeks`, the other shifts and their members have not,
+   and a wrong name now refuses the whole file. Then give the model the hours,
+   the holidays and which tasks follow which, and take the note away: it is true
+   only while they are unread. The calendars' names are from the file and stay
+   out of this repository. It touches the reader and not the chat, so it can be
+   built at the same time as item 1.
 1. **The chat shows that it is working**, the operator's newest wish
    (`HANDOFF.md §8.1as`, their words): from the moment a question is sent, with
    the seconds that have passed, and a Stop. Then a model picker beside the
