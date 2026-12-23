@@ -46,8 +46,9 @@ class ResourceAssignment(BaseModel):
     """COM property: ``Assignment.TaskUniqueID``. Cross-references
     the task ``unique_id`` on the schedule's ``Task`` list."""
 
-    units: Annotated[float, Field(ge=0)] = 1.0
-    """Allocation units (1.0 = 100%, 0.5 = half-time).
+    units: Annotated[float, Field(ge=0)] | None = 1.0
+    """Allocation units (1.0 = 100%, 0.5 = half-time). ``None`` where
+    Project gave no number, as for a cost resource, which has none.
 
     COM property: ``Assignment.Units``. Pydantic stores it as a
     fraction; MS Project's UI renders it as a percentage.

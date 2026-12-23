@@ -75,8 +75,9 @@ NO_STATUS_DATE = (
 
 NOT_READ = (
     "Not included here, so their absence below says nothing about the file: "
-    "notes, custom fields, money, earned value, baselines 1 to 10, early and "
-    "late dates, the calendars of resources, and the parts of a split task. "
+    "notes, custom fields, money, earned value, the units of resource "
+    "assignments, baselines 1 to 10, early and late dates, the calendars of "
+    "resources, and the parts of a split task. "
     "Level-of-effort, rolling-wave and margin tasks are not identified."
 )
 

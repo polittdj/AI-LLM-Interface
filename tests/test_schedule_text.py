@@ -87,7 +87,13 @@ def test_what_was_never_asked_for_is_declared() -> None:
     """Asked about notes, a model should say "not read", not "none"."""
     text = _text(_schedule([_task(1)]))
     assert NOT_READ in text
-    for left_out in ("notes", "custom fields", "early and late dates", "Level-of-effort"):
+    for left_out in (
+        "notes",
+        "units of resource assignments",
+        "custom fields",
+        "early and late dates",
+        "Level-of-effort",
+    ):
         assert left_out in NOT_READ
 
 

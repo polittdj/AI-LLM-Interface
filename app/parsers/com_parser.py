@@ -1544,8 +1544,11 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
     ) -> ResourceAssignment | None:
         """``None`` for one that names no resource, which is noted.
 
-        Work is asked of people only. For a cost Project can answer an empty
-        text, and for a material it is a quantity and not time.
+        Work is asked of people only. For a cost Project answers an empty
+        text, and for a material it is a quantity and not time. A cost has no
+        units either, and Project answers the same (seen in a real file,
+        2026-12-23; Microsoft's page on ``Units`` does not say so). So a blank
+        is no news there, and anything else is kept or told as elsewhere.
         """
         kind = "resource assignment"
         given = self._value(raw, kind, "ResourceUniqueID", _REFUSED)
@@ -1566,7 +1569,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             return ResourceAssignment(
                 resource_unique_id=resource_uid,
                 task_unique_id=unique_id,
-                units=self._number(raw, kind, unique_id, "Units", 1),
+                units=self._units(
+                    raw, kind, unique_id, resource_types[resource_uid] is ResourceType.COST
+                ),
                 work_minutes=self._minutes(raw, unique_id, "Work", kind=kind)
                 if resource_types[resource_uid] is ResourceType.WORK
                 else 0,
@@ -1578,6 +1583,16 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 reason=f"a resource assignment on UID {unique_id} holds a "
                 f"value this tool cannot use",
             ) from exc
+
+    def _units(self, raw: Any, kind: str, unique_id: int, cost: bool) -> float | None:
+        value = self._value(raw, kind, "Units", _REFUSED)
+        if value is _REFUSED or (cost and value in (None, "")):
+            return None
+        with suppress(TypeError, ValueError):
+            if math.isfinite(number := float(value)):
+                return number
+        self._shown_another_way(kind, unique_id, "Units", "is not a number and is left out")
+        return None
 
     # -- calendars --------------------------------------------------------
 
