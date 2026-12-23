@@ -3071,6 +3071,34 @@ AM21 adopted the clean leaf-parity result over a conflicting probe without recor
 
 ---
 
+## 2.35 Amendment AM27 — The schedule dashboard is off by default, and what the tool is for
+
+**Date:** 2026-12-22
+
+**Type:** Scope ruling by the operator, and a behaviour change (web application).
+
+**The ruling.** The operator, 2026-12-22: *"What we should be focusing on is being able to load native .mpp files into the Analyst AI Chat and have a LLM model analyze the underlying meta data and be able to answer questions regarding the data accurately and provide insight into trend analysis when I load more than one .mpp file into the chat. I want to be able to get the results for the same prompts from multiple models and pick one to be the ring leader and measure all the responses from all of the other models and then compile the results in a way where it is clear what all models agree on and what they do not without flooding me with information however do want access to the underlying data to verify their findings myself in the native .mpp files."* Of the dashboard, its DCMA 14-point metrics and its executive summary: *"i never asked for it for this tool"*, then *"i don't want the legacy dashboard"*, and, asked whether the code should be deleted, *"Hidden is enough"*.
+
+**What that does to this plan.** §1.2 and §1.3 B to G, and Milestones 5 to 11, 13, 13b, 14 and M-Export, describe a schedule-forensics product with a dashboard. They stay as the record of what was specified and built. **They are no longer a queue**: nothing in them is to be built, closed or repaired unless the operator asks for it again. That reading is a session's; the quotations are the operator's. §1.4 J defers multi-version trend analysis to Phase 2 as a dashboard feature; the operator now asks for trends inside the chat, which is a new requirement and not that item. No document before this date records a requirement to compare several models' answers.
+
+**Changes:**
+
+1. **The schedule pages answer only when `LEGACY_DASHBOARD_ENABLED` is set** (`1`, `true`, `yes` or `on`). Unset, `create_app()` does not register the upload, upload-page, dashboard, series and narrative blueprints, so `/upload`, `/dashboard/<id>`, `/series`, `/ai-analyze` and the rest of their URLs are the application's ordinary 404.
+2. **`/` goes to `/chat`** while the pages are off, so the address the launcher prints opens the chat.
+3. **The application serves `/static` itself.** The upload page's blueprint had served it, so without that blueprint the chat page lost its own stylesheet and script.
+4. **The launcher no longer sets `SCHEDULE_PARSER_ENABLED`.** It chose between made-up and real figures on the dashboard and does nothing for the chat, whose `.mpp` reading never depended on it.
+5. **Tests run with the pages off**, as the operator runs the tool. A test that needs a schedule page says so with the `legacy_dashboard` marker.
+
+**Limits:**
+
+- **Nothing was deleted.** `app/metrics`, the engine and the pages' templates, scripts and tests are all in the tree and all still tested.
+- **The ruling's requirements are not specified here.** Which models, what the ring leader measures the others against, what counts as two answers agreeing, which of the file's fields are wanted first and how many versions make a trend are the operator's to say. `HANDOFF.md §8.1ar` has what exists against each clause.
+- A file uploaded to the schedule pages stays on disk until "End Session" is used there, and that needs the pages on.
+
+**Refs:** `HANDOFF.md §8.1ar`; `tests/test_legacy_dashboard_switch.py`.
+
+---
+
 
 ## 3. Starting State
 

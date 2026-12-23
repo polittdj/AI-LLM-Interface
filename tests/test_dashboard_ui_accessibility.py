@@ -148,6 +148,7 @@ def _find_all(elements: list[_Element], tag: str) -> list[_Element]:
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.legacy_dashboard
 def test_html_has_lang_attribute(upload_client: FlaskClient) -> None:
     body = _dashboard_html(upload_client)
     elements = _collect(body)
@@ -156,6 +157,7 @@ def test_html_has_lang_attribute(upload_client: FlaskClient) -> None:
     assert html_el.attrs.get("lang") == "en"
 
 
+@pytest.mark.legacy_dashboard
 def test_skip_link_present(upload_client: FlaskClient) -> None:
     body = _dashboard_html(upload_client)
     elements = _collect(body)
@@ -171,6 +173,7 @@ def test_skip_link_present(upload_client: FlaskClient) -> None:
     assert skip_link.attrs.get("href") == "#main-content"
 
 
+@pytest.mark.legacy_dashboard
 def test_main_landmark_present(upload_client: FlaskClient) -> None:
     body = _dashboard_html(upload_client)
     elements = _collect(body)
@@ -179,6 +182,7 @@ def test_main_landmark_present(upload_client: FlaskClient) -> None:
     assert main_el.attrs.get("id") == "main-content"
 
 
+@pytest.mark.legacy_dashboard
 def test_header_landmark_present(upload_client: FlaskClient) -> None:
     body = _dashboard_html(upload_client)
     elements = _collect(body)
@@ -187,6 +191,7 @@ def test_header_landmark_present(upload_client: FlaskClient) -> None:
     assert header_el.attrs.get("role") == "banner"
 
 
+@pytest.mark.legacy_dashboard
 def test_footer_landmark_present(upload_client: FlaskClient) -> None:
     body = _dashboard_html(upload_client)
     elements = _collect(body)
@@ -195,6 +200,7 @@ def test_footer_landmark_present(upload_client: FlaskClient) -> None:
     assert footer_el.attrs.get("role") == "contentinfo"
 
 
+@pytest.mark.legacy_dashboard
 def test_mock_data_banner_has_role_alert_and_aria_live(
     upload_client: FlaskClient,
 ) -> None:
@@ -213,6 +219,7 @@ def test_mock_data_banner_has_role_alert_and_aria_live(
     assert banner.attrs.get("aria-live") == "polite"
 
 
+@pytest.mark.legacy_dashboard
 def test_gauge_has_role_meter_and_aria_value_attributes(
     upload_client: FlaskClient,
 ) -> None:
@@ -233,6 +240,7 @@ def test_gauge_has_role_meter_and_aria_value_attributes(
     assert gauge.attrs.get("aria-label")
 
 
+@pytest.mark.legacy_dashboard
 def test_every_metric_card_has_aria_labelledby(
     upload_client: FlaskClient,
 ) -> None:
@@ -253,6 +261,7 @@ def test_every_metric_card_has_aria_labelledby(
         )
 
 
+@pytest.mark.legacy_dashboard
 def test_every_sparkline_svg_has_role_img_and_aria_labelledby(
     upload_client: FlaskClient,
 ) -> None:
@@ -269,6 +278,7 @@ def test_every_sparkline_svg_has_role_img_and_aria_labelledby(
         assert sl.attrs.get("aria-labelledby")
 
 
+@pytest.mark.legacy_dashboard
 def test_every_sparkline_has_title_and_desc_children(
     upload_client: FlaskClient,
 ) -> None:
@@ -295,6 +305,7 @@ def test_every_sparkline_has_title_and_desc_children(
         )
 
 
+@pytest.mark.legacy_dashboard
 def test_severity_badges_contain_text(upload_client: FlaskClient) -> None:
     """Severity is conveyed by both color AND text. The badge body
     must contain a status word, not be color-only."""
@@ -305,6 +316,7 @@ def test_severity_badges_contain_text(upload_client: FlaskClient) -> None:
     assert "PASS" in body or "WARN" in body or "FAIL" in body or "N/A" in body
 
 
+@pytest.mark.legacy_dashboard
 def test_card_tooltip_has_summary_inside_details(
     upload_client: FlaskClient,
 ) -> None:
@@ -354,6 +366,7 @@ def test_color_token_presence_check_on_dashboard_css() -> None:
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_narrative_button_has_accessible_name(
     upload_client: FlaskClient,
 ) -> None:
@@ -373,6 +386,7 @@ def test_ai_narrative_button_has_accessible_name(
     assert "Generate AI narrative" in body
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_narrative_status_has_role_status_and_aria_live(
     upload_client: FlaskClient,
 ) -> None:
@@ -397,6 +411,7 @@ def test_ai_narrative_status_has_role_status_and_aria_live(
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_toggle_has_proper_aria_labelling(
     upload_client: FlaskClient,
 ) -> None:
@@ -439,6 +454,7 @@ def test_classification_toggle_has_proper_aria_labelling(
         )
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_toggle_locked_state_has_aria_disabled(
     upload_client: FlaskClient,
     monkeypatch: pytest.MonkeyPatch,
@@ -463,6 +479,7 @@ def test_classification_toggle_locked_state_has_aria_disabled(
     assert "OPERATOR-LOCKED" in body
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_toggle_uses_fieldset_legend_pattern(
     upload_client: FlaskClient,
 ) -> None:
@@ -534,6 +551,7 @@ def _find_modal(elements: list[_Element]) -> _Element | None:
     )
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_modal_is_hidden_by_default(
     upload_client: FlaskClient,
 ) -> None:
@@ -546,6 +564,7 @@ def test_classification_modal_is_hidden_by_default(
     )
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_modal_has_aria_modal_true(
     upload_client: FlaskClient,
 ) -> None:
@@ -557,6 +576,7 @@ def test_classification_modal_has_aria_modal_true(
     assert modal.attrs.get("aria-modal") == "true"
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_modal_has_aria_labelledby_to_title(
     upload_client: FlaskClient,
 ) -> None:
@@ -580,6 +600,7 @@ def test_classification_modal_has_aria_labelledby_to_title(
     )
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_modal_has_aria_describedby_to_desc(
     upload_client: FlaskClient,
 ) -> None:
@@ -595,6 +616,7 @@ def test_classification_modal_has_aria_describedby_to_desc(
     )
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_modal_dismiss_buttons_have_data_modal_dismiss(
     upload_client: FlaskClient,
 ) -> None:
@@ -627,6 +649,7 @@ def test_classification_modal_dismiss_buttons_have_data_modal_dismiss(
     )
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_modal_status_div_has_aria_live_polite(
     upload_client: FlaskClient,
 ) -> None:
@@ -645,6 +668,7 @@ def test_classification_modal_status_div_has_aria_live_polite(
     assert status.attrs.get("aria-live") == "polite"
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_modal_type_to_confirm_input_no_autocomplete(
     upload_client: FlaskClient,
 ) -> None:
@@ -662,6 +686,7 @@ def test_classification_modal_type_to_confirm_input_no_autocomplete(
     assert type_input.attrs.get("autocomplete") == "off"
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_toggle_section_carries_data_cui_safe_mode_attribute(
     upload_client: FlaskClient,
     monkeypatch: pytest.MonkeyPatch,

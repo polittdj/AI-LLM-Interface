@@ -381,6 +381,7 @@ def test_a_link_the_dashboard_would_refuse_still_refuses_there(
         parse_mpp(_write(tmp_path))
 
 
+@pytest.mark.legacy_dashboard
 def test_the_dashboard_tells_the_analyst_to_close_project(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

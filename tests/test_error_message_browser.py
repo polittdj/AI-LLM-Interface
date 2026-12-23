@@ -35,9 +35,10 @@ from __future__ import annotations
 import pathlib
 import socket
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
+from flask import Flask
 
 pytest.importorskip("playwright.sync_api")
 
@@ -53,8 +54,15 @@ def _free_port() -> int:
 
 
 @pytest.fixture(scope="module")
-def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    """Flask on a free local port, with CUI safe mode off.
+def live_servers(
+    tmp_path_factory: pytest.TempPathFactory, build_app: Callable[..., Flask]
+) -> Iterator[dict[bool, str]]:
+    """Two Flask servers on free local ports, with CUI safe mode off.
+
+    One per kind of launch, keyed by whether the legacy schedule pages
+    are on. ``classification_toggle.js`` and ``upload.js`` run on those
+    pages. The chat composer is tested on what a stock launch serves,
+    which has none of them (operator ruling 2026-12-22).
 
     Safe mode disables the unclassified radio, which would make the
     classification tests unable to reach the handler they are about to
@@ -62,7 +70,6 @@ def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     """
     from werkzeug.serving import make_server
 
-    from app import create_app
     from app.config import Config
 
     upload_root = pathlib.Path(tmp_path_factory.mktemp("uploads"))
@@ -71,18 +78,30 @@ def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     Config.CUI_SAFE_MODE = False
     Config.UPLOAD_ROOT = upload_root
 
-    app = create_app()
-    port = _free_port()
-    server = make_server("127.0.0.1", port, app)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    running = []
     try:
-        yield f"http://127.0.0.1:{port}"
+        urls: dict[bool, str] = {}
+        for legacy_dashboard in (False, True):
+            app = build_app(legacy_dashboard=legacy_dashboard)
+            port = _free_port()
+            server = make_server("127.0.0.1", port, app)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            running.append((server, thread))
+            urls[legacy_dashboard] = f"http://127.0.0.1:{port}"
+        yield urls
     finally:
-        server.shutdown()
-        thread.join(timeout=5)
+        for server, thread in running:
+            server.shutdown()
+            thread.join(timeout=5)
         Config.CUI_SAFE_MODE = original_cui_safe
         Config.UPLOAD_ROOT = original_upload_root
+
+
+@pytest.fixture()
+def live_server(request: pytest.FixtureRequest, live_servers: dict[bool, str]) -> str:
+    """This test's server: the legacy pages only for a ``legacy_dashboard`` test."""
+    return live_servers[request.node.get_closest_marker("legacy_dashboard") is not None]
 
 
 @pytest.fixture()
@@ -130,6 +149,7 @@ def _modal_status(page: Page) -> str:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_transport_failure_says_nothing_changed(
     page: Page, live_server: str
 ) -> None:
@@ -144,6 +164,7 @@ def test_classification_transport_failure_says_nothing_changed(
     assert "was not changed" in status
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_server_refusal_names_the_status(
     page: Page, live_server: str
 ) -> None:
@@ -164,6 +185,7 @@ def test_classification_server_refusal_names_the_status(
     assert "Could not reach the server" not in status
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_render_fault_admits_the_change_happened(
     page: Page, live_server: str
 ) -> None:
@@ -226,6 +248,7 @@ def _upload_status(page: Page) -> str:
     return page.inner_text("#upload-status")
 
 
+@pytest.mark.legacy_dashboard
 def test_upload_transport_failure_says_the_server_was_not_reached(
     page: Page, live_server: str
 ) -> None:
@@ -238,6 +261,7 @@ def test_upload_transport_failure_says_the_server_was_not_reached(
     assert "could not reach the server" in status.lower()
 
 
+@pytest.mark.legacy_dashboard
 def test_upload_render_fault_does_not_claim_the_upload_failed(
     page: Page, live_server: str
 ) -> None:

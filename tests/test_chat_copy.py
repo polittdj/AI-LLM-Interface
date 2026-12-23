@@ -2,8 +2,13 @@
 
 Operator ruling 2026-09-22: the chat surface is a general document
 analysis interface, not a schedule tool, and the schedule dashboard at
-``/`` stays as it is. Removing the word was the easy half. The copy it
-lived in made two claims that nothing behind it kept:
+``/`` stays as it is. (That last half was superseded on 2026-12-22: "i
+don't want the legacy dashboard." The schedule pages are now off unless
+``LEGACY_DASHBOARD_ENABLED`` turns them on, and the last two tests here
+pin both sides of that. Everything about the chat surface stands.)
+
+Removing the word was the easy half. The copy it lived in made two
+claims that nothing behind it kept:
 
 * the system prompt told the model that float, critical path and
   variance were "computed by the tool's engine" — on a path where
@@ -26,6 +31,7 @@ from __future__ import annotations
 import html
 import pathlib
 import re
+from urllib.parse import urlsplit
 
 import openpyxl
 import pytest
@@ -216,8 +222,34 @@ def test_the_empty_state_says_a_missing_section_is_not_a_clean_bill(
     assert "No such section means no rule fired, not that the figures are right" in page
 
 
+def test_the_bare_address_opens_the_chat(client: FlaskClient):
+    """Operator ruling 2026-12-22: "i don't want the legacy dashboard."
+
+    Until then this pinned the other half of the 2026-09-22 ruling: ``/``
+    answered 200 with the upload page titled "Schedule Forensics Tool".
+    On a stock launch that page is no longer registered, and the address
+    the launcher prints sends the browser to the chat instead.
+    """
+    response = client.get("/")
+    assert response.status_code == 302
+    assert urlsplit(response.headers["Location"]).path == "/chat"
+    assert "Schedule Forensics Tool" not in response.get_data(as_text=True)
+
+    landed = client.get("/", follow_redirects=True)
+    assert landed.status_code == 200
+    assert landed.request.path == "/chat"
+    assert "<title>Analyst AI</title>" in landed.get_data(as_text=True)
+
+
+@pytest.mark.legacy_dashboard
 def test_the_dashboard_keeps_its_schedule_identity(client: FlaskClient):
-    """The ruling scoped the rename to the general interface only."""
+    """Switched on, the dashboard is what the 2026-09-22 ruling left it.
+
+    Operator ruling 2026-12-22: "i don't want the legacy dashboard." The
+    schedule pages answer only where ``LEGACY_DASHBOARD_ENABLED`` is set,
+    which is what the marker does for this test. There ``/`` is still
+    the upload page, under the name the rename never reached.
+    """
     response = client.get("/")
     assert response.status_code == 200
     assert "Schedule Forensics Tool" in response.get_data(as_text=True)

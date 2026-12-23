@@ -41,7 +41,7 @@ the launcher or set `FLASK_RUN_PORT`.
 |---|---|
 | `/chat` | The main interface — conversations, file attachments, project workspaces |
 | Settings drawer in `/chat` | Pick a model endpoint, enter its key, set the session's data marking |
-| `/` | A separate schedule-analysis dashboard — see [below](#the-schedule-analysis-surface) |
+| `/` | Opens `/chat`. The legacy schedule-analysis dashboard was here and is off by default — see [below](#the-schedule-analysis-surface) |
 
 Install notes, including removal and what the installer does and does not
 change on the workstation: **`docs/DESKTOP-INSTALL.md`**.
@@ -216,20 +216,37 @@ change to `app/config.py`; no setting in the interface does it.
 
 ## The schedule-analysis surface
 
-Separate from `/chat`, at `/`, there is a schedule forensics dashboard:
-upload one or two Microsoft Project files and get a DCMA 14-point health
-assessment (`app/metrics/`, one module per check), critical-path
-calculation, version comparison, driving-path and float analysis, and
-manipulation-pattern scoring (`app/engine/`).
+**These pages are legacy and off by default.** Set
+`LEGACY_DASHBOARD_ENABLED=1` before starting the tool to turn them on.
+Without it their addresses answer 404 and `/` opens `/chat`.
+`SCHEDULE_PARSER_ENABLED=1` is needed as well for figures read from
+your file through Microsoft Project; without it they are sample data
+under a MOCK DATA banner. A file uploaded to these pages stays in the
+uploads folder until it is removed on the upload page or **End
+Session** is used there, and that page is reachable only while the
+pages are on. End Session removes only the files of the browser session
+it is clicked in. The launcher makes a new session key for each run
+unless you have set your own, so a file left by an earlier run cannot be
+seen or removed from inside the tool, with the pages on or off: delete
+it by hand. The uploads folder is the one `UPLOAD_ROOT` names; with that
+unset it is `asas_uploads` in the temporary folder Python uses, which on
+Windows is normally `%TEMP%\asas_uploads`.
+
+Switched on, they are a schedule forensics dashboard at `/`, separate
+from `/chat`: upload one or two Microsoft Project files and get a DCMA
+14-point health assessment (`app/metrics/`, one module per check),
+critical-path calculation, version comparison, driving-path and float
+analysis, and manipulation-pattern scoring (`app/engine/`).
 
 **Report export to Word, Excel or PDF is not built.** The prior build
 had it; this one does not yet. Results are rendered in the browser.
 
 **It is a specialised tool that happens to live in the same
 application, not what this application is for.** If you are here for
-general document analysis, you want `/chat` and can ignore `/`
-entirely. It is documented here because it exists and is reachable, and
-a README that hid a whole surface would be lying by omission.
+general document analysis, you want `/chat` and can leave these pages
+off. It is documented here because the code is in the tree and one
+variable makes it reachable, and a README that hid a whole surface
+would be lying by omission.
 
 ---
 
@@ -258,7 +275,8 @@ Windows computer. Nothing in the application needs Java.
 | `FLASK_SECRET_KEY` | **Required.** `create_app()` refuses to start without it. The desktop launcher makes one per run when it is unset. |
 | `FLASK_RUN_PORT` | Port to listen on. 5000 when unset. The launcher sets it from `-Port`. |
 | `PROJECT_ROOT` | Where project workspaces are stored. |
-| `SCHEDULE_PARSER_ENABLED` | Read a schedule dropped on the dashboard through Microsoft Project. The desktop launcher turns it on; started any other way it is off, and the dashboard shows sample figures under a MOCK DATA banner. |
+| `LEGACY_DASHBOARD_ENABLED` | Set to `1` to turn the legacy schedule dashboard pages on. Unset, they are off: their addresses answer 404 and `/` opens `/chat`. Read once, at start. |
+| `SCHEDULE_PARSER_ENABLED` | With those pages on, set to `1` to read a schedule dropped on the dashboard through Microsoft Project. Unset, the dashboard shows sample figures under a MOCK DATA banner. Nothing sets it for you, the launcher included. The chat reads `.mpp` files without it. |
 
 Model endpoints are configured in the settings drawer, not in
 environment variables. Keys are never read from the repository tree.
@@ -298,13 +316,17 @@ app/
   storage/      persistence helpers
   web/          templates, CSS, JavaScript
 
-  -- the `/` schedule dashboard --
+  -- schedules, for the chat and for the legacy dashboard --
   parsers/      .mpp reader (drives Microsoft Project)
   models/       schedule data model
+  engine/       CPM, comparator, driving path, manipulation scoring;
+                the chat's schedule text uses its duration arithmetic
+                and the reader check its CPM
+  contracts/    result types the engine and the dashboard share
+
+  -- the legacy schedule dashboard (off by default) --
   metrics/      DCMA 14-point checks, one module per check
-  engine/       CPM, comparator, driving path, manipulation scoring
   overlay/      NASA overlay on the DCMA results
-  contracts/    interface contracts between the above
 docs/
   BUILD-PLAN.md          the specification
   DESKTOP-INSTALL.md     Windows install and removal

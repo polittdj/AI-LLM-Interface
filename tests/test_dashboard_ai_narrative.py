@@ -35,6 +35,11 @@ from app.ai import (
 from app.config import Config
 from app.routes.ai_analyze import OLLAMA_HALT_MESSAGE
 
+# Every test here needs the legacy schedule pages, which a stock launch no
+# longer registers (operator ruling 2026-12-22). The marker has
+# tests/conftest.py switch them on for each ``create_app()`` below.
+pytestmark = pytest.mark.legacy_dashboard
+
 # ----------------------------------------------------------------------
 # Fixtures + helpers
 # ----------------------------------------------------------------------

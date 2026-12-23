@@ -138,6 +138,7 @@ def test_classification_endpoint_rejects_unclassified_in_cui_safe_mode(
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.legacy_dashboard
 def test_dashboard_renders_with_classification_section_and_modal_markup(
     upload_client: FlaskClient,
 ) -> None:
@@ -148,6 +149,7 @@ def test_dashboard_renders_with_classification_section_and_modal_markup(
     assert 'aria-modal="true"' in body
 
 
+@pytest.mark.legacy_dashboard
 def test_dashboard_renders_classification_modal_hidden_by_default(
     upload_client: FlaskClient,
 ) -> None:
@@ -165,6 +167,7 @@ def test_dashboard_renders_classification_modal_hidden_by_default(
     )
 
 
+@pytest.mark.legacy_dashboard
 def test_dashboard_renders_modal_with_both_direction_spans(
     upload_client: FlaskClient,
 ) -> None:
@@ -173,6 +176,7 @@ def test_dashboard_renders_modal_with_both_direction_spans(
     assert 'data-modal-direction="to-cui"' in body
 
 
+@pytest.mark.legacy_dashboard
 def test_dashboard_renders_classification_toggle_js_script_tag(
     upload_client: FlaskClient,
 ) -> None:
@@ -193,6 +197,7 @@ def test_dashboard_renders_classification_toggle_js_script_tag(
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.legacy_dashboard
 def test_classification_post_then_dashboard_reflects_new_state(
     upload_client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

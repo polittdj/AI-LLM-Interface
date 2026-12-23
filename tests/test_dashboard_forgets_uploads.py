@@ -65,6 +65,7 @@ def _stored(tmp_path: pathlib.Path) -> list[pathlib.Path]:
     return [p for p in (tmp_path / "uploads").rglob("*") if p.is_file()]
 
 
+@pytest.mark.legacy_dashboard
 @pytest.mark.parametrize(
     ("method", "path"), [("delete", "/session"), ("post", "/end-session-form")]
 )
@@ -79,6 +80,7 @@ def test_ending_the_session_drops_what_was_read(
     assert _held(reader) == set()
 
 
+@pytest.mark.legacy_dashboard
 @pytest.mark.parametrize(
     ("method", "path"), [("delete", "/session"), ("post", "/end-session-form")]
 )
@@ -101,6 +103,7 @@ def test_a_damaged_record_does_not_stop_the_wipe(
     assert _held(reader) == set()
 
 
+@pytest.mark.legacy_dashboard
 def test_removing_one_file_drops_only_that_one(
     client: FlaskClient, reader: ParserBackedMetricsProvider
 ) -> None:
@@ -111,6 +114,7 @@ def test_removing_one_file_drops_only_that_one(
     assert _held(reader) == {kept}
 
 
+@pytest.mark.legacy_dashboard
 @pytest.mark.parametrize(
     ("operation", "method", "path"),
     [
@@ -140,6 +144,7 @@ def test_a_deletion_that_fails_part_way_still_drops_what_was_read(
     assert _held(reader) == set()
 
 
+@pytest.mark.legacy_dashboard
 def test_deleting_works_where_no_schedule_was_ever_read(
     client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -9,31 +9,46 @@ is used to flip ``Config.CUI_SAFE_MODE`` per-test.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from unittest.mock import patch
 
 import pytest
 from flask import Flask
 from flask.testing import FlaskClient
 
-from app import create_app
 from app.ai import ClaudeClient, OllamaClient
 from app.config import Config
 from app.routes.ai_analyze import OLLAMA_HALT_MESSAGE
 
 
 @pytest.fixture(scope="module")
-def ai_app() -> Flask:
+def ai_app(build_app: Callable[..., Flask]) -> Flask:
     # Config.TESTING is set globally by tests/conftest.py so that
     # Config.resolve_secret_key returns an ephemeral key. CUI_SAFE_MODE
     # inherits the default True; tests that flip it use
     # monkeypatch.setattr against ``app.config.Config``.
-    return create_app()
+    #
+    # The application of a stock launch. /classification and base.html
+    # are tested on it, without the legacy schedule pages.
+    return build_app(legacy_dashboard=False)
+
+
+@pytest.fixture(scope="module")
+def legacy_ai_app(build_app: Callable[..., Flask]) -> Flask:
+    """The same application with the legacy schedule pages on.
+
+    ``/ai-analyze`` is the dashboard's narrative button and is registered
+    with those pages or not at all (operator ruling 2026-12-22).
+    """
+    return build_app(legacy_dashboard=True)
 
 
 @pytest.fixture()
-def ai_client(ai_app: Flask) -> Iterator[FlaskClient]:
-    with ai_app.test_client() as test_client:
+def ai_client(request: pytest.FixtureRequest) -> Iterator[FlaskClient]:
+    """A client of ``legacy_ai_app`` for a ``legacy_dashboard`` test, else of ``ai_app``."""
+    marked = request.node.get_closest_marker("legacy_dashboard") is not None
+    flask_app: Flask = request.getfixturevalue("legacy_ai_app" if marked else "ai_app")
+    with flask_app.test_client() as test_client:
         yield test_client
 
 
@@ -105,18 +120,21 @@ def test_classification_post_to_unclassified_succeeds_when_cui_safe_mode_off(
 # ---------------------------------------------------------------------
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_rejects_non_json(ai_client: FlaskClient) -> None:
     response = ai_client.post("/ai-analyze", data="hello")
     assert response.status_code == 400
     assert response.get_json()["error"] == "invalid_body"
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_rejects_missing_metrics(ai_client: FlaskClient) -> None:
     response = ai_client.post("/ai-analyze", json={"sensitive_strings": ["x"]})
     assert response.status_code == 400
     assert response.get_json()["error"] == "invalid_metrics"
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_rejects_empty_metrics(ai_client: FlaskClient) -> None:
     response = ai_client.post(
         "/ai-analyze", json={"metrics": {}, "sensitive_strings": ["x"]}
@@ -125,12 +143,14 @@ def test_ai_analyze_rejects_empty_metrics(ai_client: FlaskClient) -> None:
     assert response.get_json()["error"] == "invalid_metrics"
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_rejects_missing_sensitive_strings(ai_client: FlaskClient) -> None:
     response = ai_client.post("/ai-analyze", json={"metrics": {"k": "v"}})
     assert response.status_code == 400
     assert response.get_json()["error"] == "invalid_sensitive_strings"
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_rejects_empty_sensitive_strings(ai_client: FlaskClient) -> None:
     response = ai_client.post(
         "/ai-analyze", json={"metrics": {"k": "v"}, "sensitive_strings": []}
@@ -139,6 +159,7 @@ def test_ai_analyze_rejects_empty_sensitive_strings(ai_client: FlaskClient) -> N
     assert response.get_json()["error"] == "invalid_sensitive_strings"
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_rejects_non_string_sensitive_strings(ai_client: FlaskClient) -> None:
     response = ai_client.post(
         "/ai-analyze", json={"metrics": {"k": "v"}, "sensitive_strings": [1, 2]}
@@ -152,6 +173,7 @@ def test_ai_analyze_rejects_non_string_sensitive_strings(ai_client: FlaskClient)
 # ---------------------------------------------------------------------
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_returns_503_when_ollama_unavailable_under_cui(
     ai_client: FlaskClient,
 ) -> None:
@@ -165,6 +187,7 @@ def test_ai_analyze_returns_503_when_ollama_unavailable_under_cui(
     assert response.headers["Content-Type"].startswith("text/plain")
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_does_NOT_swap_to_claude_when_ollama_unavailable_under_cui(
     ai_client: FlaskClient,
 ) -> None:
@@ -184,6 +207,7 @@ def test_ai_analyze_does_NOT_swap_to_claude_when_ollama_unavailable_under_cui(
     assert body_text == OLLAMA_HALT_MESSAGE
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_returns_503_on_ollama_transport_failure_after_is_available_passed(
     ai_client: FlaskClient,
 ) -> None:
@@ -209,6 +233,7 @@ def test_ai_analyze_returns_503_on_ollama_transport_failure_after_is_available_p
 # ---------------------------------------------------------------------
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_returns_200_with_narrative_under_ollama_when_available(
     ai_client: FlaskClient,
 ) -> None:
@@ -231,6 +256,7 @@ def test_ai_analyze_returns_200_with_narrative_under_ollama_when_available(
     assert "banner" not in body
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_returns_banner_when_classification_unclassified(
     ai_client: FlaskClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -255,6 +281,7 @@ def test_ai_analyze_returns_banner_when_classification_unclassified(
     assert body["banner"]["endpoint"] == "https://api.anthropic.com/v1/messages"
 
 
+@pytest.mark.legacy_dashboard
 def test_ai_analyze_desanitizes_output_before_returning(ai_client: FlaskClient) -> None:
     """Round-trip: Ollama yields chunks containing opaque labels, the
     route must restore the originals via ``desanitize_text`` before

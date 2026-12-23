@@ -9,9 +9,9 @@ active :class:`~app.metrics.dashboard.provider.MetricsProvider`'s
 
 The blueprint mirrors :data:`app.web.dashboard_view.dashboard_view_bp`
 exactly — ``template_folder="templates"``, no static folder (static is
-owned by :mod:`app.web.upload_view`), no ``url_prefix`` — and exposes a
-single ``GET /series`` route that does not collide with
-``/dashboard/<file_id>``.
+served by the application itself, see :func:`app.create_app`), no
+``url_prefix`` — and exposes a single ``GET /series`` route that does
+not collide with ``/dashboard/<file_id>``.
 
 Each success snapshot's render context replicates ``dashboard()``'s
 precompute (sparkline polyline ``points`` strings, gauge arc paths, tier

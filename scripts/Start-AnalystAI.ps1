@@ -107,21 +107,16 @@ if ($inUse) {
 # ---------------------------------------------------------------- #
 $env:FLASK_RUN_PORT = "$Port"
 
-# A schedule dropped on the dashboard is read through Microsoft Project.
-# Without this the dashboard shows made-up figures under a MOCK DATA
-# banner. Set it to 0 before starting to get those back.
-if ([string]::IsNullOrWhiteSpace($env:SCHEDULE_PARSER_ENABLED)) {
-    $env:SCHEDULE_PARSER_ENABLED = "1"
-}
-
 # The server refuses to start without FLASK_SECRET_KEY, which signs the
 # browser's session cookie. A key already set on this machine is used as
 # it is. Otherwise one is generated for this run only: it lives in this
 # process, is never written to disk and is never printed. A new key means
-# a new browser session. Conversations end with the server anyway, but a
-# file uploaded to the schedule dashboard stays on disk until "End
-# Session" is clicked, and a new session cannot see an old one's files:
-# end the dashboard session before stopping the server.
+# a new browser session. Conversations end with the server anyway. The
+# legacy schedule dashboard is off unless LEGACY_DASHBOARD_ENABLED=1 is
+# set before this script starts. Where it is on, a file uploaded to it
+# stays on disk until "End Session" is clicked, and a new session cannot
+# see an old one's files: end the dashboard session before stopping the
+# server.
 if ([string]::IsNullOrWhiteSpace($env:FLASK_SECRET_KEY)) {
     $keyBytes = New-Object byte[] 32
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()

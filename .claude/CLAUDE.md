@@ -20,6 +20,31 @@
 - Deferred phases: **Phase 2** (multi-version trend analysis, RAG
   upgrade, custom Modelfile iteration) and **Phase 3** (full Earned
   Value Analysis). Explicit scope per BUILD-PLAN §§1.4, 1.5.
+- **Operator ruling, 2026-12-22: what this tool is for. Where it and
+  the lines above disagree, it wins.** In the operator's words: *"What
+  we should be focusing on is being able to load native .mpp files into
+  the Analyst AI Chat and have a LLM model analyze the underlying meta
+  data and be able to answer questions regarding the data accurately
+  and provide insight into trend analysis when I load more than one
+  .mpp file into the chat. I want to be able to get the results for the
+  same prompts from multiple models and pick one to be the ring leader
+  and measure all the responses from all of the other models and then
+  compile the results in a way where it is clear what all models agree
+  on and what they do not without flooding me with information however
+  do want access to the underlying data to verify their findings myself
+  in the native .mpp files. Get back on track and stay in scope."*
+- **The schedule dashboard is switched off, the same day.** Of the
+  dashboard, its DCMA 14-point metrics and its executive summary the
+  operator wrote *"i never asked for it for this tool"*, then *"i don't
+  want the legacy dashboard"*, and, asked whether its code should be
+  deleted, *"Hidden is enough"*. So `/upload`, `/dashboard`, `/series`
+  and `/ai-analyze` answer only when `LEGACY_DASHBOARD_ENABLED` is set,
+  `/` goes to the chat until then, and nothing was deleted. A
+  session's reading of that, not the operator's words: no work on those
+  pages, the metric cards, the executive summary, or on closing
+  Milestones 13, 13b and 14, unless the operator asks for it again.
+  `docs/BUILD-PLAN.md §2.35`; `docs/STATE/HANDOFF.md §8.1ar` has what
+  the record shows about where the dashboard came from.
 
 ## 3. Branch Naming Convention
 

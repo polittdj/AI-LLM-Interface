@@ -116,6 +116,7 @@ def _find_first(elements: list[_Element], tag: str) -> _Element | None:
 # ---------------------------------------------------------------------
 
 
+@pytest.mark.legacy_dashboard
 def test_html_has_lang_attribute(upload_client: FlaskClient) -> None:
     body = _index_html(upload_client)
     elements = _collect(body)
@@ -124,6 +125,7 @@ def test_html_has_lang_attribute(upload_client: FlaskClient) -> None:
     assert html_el.attrs.get("lang") == "en"
 
 
+@pytest.mark.legacy_dashboard
 def test_skip_link_present_and_first_focusable(
     upload_client: FlaskClient,
 ) -> None:
@@ -157,6 +159,7 @@ def test_skip_link_present_and_first_focusable(
         assert skip_link.open_index < first_other
 
 
+@pytest.mark.legacy_dashboard
 def test_main_landmark_present(upload_client: FlaskClient) -> None:
     body = _index_html(upload_client)
     elements = _collect(body)
@@ -165,6 +168,7 @@ def test_main_landmark_present(upload_client: FlaskClient) -> None:
     assert main_el.attrs.get("id") == "main-content"
 
 
+@pytest.mark.legacy_dashboard
 def test_header_landmark_present(upload_client: FlaskClient) -> None:
     body = _index_html(upload_client)
     elements = _collect(body)
@@ -173,6 +177,7 @@ def test_header_landmark_present(upload_client: FlaskClient) -> None:
     assert header_el.attrs.get("role") == "banner"
 
 
+@pytest.mark.legacy_dashboard
 def test_footer_landmark_present(upload_client: FlaskClient) -> None:
     body = _index_html(upload_client)
     elements = _collect(body)
@@ -181,6 +186,7 @@ def test_footer_landmark_present(upload_client: FlaskClient) -> None:
     assert footer_el.attrs.get("role") == "contentinfo"
 
 
+@pytest.mark.legacy_dashboard
 def test_privacy_notice_has_role_alert(upload_client: FlaskClient) -> None:
     body = _index_html(upload_client)
     elements = _collect(body)
@@ -198,6 +204,7 @@ def test_privacy_notice_has_role_alert(upload_client: FlaskClient) -> None:
     assert notice.attrs.get("aria-live") == "polite"
 
 
+@pytest.mark.legacy_dashboard
 def test_upload_status_has_role_status_and_aria_live(
     upload_client: FlaskClient,
 ) -> None:
@@ -212,6 +219,7 @@ def test_upload_status_has_role_status_and_aria_live(
     assert status_el.attrs.get("aria-live") == "polite"
 
 
+@pytest.mark.legacy_dashboard
 def test_every_form_input_has_label(upload_client: FlaskClient) -> None:
     """Every <input> must have a programmatic accessible name.
 
@@ -238,6 +246,7 @@ def test_every_form_input_has_label(upload_client: FlaskClient) -> None:
         )
 
 
+@pytest.mark.legacy_dashboard
 def test_remove_buttons_have_aria_label(upload_client: FlaskClient) -> None:
     _post_file(upload_client, filename="schedule.mpp", content=b"hello")
     body = _index_html(upload_client)
@@ -256,12 +265,14 @@ def test_remove_buttons_have_aria_label(upload_client: FlaskClient) -> None:
         )
 
 
+@pytest.mark.legacy_dashboard
 def test_noscript_block_present(upload_client: FlaskClient) -> None:
     body = _index_html(upload_client)
     assert "<noscript>" in body
     assert "JavaScript is disabled" in body
 
 
+@pytest.mark.legacy_dashboard
 def test_no_inline_style_attributes_on_interactive_elements(
     upload_client: FlaskClient,
 ) -> None:
@@ -322,6 +333,7 @@ def test_color_contrast_assertions_via_token_check() -> None:
     assert ".visually-hidden" in text
 
 
+@pytest.mark.legacy_dashboard
 def test_dropzone_describedby_resolves(upload_client: FlaskClient) -> None:
     body = _index_html(upload_client)
     elements = _collect(body)

@@ -27,10 +27,15 @@ class Config:
             os.path.join(tempfile.gettempdir(), "asas_uploads"),
         )
     )
-    """Directory under which the M13 upload-session backend writes
-    per-session subdirectories. Files written here MUST be deleted on
-    session end. CUI requires zero persistence beyond active session
-    (cui-compliance-constraints §2c)."""
+    """Where a file is put on disk so that it can be read.
+
+    Always: the chat's scratch copy of an attachment and the reader
+    check's copy of a schedule, each deleted once it has been read, and
+    reported where it could not be. Where the legacy schedule pages are
+    on, also what is uploaded to them, in a subdirectory per session (the
+    M13 upload-session backend), kept until that session is ended. Files
+    written here MUST be deleted on session end. CUI requires zero
+    persistence beyond active session (cui-compliance-constraints §2c)."""
 
     MAX_UPLOAD_BYTES: int = int(
         os.environ.get("MAX_UPLOAD_BYTES", 100 * 1024 * 1024)
@@ -65,8 +70,27 @@ class Config:
         OFF: the dashboard stays on the mock provider unless
         ``SCHEDULE_PARSER_ENABLED`` is set to a truthy value (``1`` /
         ``true`` / ``yes`` / ``on``, case-insensitive). Opt-in so existing
-        behavior and tests are unchanged when the flag is unset."""
+        behavior and tests are unchanged when the flag is unset.
+
+        Only the dashboard pages ask for a provider, so this changes
+        nothing unless :meth:`is_legacy_dashboard_enabled` is on as well."""
         raw = os.environ.get("SCHEDULE_PARSER_ENABLED", "").strip().lower()
+        return raw in {"1", "true", "yes", "on"}
+
+    @staticmethod
+    def is_legacy_dashboard_enabled() -> bool:
+        """Return True iff the legacy schedule dashboard pages are switched on.
+
+        Operator ruling 2026-12-22: "i don't want the legacy dashboard."
+        Default OFF: :func:`app.create_app` registers the upload page, the
+        dashboard, the series view and the routes behind them only when
+        ``LEGACY_DASHBOARD_ENABLED`` is set to a truthy value (``1`` /
+        ``true`` / ``yes`` / ``on``, case-insensitive, surrounding
+        whitespace ignored). Anything else, or unset, is OFF.
+
+        Read once, when ``create_app()`` runs: a server already started
+        keeps the pages it started with."""
+        raw = os.environ.get("LEGACY_DASHBOARD_ENABLED", "").strip().lower()
         return raw in {"1", "true", "yes", "on"}
 
     @classmethod
