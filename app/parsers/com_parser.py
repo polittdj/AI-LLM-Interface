@@ -1020,8 +1020,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             prop: self._read(raw, unique_id, prop) for prop in ("Stop", "Resume")
         }
         for prop, value in progress.items():
-            # What Project gives here for a finished task or a summary row is
-            # not documented, and a blank says that nothing was started.
+            # What Project gives here for most kinds of row is not documented,
+            # and a blank says that nothing was started.
             if not (value is None or isinstance(value, datetime)) and str(
                 value
             ).strip().upper() not in ("", "NA"):

@@ -81,6 +81,8 @@ STOP_AND_RESUME = (
     "rest is scheduled to begin, as Microsoft Project gives them; both are "
     "blank until progress is entered. Resume is normally the next working "
     "time after Stop, so a night or a weekend between them is not a split. "
+    "On a completed task both show its finish. On a summary row neither says "
+    "how far it has got: both are an early date from the work under it. "
     "A split inside the completed part, or inside the rest, does not show in "
     "these two dates."
 )
@@ -534,8 +536,8 @@ def _task_table(view: _View) -> str:
         ("Baseline duration (days)", baseline_duration),
         ("Actual start", lambda t: _date(t.actual_start)),
         ("Actual finish", lambda t: _date(t.actual_finish)),
-        ("Stop (end of the completed part)", lambda t: _date(t.stop)),
-        ("Resume (start of the rest)", lambda t: _date(t.resume)),
+        ("Stop (end of the completed part; not so on a summary row)", lambda t: _date(t.stop)),
+        ("Resume (start of the rest; not so on a summary row)", lambda t: _date(t.resume)),
         ("Constraint (blank = As Soon As Possible)", constraint),
         ("Deadline", lambda t: _date(t.deadline)),
         (

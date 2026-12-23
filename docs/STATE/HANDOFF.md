@@ -5192,8 +5192,22 @@ running, which is the refusal working.
 - A refusal of either is a note, like any other task value today. Decision 2,
   refusing the file, comes for all values at once in step 5.
 
-Suite: **`3144 passed`**, `ruff` clean. **What a completed task, a summary
-row or an inactive task gives is not documented.** A date is kept as it
-comes, and an answer that is neither a date nor "NA" leaves a note, so the
-workstation shows it. Fifteen deliberate breakages, each caught. One agent
-reviewed it before the push; its six findings are fixed here.
+Suite: **`3144 passed`**, `ruff` clean. Seventeen deliberate breakages, each caught.
+One agent reviewed it before the push; its six findings are fixed here.
+
+**On the workstation, 2026-12-23**, at `c14bb20`: every count as before, and
+Stop and Resume equal to Project's own columns to the minute for the six of
+the ten tasks that the operator's screenshot shows. What Microsoft does not
+document, seen there:
+
+- **A completed task has its finish in both.**
+- **A summary row has the same early date in both, whatever its percent
+  complete**: seven of seven in the screenshot, and in each a date that work
+  under it could have given. The first wording told the model that Stop is
+  where the completed part ends, which on a summary row most of the way
+  through reads as no work done. The note and both headings now say that it
+  is not so there. The wording changed after that run; nothing the reader
+  does did.
+- A task in progress has the status date and the next working time. The split
+  task looks exactly like that, as the design expected.
+- An inactive task that was never started has "NA" in both. One was seen.

@@ -95,7 +95,10 @@ class Task(BaseModel):
     stop: datetime | None = None
     """COM property: ``Task.Stop``, where the finished part of the task
     ends. ``None`` where Project has "NA", as it does until progress is
-    entered."""
+    entered. A completed task has its finish in both this and ``resume``.
+    A summary task has an early date from the work under it in both, and
+    not how far it has got (seen on the workstation, 2026-12-23; Microsoft
+    documents neither)."""
 
     resume: datetime | None = None
     """COM property: ``Task.Resume``, where the rest of the task is

@@ -1051,7 +1051,7 @@ class TestStopAndResume:
         assert schedule.reader_notes == []
 
     def test_one_without_the_other_is_kept_as_it_is(self) -> None:
-        """What a finished task gives is not documented, so nothing is evened out."""
+        """Nothing is evened out, though a finished task had both when it was seen."""
         finish = datetime(2026, 3, 31, 17)
         task = self._read(percent_complete=100.0, actual_finish=finish, stop=finish).tasks[0]
         assert task.stop == task.actual_finish == finish.replace(tzinfo=UTC)

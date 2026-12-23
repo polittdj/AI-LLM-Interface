@@ -105,7 +105,8 @@ def test_stop_and_resume_are_shown_and_not_taken_for_the_parts_of_a_split() -> N
     rows = _rows(_schedule([started, _task(2)]))
     # The meaning is in the heading: a workspace hands out table passages
     # without the summary.
-    stop, resume = "Stop (end of the completed part)", "Resume (start of the rest)"
+    stop = "Stop (end of the completed part; not so on a summary row)"
+    resume = "Resume (start of the rest; not so on a summary row)"
     assert (rows["1"][stop], rows["1"][resume]) == ("2026-03-31 17:00", "2026-04-01 08:00")
     assert (rows["2"][stop], rows["2"][resume]) == ("", "")
 
@@ -115,6 +116,8 @@ def test_stop_and_resume_are_shown_and_not_taken_for_the_parts_of_a_split() -> N
         "Resume is where the rest is scheduled to begin",
         "both are blank until progress is entered",
         "a night or a weekend between them is not a split",
+        "On a completed task both show its finish",
+        "On a summary row neither says how far it has got",
         "A split inside the completed part, or inside the rest, does not show",
     ):
         assert said in text
