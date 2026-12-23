@@ -10,6 +10,7 @@ Python lists.
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -20,12 +21,19 @@ from tests.fixtures import (
     FakeCalendar,
     FakeCollection,
     FakeComError,
+    FakeException,
     FakeMSProjectApp,
     FakeProject,
     FakeResource,
+    FakeShift,
     FakeTask,
+    FakeWeekDay,
+    FakeWorkWeek,
     RowThatRaises,
+    fake_week,
 )
+
+DAY = datetime(2030, 1, 2, tzinfo=UTC)
 
 DOCUMENTED = {
     "Project": {
@@ -46,20 +54,31 @@ DOCUMENTED = {
         "Assignments", "Group", "ID", "Initials", "MaxUnits", "Name", "Type", "UniqueID",
     },
     "Assignment": {"ResourceUniqueID", "TaskUniqueID", "Units", "Work"},
-    "Calendar": {"Name"},
+    "Calendar": {"Exceptions", "Name", "WeekDays", "WorkWeeks"},
+    "WeekDay": {"Shift1", "Shift2", "Shift3", "Shift4", "Shift5", "Working"},
+    "WorkWeekDay": {"Shift1", "Shift2", "Shift3", "Shift4", "Shift5", "Working"},
+    "Shift": {"Finish", "Start"},
+    "Exception": {
+        "DaysOfWeek", "Finish", "Month", "MonthDay", "MonthItem", "MonthPosition", "Name",
+        "Occurrences", "Period", "Shift1", "Shift2", "Shift3", "Shift4", "Shift5", "Start",
+        "Type",
+    },
+    "WorkWeek": {"Finish", "Name", "Start", "WeekDays"},
     "a collection": {"Count", "Item"},
 }
 """Names on the Properties lists of Microsoft's pages, read 2026-12-23.
 
 ``learn.microsoft.com/office/vba/api/project.project``, ``.task``,
-``.resource``, ``.assignment``, ``.calendar`` and ``.calendars``; ``Count``
+``.resource``, ``.assignment``, ``.calendar``, ``.calendars``, ``.weekday``,
+``.workweekday``, ``.shift``, ``.exception`` and ``.workweek``; ``Count``
 and ``Item`` of the other collections as ``READER-UNIT-DESIGN.md`` has them.
 Not the whole of any list:
 the names the reader or the doubles use. **Add one only after finding it on
 its page**: a name Project does not have is answered with a default for
 every file, and nothing else shows it. ``IsLevelOfEffort``,
 ``IsRollingWave`` and ``IsScheduleMargin`` are not on the ``Task`` page, and
-``HoursPerDay`` is not on the ``Calendar`` page.
+``HoursPerDay`` is not on the ``Calendar`` page, nor ``Working`` on the
+``Exception`` page.
 """
 
 
@@ -74,6 +93,11 @@ def test_the_doubles_have_no_member_that_project_lacks() -> None:
         "Resource": FakeResource(unique_id=1),
         "Assignment": FakeAssignment(resource_unique_id=1, task_unique_id=1),
         "Calendar": FakeCalendar(),
+        "WeekDay": FakeWeekDay(),
+        "WorkWeekDay": FakeWeekDay(),
+        "Shift": FakeShift(),
+        "Exception": FakeException("x", DAY),
+        "WorkWeek": FakeWorkWeek("w", DAY, DAY, fake_week()),
         "a collection": FakeCollection(),
     }
     assert doubles.keys() == DOCUMENTED.keys()
@@ -101,11 +125,36 @@ def test_the_reader_asks_only_for_names_project_has() -> None:
     collection = noting("a collection", FakeCollection)
     assignment = noting("Assignment", FakeAssignment)(resource_unique_id=1, task_unique_id=1)
     task = noting("Task", FakeTask)(unique_id=1, assignments=collection([assignment]))
+
+    def with_shifts(kind: str, made: Any) -> Any:
+        made.__class__ = noting(kind, type(made))
+        for number in range(1, 6):
+            shift = vars(made)[f"Shift{number}"]
+            shift.__class__ = noting("Shift", FakeShift)
+        return made
+
+    calendar = noting("Calendar", FakeCalendar)(
+        week=collection([with_shifts("WeekDay", day) for day in fake_week()]),
+        exceptions=collection(
+            [with_shifts("Exception", FakeException("x", DAY, Type=n)) for n in range(1, 9)]
+        ),
+        work_weeks=collection(
+            [
+                noting("WorkWeek", FakeWorkWeek)(
+                    "w",
+                    DAY,
+                    DAY,
+                    collection([with_shifts("WorkWeekDay", day) for day in fake_week()]),
+                )
+            ]
+        ),
+    )
     project = noting("Project", FakeProject)(
         tasks=collection([task]),
         resources=collection([noting("Resource", FakeResource)(unique_id=1)]),
-        calendars=collection([noting("Calendar", FakeCalendar)()]),
+        calendars=collection([calendar]),
     )
+    project.Calendar = calendar
     asked.clear()  # what building them asked
     with MPProjectParser(
         dispatch=lambda _prog_id: FakeMSProjectApp(project),
@@ -123,6 +172,8 @@ def test_the_reader_asks_only_for_names_project_has() -> None:
     assert len(asked["Resource"]) == 8
     assert {"NumberOfTasks", "NumberOfResources"} <= asked["Project"]
     assert asked["Assignment"] == {"ResourceUniqueID", "Units", "Work"}
+    for kind in ("Calendar", "WeekDay", "WorkWeekDay", "Shift", "Exception", "WorkWeek"):
+        assert asked[kind] == DOCUMENTED[kind]
 
 
 def test_a_collection_can_only_be_counted_and_asked_by_number() -> None:

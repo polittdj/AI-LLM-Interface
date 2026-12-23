@@ -670,10 +670,10 @@ class TestCalendarHoursPerDayPropagation:
         assert all(t.calendar_hours_per_day is None for t in schedule.tasks)
 
     @pytest.mark.parametrize("given", ["its name", "an object with a name"])
-    def test_a_task_calendars_hours_are_not_known_and_are_named_as_not_read(
+    def test_a_task_calendar_is_read_and_is_not_boiled_down_to_hours_per_day(
         self, given: str
     ) -> None:
-        """Also when the calendar is in the project's own list.
+        """Its days can differ, so ``calendar_hours_per_day`` stays unset.
 
         Two tests here had 24 hours a day come back, from a
         ``Calendar.HoursPerDay`` that only the double had.
@@ -686,8 +686,8 @@ class TestCalendarHoursPerDayPropagation:
         with _parser_with(FakeMSProjectApp(project)) as parser:
             schedule = _parse_with(parser, project)
         assert schedule.tasks[0].calendar_hours_per_day is None
-        assert len(schedule.reader_notes) == 1
-        assert schedule.reader_notes[0].startswith("Task calendar 'Nights' was not read")
+        assert [c.name for c in schedule.calendars_in_use] == ["Standard", "Nights"]
+        assert schedule.reader_notes == []
 
     def test_parser_task_with_unresolvable_calendar_name_falls_back_to_none(
         self, caplog
@@ -1194,6 +1194,7 @@ class TestReaderNotes:
                 "starting Project and opening the file",
                 "resources",
                 *(f"tasks and their assignments, quarter {n} of 4" for n in (1, 2, 3, 4)),
+                "calendars",
             ]
             assert min(parser.timings.values()) >= 0
 

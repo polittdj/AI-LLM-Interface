@@ -5344,3 +5344,73 @@ until the operator clicked, up to nine minutes. A rule in
 `.claude/settings.json` allows those lookups; it did not stop the prompts in the
 session that added it, and whether it does in a new one has not been seen. The
 session itself looks things up, or an agent works from pages already read.
+
+### 8.1at Session of 2026-12-23, the second: the calendars that tasks follow
+
+The operator, of the note that two task calendars were not read: *"You need to
+resolve this and figure out how to read these calendars."* They are read now:
+the project's calendar and each one a task names, with the hours of the week,
+every exception and every special work week, and which tasks follow which.
+
+**Every name was looked up on Microsoft's page first**, 43 pages and searches, by
+the session and not by an agent. Then a probe asked the operator's Project, on a
+copy that was not saved, about the calendars in use, the built-in ones, and one
+made up to hold the cases the file does not. **What Microsoft does not document,
+seen there (build 16.0.20625):**
+
+- **A shift's time is text**, "8:00 AM", in the form Windows is set to. An unused
+  shift answers the number 0 twice. Midnight is "12:00 AM", at either end, so a
+  day worked around the clock is "12:00 AM" to "12:00 AM" in `Shift1`.
+- **`Exception` has no `Working`**, and only its hours say whether the day is
+  worked. A file can have exceptions that make a day a working one.
+- **One exception can be a holiday every year for nine years.** `Start` and
+  `Finish` are then the bounds of the pattern, and `Finish` can fall before that
+  year's day, so `Occurrences` is the count to trust.
+- `Month` counts from 1, where the XML form counts from 0.
+- **In a special work week, a day left at the usual hours and a day that is off
+  give the same answer.** The text says that Project does not say which.
+- No calendar in the file had a base calendar of its own.
+
+**How it is read** (`MPProjectParser._calendars_in_use`):
+
+- A value Project refuses refuses the file, as everywhere. An answer that is not
+  understood makes that one calendar "not read", all of it: a day whose hours were
+  left out would read as a day off. The old note stands for that case only.
+- **The tool's own calculation never sees any of it.** `calendar_math` takes an
+  exception for an unbroken run of days off, so a yearly holiday would have been
+  nine years without work. `Schedule.calendars` is as it was;
+  `Schedule.calendars_in_use` is new and is only shown.
+- The model gets a CALENDARS section. Each passage names its calendar, because a
+  workspace hands them out one by one. A pattern is put in words with its count,
+  and one without words is said to be one.
+- The line under the file counts the calendars and their exceptions; the check has
+  a line of its own, and `check --compare` prints the section below its line, to
+  hold against Project's Change Working Time window.
+
+**Still not read**: the calendars of resources, which can move a task that has one.
+The text says so.
+
+One agent reviewed it before the push, with no connected tool. All five of its
+findings were real and are fixed, each with a test: a task whose calendar was not
+read looked as if it followed the project's; another calendar could be taken for
+the project's when that one was not read; "days off: N" counted entries and not
+days, and a daily entry whose count disagreed with its dates was called an
+unbroken run; hours that overlap, as from a 12-hour clock without AM and PM, were
+shown as real; and rows for other projects' tasks were said to follow this file's
+calendar.
+
+Suite: **`3425 passed`**, `ruff` clean. Thirty-seven deliberate breakages, each
+caught; six were caught only after a test was added for them.
+
+**On the workstation, 2026-12-23**, at `d2803dc`: both calendars read with every
+exception Project lists, no value refused, nothing asked again, and each of the
+2,125 rows accounted for by exactly one calendar. The two exceptions shown as
+days worked are the ones for which `Calendar.Period(day).Working` had answered
+True in the probe; for those of the rest that the probe asked about, it answered
+False. The calendars took 7.8 s of a read of 117 s. The task calendar notes are
+gone; the one note left is about `Units` (START HERE, item 2).
+
+**An idea from that run, not built and not asked for**: a calendar whose holidays
+stop before the schedule does makes later dates look earlier than they will be.
+Both calendars of that file do. It could be counted under POINTS TO CHECK, from
+the last exception and the project's finish.

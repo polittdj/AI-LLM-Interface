@@ -116,6 +116,9 @@ def block(check: ReadCheck) -> list[str]:
             if check.assignments_on_resources is None
             else f"list {check.assignments_on_resources}"
         ),
+        f"  calendars: {check.calendars} read with their hours, of the project's own and "
+        f"those that tasks name; {check.calendar_exceptions} exceptions and "
+        f"{check.work_weeks} special work weeks, each as many as Microsoft Project lists",
         f"  values: {check.values_refused} that Microsoft Project would not give; "
         f"{check.asked_again} asked again after a refusal; "
         f"{check.values_shown_another_way} answered and shown another way",

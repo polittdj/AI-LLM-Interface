@@ -39,20 +39,23 @@ classification (``cui-compliance-constraints §2a``).
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import datetime
 
 from app.documents.base import DocumentSection
 from app.engine.duration import minutes_to_working_days
 from app.models import (
     HARD_CONSTRAINTS,
+    CalendarInUse,
     ConstraintType,
+    DaysThatDiffer,
     ReadCheck,
     Relation,
     RelationType,
     ResourceType,
     Schedule,
     Task,
+    WorkingTime,
 )
 
 MAX_BLOCK_CHARS = 4000
@@ -73,9 +76,35 @@ NO_STATUS_DATE = (
 NOT_READ = (
     "Not included here, so their absence below says nothing about the file: "
     "notes, custom fields, money, earned value, baselines 1 to 10, early and "
-    "late dates, calendars, and the parts of a split task. Level-of-effort, "
-    "rolling-wave and margin tasks are not identified."
+    "late dates, the calendars of resources, and the parts of a split task. "
+    "Level-of-effort, rolling-wave and margin tasks are not identified."
 )
+
+NO_CALENDAR = (
+    "No calendar was read either: neither the working hours of the week nor "
+    "the holidays. Do not assume them."
+)
+
+CALENDARS = (
+    "Microsoft Project works out dates and slack from these. A row of the task "
+    "list follows the project's calendar unless it is listed under another one, or "
+    "as having one that was not read. A day off, a day worked at hours of its own "
+    "or a special work week replaces the usual week on its dates. One entry can "
+    "stand for several days, or for a day in each of several years, so the number "
+    "of entries is not a number of days. The calendars of resources were not "
+    "read, and one can move a task that the resource is assigned to. Durations in "
+    "days are not affected by the hours here: they use the project's setting, "
+    "stated in the summary."
+)
+
+_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = (
+    "January February March April May June July August September October November December"
+).split()
+_POSITIONS = ("first", "second", "third", "fourth", "last")
+# PjExceptionItem names 3 to 9. 0 to 2 are only on the page of the XML form:
+# learn.microsoft.com/office-project/xml-data-interchange/monthitem-element
+_MONTH_ITEMS = ("day", "weekday", "weekend day", "Sunday", *_DAYS[:6])
 
 STOP_AND_RESUME = (
     "Stop is where the completed part of a task ends and Resume is where the "
@@ -349,6 +378,7 @@ def _summary(view: _View, reader: str) -> str:
         "the points to check below were counted by this tool.",
         STOP_AND_RESUME,
         NOT_READ,
+        *([] if schedule.calendars_in_use else [NO_CALENDAR]),
         *([_held_to(schedule.read_check)] if schedule.read_check is not None else []),
         "",
         NO_STATUS_DATE
@@ -396,7 +426,7 @@ def _summary(view: _View, reader: str) -> str:
     )
 
 
-def _listing(label: str, items: Sequence[str], total: int) -> str:
+def _listing(label: str, items: Sequence[str], total: int, sep: str = ", ") -> str:
     """``label``, a count and every item, cut into blocks that repeat it.
 
     A list of two thousand UIDs is longer than one retrieval passage, and
@@ -417,7 +447,7 @@ def _listing(label: str, items: Sequence[str], total: int) -> str:
     return "\n\n".join(
         f"- {label}: {len(items)}"
         + (f", part {number} of {len(blocks)}" if len(blocks) > 1 else "")
-        + f". {', '.join(block)}"
+        + f". {sep.join(block)}"
         for number, block in enumerate(blocks, start=1)
     )
 
@@ -602,6 +632,182 @@ def _task_table(view: _View) -> str:
     return _table(f"TASKS ({view.identity})", columns, view.tasks)
 
 
+def _and(items: Sequence[str]) -> str:
+    return " and ".join(part for part in (", ".join(items[:-1]), *items[-1:]) if part)
+
+
+def _hours(hours: Iterable[WorkingTime]) -> str:
+    return _and(
+        [
+            "-".join(f"{m // 60:02d}:{m % 60:02d}" for m in (each.from_minute, each.to_minute))
+            for each in hours
+        ]
+    )
+
+
+def _week(week: Sequence[Sequence[WorkingTime]], without_hours: str) -> str:
+    """The seven days from Monday, those with the same hours said once."""
+    alike: dict[str, list[int]] = defaultdict(list)
+    for day in range(7):
+        alike[_hours(week[(day + 1) % 7])].append(day)  # the model starts on Sunday
+    if len(alike) == 1:
+        (hours,) = alike
+        return f"every day {hours or without_hours}"
+    said = []
+    for hours, days in sorted(alike.items(), key=lambda item: not item[0]):
+        runs: list[list[int]] = []
+        for day in days:
+            if runs and runs[-1][-1] == day - 1:
+                runs[-1].append(day)
+            else:
+                runs.append([day])
+        names = [
+            f"{_DAYS[run[0]]} to {_DAYS[run[-1]]}"
+            if len(run) > 2
+            else _and([_DAYS[day] for day in run])
+            for run in runs
+        ]
+        said.append(f"{_and(names)} {hours or without_hours}")
+    return "; ".join(said)
+
+
+def _pattern(each: DaysThatDiffer) -> str:
+    """When it repeats, or "" for one this tool has no words for."""
+
+    def every(unit: str) -> str:
+        return f"every {unit}" if each.period <= 1 else f"every {each.period} {unit}s"
+
+    month = _MONTHS[each.month - 1] if 1 <= each.month <= 12 else ""
+    positional = (
+        f"on the {_POSITIONS[each.month_position]} {_MONTH_ITEMS[each.month_item]}"
+        if 0 <= each.month_position < len(_POSITIONS) and 0 <= each.month_item < len(_MONTH_ITEMS)
+        else ""
+    )
+    days = _and([name for i, name in enumerate(_DAYS) if each.days_of_week & 1 << (i + 1) % 7])
+    match each.kind:
+        case 1 | 7:
+            # Project gives no period with a daily one, so its own count has
+            # to agree before the days between are called days off.
+            step = max(1, each.period)
+            agrees = each.occurrences == (each.finish - each.start).days // step + 1
+            return every("day") if agrees else ""
+        case 2 if month and 1 <= each.month_day <= 31:
+            return f"every year on {each.month_day} {month}"
+        case 3 if month and positional:
+            return f"every year {positional} of {month}"
+        case 4 if 1 <= each.month_day <= 31:
+            return f"{every('month')} on day {each.month_day}"
+        case 5 if positional:
+            return f"{every('month')} {positional}"
+        case 6 if days:
+            return f"{every('week')} on {days}"
+    return ""
+
+
+def _when(each: DaysThatDiffer) -> str:
+    """The days one exception stands for. Its bounds are not a run of days
+    off unless it is a daily one, so a pattern is always said as one."""
+    bounds = f"{each.start} to {each.finish}"
+    pattern = _pattern(each)
+    if pattern == "every day":
+        said = str(each.start) if each.start == each.finish else bounds
+    else:
+        pattern = pattern or "in a repeating pattern this tool has no words for"
+        said = f"{pattern}, {each.occurrences} times from {bounds}"
+    return said + (f" ({_cell(each.name)})" if each.name else "")
+
+
+def _calendars(view: _View) -> str:
+    """The hours, the holidays and who follows them, in passages that each
+    name their calendar: a workspace hands them out one by one."""
+
+    def written(calendar: CalendarInUse) -> list[str]:
+        name = f'Calendar "{_cell(calendar.name)}"'
+        named = len(calendar.task_unique_ids)
+        if calendar.is_projects:
+            head = (
+                f"{name}, the project's own. {named} row(s) of the task list name it and "
+                f"{of_no_calendar}"
+            )
+            follow = []
+        else:
+            head = f"{name}. {named} row(s) of the task list name it"
+            follow = [
+                _listing(
+                    f"{name}, tasks that follow it",
+                    [f"UID {uid}" for uid in sorted(calendar.task_unique_ids)],
+                    0,
+                )
+            ]
+        exceptions = sorted(calendar.exceptions, key=lambda e: (e.start, e.finish))
+        weeks = [
+            f"{each.start} to {each.finish}"
+            + (f" ({_cell(each.name)})" if each.name else "")
+            + f": {_week(each.week, 'either off or at the usual hours')}"
+            for each in sorted(calendar.work_weeks, key=lambda w: (w.start, w.finish))
+        ]
+        return [
+            f"{head}. Where a row has a resource, a resource's calendar, which was not read, "
+            f"can apply as well. Usual week: {_week(calendar.week, 'not worked')}.",
+            _listing(
+                f"{name}, entries for days off",
+                [_when(e) for e in exceptions if not e.hours],
+                0,
+                "; ",
+            ),
+            _listing(
+                f"{name}, entries for days worked at hours of their own",
+                [f"{_when(e)} {_hours(e.hours)}" for e in exceptions if e.hours],
+                0,
+                "; ",
+            ),
+            *(
+                [
+                    _listing(f"{name}, special work weeks", weeks, 0, "; ")
+                    + ". For a day said to be either, Microsoft Project does not say which"
+                ]
+                if weeks
+                else []
+            ),
+            *follow,
+        ]
+
+    schedule = view.schedule
+    unread = sorted(schedule.tasks_with_unread_calendars)
+    none = len(view.tasks) - len(unread) - sum(
+        len(calendar.task_unique_ids) for calendar in schedule.calendars_in_use
+    )
+    of_no_calendar = f"{none} name no calendar, which means the project's"
+    if schedule.read_check is not None and schedule.read_check.external_tasks:
+        of_no_calendar += (
+            ". Rows for tasks of other projects are counted here too, and what those follow "
+            "in their own file is not known"
+        )
+    gaps = []
+    if not any(calendar.is_projects for calendar in schedule.calendars_in_use):
+        gaps.append(
+            "The project's own calendar was not read, so its hours and holidays are not "
+            "known. Do not assume them, and do not take another calendar's for them. "
+            f"{none} row(s) of the task list name no calendar, which means the project's."
+        )
+    if unread:
+        gaps.append(
+            _listing(
+                "Tasks whose own calendar was not read, so their hours and holidays are not "
+                "known and they do not follow the project's",
+                [f"UID {uid}" for uid in unread],
+                0,
+            )
+        )
+    return "\n\n".join(
+        [
+            f"CALENDARS ({view.identity})\n{CALENDARS}",
+            *gaps,
+            *(said for calendar in schedule.calendars_in_use for said in written(calendar)),
+        ]
+    )
+
+
 def _resource_table(view: _View) -> str:
     tasks: dict[int, set[int]] = defaultdict(set)
     work: Counter[int] = Counter()
@@ -643,6 +849,8 @@ def schedule_sections(schedule: Schedule, *, reader: str) -> tuple[DocumentSecti
         sections.append(
             DocumentSection(label="Points to check", text=_points_to_check(view))
         )
+    if schedule.calendars_in_use:
+        sections.append(DocumentSection(label="Calendars", text=_calendars(view)))
     if schedule.resources:
         sections.append(
             DocumentSection(

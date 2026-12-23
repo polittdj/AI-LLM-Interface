@@ -161,6 +161,12 @@ def _read_in_full(schedule: Schedule) -> list[str]:
         f"{check.tasks:,} tasks, {check.resources:,} resources and "
         f"{check.assignments_read:,} resource assignments, held against Microsoft "
         f"Project's own counts."
+        + (
+            f" {check.calendars} calendar(s) were read, with {check.calendar_exceptions:,} "
+            f"entries for holidays and other exceptions to the usual week."
+            if check.calendars
+            else ""
+        )
     )
     if check.not_settled:
         return [
