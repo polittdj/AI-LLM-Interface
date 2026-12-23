@@ -51,6 +51,10 @@ class Relation(BaseModel):
     lag, and DCMA Metric 3 (``§4.3``) flags positive lags above the
     09NOV09 5-day MSP/OpenPlan carve-out."""
 
+    lag_is_elapsed: bool = False
+    """The lag was entered in elapsed units ("2 edays"): it runs through nights,
+    weekends and holidays, and ``lag_minutes`` are minutes of the clock."""
+
     @model_validator(mode="after")
     def _no_self_loop(self) -> Relation:
         """G4: a task cannot be its own predecessor."""

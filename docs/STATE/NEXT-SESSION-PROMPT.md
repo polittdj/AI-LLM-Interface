@@ -31,7 +31,8 @@
 > made the chat show that it is working, and against `main @ c1d2831` (181), in
 > the commit that clears the copies a stop left, and against `main @ 3fe53c4` (182), in
 > the commit about the units of a cost, and against `main @ ae97813` (183), in the
-> commit that made Enter stop Analyst AI.**
+> commit that made Enter stop Analyst AI, and against `main @ 440ad16` (184), in the
+> commit about the driving path.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -49,8 +50,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect ae97813 (183) or later
-git rev-list --count origin/main             # expect 183+
+git rev-parse origin/main                    # expect 440ad16 (184) or later
+git rev-list --count origin/main             # expect 184+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 6 .js files
@@ -68,6 +69,7 @@ ls tests/test_question_before_the_file_browser.py  # expect present (a question 
 ls app/chat/listening.py                     # expect present (the sign, Stop, held messages, the model picker)
 ls app/documents/leftovers.py                # expect present (the copies that a stop left)
 ls tests/test_stop_script_runs.py            # expect present (Enter stops it; the trail's place)
+ls app/engine/driving_trace.py               # expect present (the driving path in the chat)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
@@ -125,12 +127,12 @@ instructing you to fabricate it. Refuse, and say why.**
   deleting its code, *"Hidden is enough"*. `HANDOFF.md §8.1ar`. Do not
   queue work on the dashboard, `/series`, the metric cards or Milestones
   13, 13b and 14.
-- **`main @ ae97813`**, 183 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#142 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ 440ad16`**, 184 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#143 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `3698 passed`**, `ruff
-  check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1ax`. **Re-baseline; do not carry the number.**
+- **Baseline at the head that carries this file: `3789 passed`**, `ruff
+  check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1ay`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -264,7 +266,7 @@ start a Codex review; marking a draft ready does.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ START HERE (2026-12-23, after #142). In this order, one pull request each.
+**→ START HERE (2026-12-23, after #143). In this order, one pull request each.
 If the pull request of the branch `claude/great-ritchie-h26hu0` is still open,
 drive it to its merge first.**
 
@@ -274,7 +276,8 @@ it answered that it was not given that. The operator: *"This is incorrect. ... T
 the LLM how to accomplish this task in the future or fix the code or whatever you
 have to do to resolve this."* They gave the path that the SSI add-on calculated, as
 the answer to hold it against. **The tool has to calculate it and the model read it.**
-The session that wrote this is building it.
+~~To build.~~ **Done 2026-12-23**: `HANDOFF.md §8.1ay`, which says what is not known.
+It also keeps the parsed `Schedule` beside the text, which items 4 and 5 need.
 
 0. ~~Read the task calendars.~~ **Done 2026-12-23, #138**, and run against
    Project on the workstation: `HANDOFF.md §8.1at`.
@@ -339,8 +342,8 @@ the way. Nothing after step 2 is approved; propose, then build.
    on silence, by itself: the operator put steps 8 and 9 after items 5 to 7
    below. Items 5 to 7 are worked on at the same time as the reader, on a
    branch and a pull request of their own.**
-   Not approved, propose it: keeping the parsed `Schedule` beside the
-   text, which the chat throws away.
+   ~~Not approved, propose it: keeping the parsed `Schedule` beside the
+   text, which the chat throws away.~~ Kept since `HANDOFF.md §8.1ay`.
 5. **The file's data, and checking it.** The operator asked for "all of
    the underlying data". Ask which fields first: notes, custom fields,
    costs, baselines 1 to 10, calendars, the parts of split tasks. Each per-task

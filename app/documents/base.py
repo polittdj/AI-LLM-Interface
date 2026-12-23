@@ -7,10 +7,12 @@ manipulation engines, and its contracts are locked by BUILD-PLAN M3 and
 M13 acceptance criteria. This package answers a different question —
 "what text does this file contain that a model can reason over?"
 
-Nothing here parses a schedule into a computable structure. An extractor
-returns labelled text with provenance, so that any claim a model makes
-can be traced back to a named sheet, page, slide, or table rather than
-to an undifferentiated blob.
+An extractor returns labelled text with provenance, so that any claim a
+model makes can be traced back to a named sheet, page, slide, or table
+rather than to an undifferentiated blob. Where a file was read into a
+:class:`Schedule` on the way to its text, that is handed on as well, in
+memory only, so that what a question asks can be calculated and not read
+out of a table by a model.
 
 CUI posture: extracted text inherits the classification of its source
 file per ``cui-compliance-constraints §2a``. Extractors are pure local
@@ -27,8 +29,10 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+
+from app.models import Schedule
 
 
 class DocumentError(Exception):
@@ -101,6 +105,8 @@ class ExtractedDocument:
     sections: tuple[DocumentSection, ...] = ()
     metadata: Mapping[str, str] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
+    schedules: tuple[tuple[str, Schedule], ...] = ()
+    """Each schedule read, under the name its file has. Never stored."""
 
     @property
     def section_count(self) -> int:
@@ -130,9 +136,9 @@ class ExtractedDocument:
         """
         if not scratch_name or scratch_name == display_name:
             return self
-        return ExtractedDocument(
+        return replace(
+            self,
             source_name=self.source_name.replace(scratch_name, display_name),
-            kind=self.kind,
             sections=tuple(
                 DocumentSection(
                     label=section.label.replace(scratch_name, display_name),
@@ -141,10 +147,13 @@ class ExtractedDocument:
                 )
                 for section in self.sections
             ),
-            metadata=self.metadata,
             warnings=tuple(
                 warning.replace(scratch_name, display_name)
                 for warning in self.warnings
+            ),
+            schedules=tuple(
+                (name.replace(scratch_name, display_name), schedule)
+                for name, schedule in self.schedules
             ),
         )
 

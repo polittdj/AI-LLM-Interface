@@ -65,6 +65,7 @@ from app.documents.base import (
     MalformedDocumentError,
 )
 from app.documents.scratch import new_copy, read_and_discard
+from app.models import Schedule
 
 MAX_TOTAL_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
 """Total uncompressed bytes an archive may yield. Refused beyond this.
@@ -175,6 +176,7 @@ class ZipExtractor(DocumentExtractor):
 
         sections: list[DocumentSection] = []
         warnings: list[str] = []
+        schedules: list[tuple[str, Schedule]] = []
         registry = default_registry()
         extracted = 0
         skipped = 0
@@ -291,6 +293,7 @@ class ZipExtractor(DocumentExtractor):
                 extracted += 1
                 if member.is_empty:
                     warnings.append(f"{name}: read, but yielded no text.")
+                schedules += [(name, schedule) for _, schedule in member.schedules]
                 for warning in member.warnings:
                     warnings.append(f"{name}: {warning}")
                 for section in member.sections:
@@ -313,6 +316,7 @@ class ZipExtractor(DocumentExtractor):
                 "uncompressed_bytes": str(total_bytes),
             },
             warnings=tuple(warnings),
+            schedules=tuple(schedules),
         )
 
     @staticmethod

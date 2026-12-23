@@ -100,7 +100,8 @@ class Schedule(BaseModel):
     calendars_in_use: list[CalendarInUse] = Field(default_factory=list)
     """The project's calendar and each one a task names, with their hours,
     holidays and tasks. One whose hours could not be read is not here and
-    is in ``reader_notes``. Shown, and used by no calculation."""
+    is in ``reader_notes``. Shown, and used for the driving path
+    (:mod:`app.engine.driving_trace`), not by the CPM pass."""
 
     tasks_with_unread_calendars: list[int] = Field(default_factory=list)
     """UniqueIDs of tasks that name a calendar that was not read. They do

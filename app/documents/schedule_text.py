@@ -81,6 +81,14 @@ NOT_READ = (
     "Level-of-effort, rolling-wave and margin tasks are not identified."
 )
 
+DRIVING_PATHS = (
+    "The driving path to a task is not in this text. For a file attached to the "
+    "conversation, this tool calculates it when a question names the task's Unique ID, and "
+    'gives it under "DRIVING PATH TO UID" and that number. For a file in a project '
+    "workspace it cannot. Asked for a path that is not there, say which of the two is "
+    "missing, the Unique ID or the attached file. Do not work a path out from the links."
+)
+
 NO_CALENDAR = (
     "No calendar was read either: neither the working hours of the week nor "
     "the holidays. Do not assume them."
@@ -249,6 +257,13 @@ def _table(
     return "\n\n".join(out)
 
 
+def identity(schedule: Schedule) -> str:
+    """What tells two versions of one schedule apart, for a heading."""
+    if schedule.status_date is not None:
+        return f"status date {_date(schedule.status_date)}"
+    return f"no status date, project finish {_date(schedule.project_finish) or 'not stated'}"
+
+
 class _View:
     """The lookups the sections share, computed once."""
 
@@ -284,11 +299,7 @@ class _View:
 
         # On every heading, because a workspace passage arrives alone. Two
         # revisions of one schedule differ here first.
-        self.identity = (
-            f"status date {_date(schedule.status_date)}"
-            if schedule.status_date is not None
-            else f"no status date, project finish {_date(schedule.project_finish) or 'not stated'}"
-        )
+        self.identity = identity(schedule)
 
     def days(self, minutes: int) -> str:
         return _number(minutes_to_working_days(minutes, self.hours))
@@ -379,6 +390,7 @@ def _summary(view: _View, reader: str) -> str:
         "the points to check below were counted by this tool.",
         STOP_AND_RESUME,
         NOT_READ,
+        DRIVING_PATHS,
         *([] if schedule.calendars_in_use else [NO_CALENDAR]),
         *([_held_to(schedule.read_check)] if schedule.read_check is not None else []),
         "",

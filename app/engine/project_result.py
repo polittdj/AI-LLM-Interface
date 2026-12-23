@@ -12,9 +12,10 @@ reader brings its result along on every task. A figure that asks how much
 slack a task *has* takes it from here.
 
 What is not here is the driving path. It follows gaps between linked
-tasks, and Project's dates have holidays in them that this tool cannot
-yet tell from slack. ``driving-slack-and-paths §8`` allows a driving path
-only when this tool's own calculation agrees with Project's, which is
+tasks, and Project's dates have holidays in them that ``compute_cpm``
+cannot tell from slack; :mod:`app.engine.driving_trace` can.
+``driving-slack-and-paths §8`` allows a driving path from this tool's own
+calculation only when that agrees with Project's, which is
 what :func:`compare_critical` measures.
 """
 

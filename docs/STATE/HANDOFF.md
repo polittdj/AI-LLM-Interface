@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: ae97813
-git rev-list --count origin/main          # expect: 183
+git rev-parse origin/main                 # expect: 440ad16
+git rev-list --count origin/main          # expect: 184
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md, designs
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -38,6 +38,7 @@ ls tests/test_parsers_calendars.py        # expect: present; absent means the ca
 ls tests/test_question_before_the_file_browser.py  # expect: present; absent means the commit that holds a question back during a read has not merged
 ls app/chat/listening.py                  # expect: present; absent means the commit that makes the chat show that it is working has not merged
 ls tests/test_stop_script_runs.py         # expect: present; absent means the commit that made Enter stop Analyst AI has not merged
+ls app/engine/driving_trace.py            # expect: present; absent means the driving-path commit has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -5682,8 +5683,12 @@ listens on the same one.
 the processes made up. The tests before it looked for words in its text and were all
 green while it did the wrong thing. They skip where there is no PowerShell, as in the
 managed container (`PWSH` can name one: the Linux archive of PowerShell's GitHub
-releases runs from any folder), and **fail** on a CI runner without one. Windows
-PowerShell 5.1 itself is only on the workstation.
+releases runs from any folder), and **fail** on a CI runner without one.
+
+**Run on the workstation, 2026-12-23**, at `3f1d517`, in Windows PowerShell
+5.1.26100.10248, against a test copy of the tool on a port of its own: with N the
+window ended with 1 and the copy kept running, with Enter it ended with 0 and the copy
+was gone. The desktop icon itself was not clicked.
 
 **The audit trail's default place** is `%LOCALAPPDATA%\AnalystAI-Log\ai-transactions.jsonl`
 now, and `~/.local/state/AnalystAI-Log` elsewhere. It was the temporary folder, which
@@ -5702,3 +5707,69 @@ now (`conftest.py`).
 
 Suite: **`3698 passed`**, `ruff` clean. Thirty-three deliberate breakages of the code as it is
 now, all caught.
+
+### 8.1ay Session of 2026-12-23, the fourth, second unit: the driving path in the chat
+
+The operator asked the chat how many tasks on the driving path to one task are not
+complete. It answered that it was given no driving path, which was true, and offered
+to trace the links by hand. The operator: *"This is incorrect."*, with the path that
+the SSI add-on gives in Microsoft Project, and *"Teach the LLM how to accomplish this
+task in the future or fix the code or whatever you have to do to resolve this."*
+
+**The tool calculates it and the model says it.** Walking eighty links through six
+hundred thousand characters of table is what a model gets wrong. When a question
+names a Unique ID, the path to that task goes with the question: the counts, the
+tasks that are not complete, and a table of all (`app/documents/driving_text.py`).
+It stays for the questions after it. The parsed `Schedule` is kept beside the text
+for that, in memory only (`ExtractedDocument.schedules`).
+
+**It is measured on Project's own dates** (`app/engine/driving_trace.py`), and not on
+this tool's CPM pass as `driving_path.py` is, which knows no holidays, no task
+calendars and no progress. `app/engine/working_hours.py` counts the working time
+between two dates on the calendars that `§8.1at` reads, holidays and their patterns
+included, and says when a day was not understood.
+
+**Held against the operator's file, 2026-12-23:**
+
+- The path was the one SSI gives: 76 tasks of 76, none more.
+- The smallest slack of a task's links was the free slack Project states, to the
+  minute, for 1,014 of 1,016 unfinished tasks, and none of them differed on whether
+  there is any. The two that differ are tied to finished work.
+- That settled whose calendar counts: the predecessor's. On the successor's, five
+  more differed.
+
+The comparison is not in the repository, because it is the operator's file.
+
+**What the reviewing agent found, on the operator's file and on made-up ones.** It
+matched SSI and was still wrong in eight ways, all fixed, each with a test. Every
+summary task was given a path of one task, with confidence. A link the reader had left
+out was not mentioned. A row number was taken for a Unique ID, and "of the 76 tasks",
+"top 10" and "2026" for tasks, until the one asked about was pushed out. An elapsed lag
+through an inactive task was counted as working time. Work that began too early was
+said to be driven by what it had not waited for. **One true answer on one path proves
+that path.**
+
+**What stands beside a count** when it is not certain, with the links: a predecessor
+link that was not read; a link that could not be measured; a day that was not
+understood; a lag between two calendars that disagree, because Microsoft does not say
+on whose it runs (searched 2026-12-23); a link that was broken; and a link on a summary
+task, which is not followed down to the work under it.
+
+**Which task is meant**: "UID 42" and "Unique ID 42" in their usual spellings, "path to
+42" and "what drives 42". Not "task ID 42" and not "row 42": the model asks. Not a name.
+
+**Not known, and not to be claimed**
+
+- One path was held against SSI, and every task on it was unfinished. How SSI treats
+  finished work and broken links is not known.
+- The operator's file has no elapsed lag, no lag between two calendars, no link on a
+  summary task and no broken link. Those are tested on made-up schedules only.
+- The calendars of resources are not read. One can move a task, and its links then
+  show slack that nobody has. The text says so with every path.
+- It works for a file attached to the conversation. A project workspace keeps text
+  only, and the text says that it cannot be done there. An .xml or .xer file is not
+  read into a `Schedule` either.
+- No model has seen the new section yet.
+
+Suite: **`3789 passed`**, `ruff` clean. Fifty-five deliberate breakages: three went
+unnoticed; two got a test, and the third was code that did nothing and is gone.
