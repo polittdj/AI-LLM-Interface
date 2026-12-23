@@ -52,6 +52,13 @@ class ReadCheck(BaseModel):
     would not give one of them. Reported only: what that collection holds is
     not documented well enough to refuse a file over."""
 
+    calendars: int = 0
+    """The project's calendar and those a task names, read with their hours."""
+    calendar_exceptions: int = 0
+    """The sum of ``Calendar.Exceptions.Count`` over them. All were read."""
+    work_weeks: int = 0
+    """The sum of ``Calendar.WorkWeeks.Count`` over them. All were read."""
+
     asked_again: int = 0
     values_refused: int = 0
     values_shown_another_way: int = 0

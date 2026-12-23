@@ -293,6 +293,88 @@ class FakeResource(_ComObject):
         self._assignments = FakeCollection(value)
 
 
+class FakeShift(_ComObject):
+    """Stand-in for a ``Shift``, answering as Project did on 2026-12-23.
+
+    On the workstation, build 16.0.20625: a time is text ("8:00 AM"), both
+    ends of a shift that is not used are the number 0, and a day worked
+    around the clock is "12:00 AM" to "12:00 AM". Microsoft documents only
+    that both are a Variant.
+    """
+
+    def __init__(self, start: Any = 0, finish: Any = 0) -> None:
+        super().__init__(Start=start, Finish=finish)
+
+
+OFFICE_HOURS = (("8:00 AM", "12:00 PM"), ("1:00 PM", "5:00 PM"))
+
+
+class _WithShifts(_ComObject):
+    def __init__(self, hours: Sequence[tuple[Any, Any]] = (), **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        for number in range(1, 6):
+            ends = hours[number - 1] if number <= len(hours) else ()
+            setattr(self, f"Shift{number}", FakeShift(*ends))
+
+
+class FakeWeekDay(_WithShifts):
+    """Stand-in for a ``WeekDay`` and for a ``WorkWeekDay``."""
+
+    def __init__(self, hours: Sequence[tuple[Any, Any]] = ()) -> None:
+        super().__init__(hours, Working=bool(hours))
+
+
+class FakeException(_WithShifts):
+    """Stand-in for a calendar ``Exception``. It has no ``Working``: Project's
+    has none, and only its hours say whether the day is worked."""
+
+    def __init__(
+        self,
+        name: str,
+        start: datetime,
+        finish: datetime | None = None,
+        hours: Sequence[tuple[Any, Any]] = (),
+        **pattern: int,
+    ) -> None:
+        given = dict.fromkeys(
+            ("Period", "DaysOfWeek", "MonthPosition", "MonthItem", "Month", "MonthDay"), 0
+        )
+        super().__init__(
+            hours,
+            **{
+                "Name": name,
+                "Start": start,
+                "Finish": finish or start,
+                "Type": 1,
+                "Occurrences": 1,
+                **given,
+                **pattern,
+            },
+        )
+
+
+def fake_week(**days: Sequence[tuple[Any, Any]]) -> list[FakeWeekDay]:
+    """Sunday first, as Project numbers them. Office hours unless given."""
+    names = ("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
+    assert days.keys() <= set(names)
+    return [
+        FakeWeekDay(days.get(name, () if name in ("sunday", "saturday") else OFFICE_HOURS))
+        for name in names
+    ]
+
+
+class FakeWorkWeek(_ComObject):
+    """Stand-in for a ``WorkWeek``. A day left at the calendar's usual hours and
+    a day that is off both answer that they are not worked, as seen."""
+
+    WeekDays = _CollectionProperty()
+
+    def __init__(
+        self, name: str, start: datetime, finish: datetime, days: Sequence[FakeWeekDay]
+    ) -> None:
+        super().__init__(Name=name, Start=start, Finish=finish, WeekDays=days)
+
+
 class FakeCalendar(_ComObject):
     """Stand-in for an MS Project ``Calendar`` COM object.
 
@@ -300,8 +382,24 @@ class FakeCalendar(_ComObject):
     one until 2026-12-23, and two tests passed on it.
     """
 
-    def __init__(self, *, name: str = "Standard") -> None:
-        super().__init__(Name=name)
+    WeekDays = _CollectionProperty()
+    Exceptions = _CollectionProperty()
+    WorkWeeks = _CollectionProperty()
+
+    def __init__(
+        self,
+        *,
+        name: str = "Standard",
+        week: Sequence[FakeWeekDay] | None = None,
+        exceptions: Sequence[FakeException] = (),
+        work_weeks: Sequence[FakeWorkWeek] = (),
+    ) -> None:
+        super().__init__(
+            Name=name,
+            WeekDays=fake_week() if week is None else week,
+            Exceptions=exceptions,
+            WorkWeeks=work_weeks,
+        )
 
 
 class FakeProject(_ComObject):
@@ -352,7 +450,14 @@ class FakeProject(_ComObject):
             Resources=resources,
             BaseCalendars=calendars
             or [FakeCalendar(name=default_calendar_name)],
-            Calendar=FakeCalendar(name=default_calendar_name),
+            Calendar=next(
+                (
+                    each
+                    for each in (calendars if isinstance(calendars, (list, tuple)) else ())
+                    if each.Name == default_calendar_name
+                ),
+                FakeCalendar(name=default_calendar_name),
+            ),
             HoursPerDay=hours_per_day,
             HoursPerWeek=hours_per_week,
             Subprojects=[],
@@ -532,14 +637,20 @@ def make_minimal_project(
 
 
 __all__ = [
+    "OFFICE_HOURS",
     "FakeAssignment",
     "FakeCalendar",
     "FakeCollection",
     "FakeComError",
+    "FakeException",
     "FakeMSProjectApp",
     "FakeProject",
     "FakeResource",
+    "FakeShift",
     "FakeTask",
+    "FakeWeekDay",
+    "FakeWorkWeek",
     "RowThatRaises",
+    "fake_week",
     "make_minimal_project",
 ]

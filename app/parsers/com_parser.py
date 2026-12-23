@@ -69,11 +69,12 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, suppress
-from datetime import datetime
+from datetime import date, datetime
 from enum import IntEnum
 from pathlib import PureWindowsPath
 from types import MethodType, TracebackType
@@ -82,12 +83,16 @@ from typing import Any, TypeVar
 from app.models import (
     DATE_BEARING_CONSTRAINTS,
     Calendar,
+    CalendarInUse,
+    DaysThatDiffer,
     ReadCheck,
     Relation,
     Resource,
     ResourceAssignment,
     Schedule,
+    SpecialWeek,
     Task,
+    WorkingTime,
 )
 from app.models.enums import ConstraintType, ResourceType, TaskType
 from app.parsers._com_helpers import (
@@ -182,13 +187,13 @@ _NO_TASK_CALENDAR = "None"
 _REFUSED = object()
 """What :meth:`MPProjectParser._value` answers when Project would not."""
 
-_CALENDAR_NOT_READ = "Task calendar"
-
 _COUNTED = {
     "Tasks": "rows in its task table",
     "Resources": "rows in its resource table",
     "BaseCalendars": "base calendars",
     "Assignments": "resource assignments",
+    "Exceptions": "exceptions in a calendar",
+    "WorkWeeks": "special work weeks in a calendar",
     "NumberOfTasks": "tasks it counts",
     "NumberOfResources": "resources it counts",
 }
@@ -208,8 +213,38 @@ _KINDS = {
     "task calendar": (" task calendar(s)", "on task UID"),
     "project": ("the project", ""),
     "project calendar": ("the project's calendar", ""),
+    "calendar in use": (" calendar(s) that tasks follow", "number"),
+    "calendar day": (" calendar day(s)", "number"),
+    "calendar exception": (" calendar exception(s)", "number"),
+    "work week": (" special work week(s)", "number"),
+    "work shift": (" work shift(s)", "number"),
 }
 """What can hold a value, how many of them are written, and how each is named."""
+
+_PATTERN = {
+    1: ("Period",),  # pjDaily
+    2: ("Month", "MonthDay"),  # pjYearlyMonthDay
+    3: ("Month", "MonthPosition", "MonthItem"),  # pjYearlyPositional
+    4: ("Period", "MonthDay"),  # pjMonthlyMonthDay
+    5: ("Period", "MonthPosition", "MonthItem"),  # pjMonthlyPositional
+    6: ("Period", "DaysOfWeek"),  # pjWeekly
+    7: ("Period",),  # pjDayCount
+}
+"""What says when an exception repeats, by its ``Type``. The rest of its
+properties are not asked for: a file can have two hundred holidays.
+https://learn.microsoft.com/office/vba/api/project.pjexceptiontype"""
+
+_FIELDS = {
+    "Period": "period",
+    "DaysOfWeek": "days_of_week",
+    "MonthPosition": "month_position",
+    "MonthItem": "month_item",
+    "Month": "month",
+    "MonthDay": "month_day",
+}
+
+_TIME = re.compile(r"(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?(?:\s*([ap])\.?\s?m\.?)?", re.IGNORECASE)
+"""A time as Project writes it, which is text in the form Windows is set to."""
 
 _TRIES = 3
 _AGAIN_SECONDS = 0.25
@@ -244,6 +279,29 @@ _UIDS_PER_NOTE = 400
 what it is about, so that no passage is a bare list of numbers."""
 
 T = TypeVar("T")
+
+
+class _HoursNotUnderstood(ValueError):
+    """Project answered, and this tool cannot say what the answer means.
+
+    The whole calendar is then "not read". A day whose hours were left out
+    would read as a day off.
+    """
+
+
+def _minute_of_day(value: Any) -> int:
+    """A shift's start or finish. Project answers "8:00 AM", as text."""
+    if isinstance(value, datetime):
+        return value.hour * 60 + value.minute
+    found = _TIME.fullmatch(value.strip()) if isinstance(value, str) else None
+    if found is None:
+        raise _HoursNotUnderstood
+    hour, minute, half = int(found[1]), int(found[2]), (found[3] or "").lower()
+    if minute > 59 or hour > 23 or (half and not 1 <= hour <= 12):
+        raise _HoursNotUnderstood
+    if half:
+        hour = hour % 12 + (12 if half == "p" else 0)
+    return hour * 60 + minute
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +475,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         self._refusal_codes: dict[tuple[str, str], str] = {}
         self._given_up: dict[tuple[str, str], int] = defaultdict(int)
         self._not_as_given: set[str] = set()
+        # A calendar's name -> the tasks that name it.
+        self._followed_by: dict[str, list[int]] = defaultdict(list)
+        self._unread_calendars: list[int] = []
         self._check = ReadCheck()
         # Seconds spent in each part of a read, for ``app.parsers.check``.
         self.timings: dict[str, float] = {}
@@ -790,6 +851,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         self._refusal_codes = {}
         self._given_up = defaultdict(int)
         self._not_as_given = set()
+        self._followed_by = defaultdict(list)
+        self._unread_calendars = []
         self._check = check = ReadCheck()
 
         # Calendar conversion factors for the predecessor-lag parser.
@@ -797,9 +860,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         # latter until 2026-12-21 and so reported 40 hours for every file.
         hours_per_day = self._hours(project, "HoursPerDay", 8)
         minutes_per_week = int(round(self._hours(project, "HoursPerWeek", 40) * 60))
-        default_calendar_name = self._calendar_name(
-            self._value(project, "project", "Calendar"), "project calendar"
-        )
+        project_calendar = self._value(project, "project", "Calendar")
+        default_calendar_name = self._calendar_name(project_calendar, "project calendar")
         # The two settings are independent, and a round-the-clock project
         # left at 8 hours a day works out to more days than a week has.
         working_days_per_week = min(
@@ -872,30 +934,29 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 marks[last] - marks[first]
             )
 
-        without_hours = sum(
-            len(uids)
-            for (_, what), uids in self._noted.items()
-            if what.startswith(_CALENDAR_NOT_READ)
+        check.rows_after = self._count(task_table, "Tasks")
+        check.resource_rows_after = self._count(resource_table, "Resources")
+        began = time.monotonic()
+        base_calendars = self._base_calendars(project)
+        calendars = self._extract_calendars(
+            [name for name, _ in base_calendars] or [default_calendar_name],
+            hours_per_day,
+            working_days_per_week,
+            minutes_per_week,
         )
-        if without_hours:
+        calendars_in_use = self._calendars_in_use(
+            project_calendar, default_calendar_name, dict(reversed(base_calendars))
+        )
+        self.timings["calendars"] = time.monotonic() - began
+        if self._unread_calendars:
             # Once, with a count. It was once per task, and the first real
             # file buried the launcher's window under 2119 of them. The
             # calendar's name is file content and stays out of the log
             # (cui-compliance-constraints §2d).
             _logger.warning(
                 "%d task(s) have a calendar of their own, which was not read",
-                without_hours,
+                len(self._unread_calendars),
             )
-
-        check.rows_after = self._count(task_table, "Tasks")
-        check.resource_rows_after = self._count(resource_table, "Resources")
-        calendars = self._extract_calendars(
-            project,
-            default_calendar_name,
-            hours_per_day,
-            working_days_per_week,
-            minutes_per_week,
-        )
         check.inserted_projects = self._figure(lambda: project.Subprojects.Count)
         # Before the links: a row or an ID that was not given would show as
         # a link to a task that is not there.
@@ -963,6 +1024,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 resources=resources,
                 assignments=assignments,
                 calendars=calendars,
+                calendars_in_use=calendars_in_use,
+                tasks_with_unread_calendars=self._unread_calendars,
                 reader_notes=[*self._notes, *self._default_notes()],
                 reader_summary=summary,
                 slack_is_from_project=self._not_as_given.isdisjoint(_SCHEDULED_BY_PROJECT),
@@ -1225,9 +1288,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         Four model fields are left at their defaults, because Project
         documents nothing to fill them from. ``is_loe``,
         ``is_rolling_wave`` and ``is_schedule_margin`` have no property on
-        ``Task``. ``calendar_hours_per_day`` would need a calendar's
-        hours, and ``Calendar`` gives those only through ``WeekDays`` and
-        ``WorkWeeks``, which nothing here reads. Until 2026-12-23 the
+        ``Task``. ``calendar_hours_per_day`` is one number, and a calendar's
+        days can have different hours; ``Schedule.calendars_in_use`` has
+        them all. Until 2026-12-23 the
         first three were asked for by invented names, and the fourth
         through a ``Calendar.HoursPerDay`` that does not exist.
         """
@@ -1333,14 +1396,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         if calendar is not None and not isinstance(calendar, str):
             calendar = self._value(calendar, "task calendar", "Name")
         if calendar and calendar != _NO_TASK_CALENDAR:
-            self._note(
-                "task",
-                unique_id,
-                f"{_CALENDAR_NOT_READ} {calendar!r} was not read. "
-                f"Microsoft Project's dates and slack follow its working "
-                f"hours and holidays; anything this tool calculates itself "
-                f"does not",
-            )
+            self._followed_by[calendar].append(unique_id)
 
         return Task(
             unique_id=unique_id,
@@ -1537,39 +1593,40 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             )
         return "Standard"
 
-    def _extract_calendars(
-        self,
-        project: Any,
-        default_calendar_name: str,
-        hours_per_day: float,
-        working_days_per_week: int,
-        minutes_per_week: int,
-    ) -> list[Calendar]:
-        """Build the :class:`Calendar` list.
-
-        Names only. Every calendar is given the project's own
-        ``HoursPerDay`` and ``HoursPerWeek``; its working times and
-        exceptions are not read (BUILD-PLAN §2.6).
-        """
+    def _base_calendars(self, project: Any) -> list[tuple[str, Any]]:
+        """Every calendar in the file that is not a resource's, with its name."""
         table = self._value(project, "project", "BaseCalendars", _REFUSED)
-        names: list[str] = []
+        found: list[tuple[str, Any]] = []
         if table is not None and table is not _REFUSED:
             count = self._count(table, "BaseCalendars")
             for number in range(1, count + 1):
                 raw = self._item(
                     table, number, "base calendar", f"base calendar {number} of {count}"
                 )
-                names.append(self._calendar_name(raw, "base calendar", number))
-        if not names:
-            # Downstream consumers always have at least one.
-            names.append(default_calendar_name)
-            if table is not _REFUSED:
-                self._shown_another_way(
-                    "project",
-                    0,
-                    "BaseCalendars",
-                    "is empty and is shown as the project's own calendar",
-                )
+                found.append((self._calendar_name(raw, "base calendar", number), raw))
+        if not found and table is not _REFUSED:
+            self._shown_another_way(
+                "project",
+                0,
+                "BaseCalendars",
+                "is empty and is shown as the project's own calendar",
+            )
+        return found
+
+    @staticmethod
+    def _extract_calendars(
+        names: list[str],
+        hours_per_day: float,
+        working_days_per_week: int,
+        minutes_per_week: int,
+    ) -> list[Calendar]:
+        """What the CPM engine works from: the names, and on every one the
+        project's own ``HoursPerDay`` and ``HoursPerWeek`` (BUILD-PLAN §2.6).
+
+        The hours and holidays that are read (:meth:`_calendars_in_use`) are
+        kept away from it. It takes an exception for an unbroken run of days,
+        so a holiday that repeats for nine years would be nine years off.
+        """
         try:
             return [
                 Calendar(
@@ -1585,6 +1642,153 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 f"Calendar failed validation: {exc}",
                 reason="a calendar holds a value this tool cannot use",
             ) from exc
+
+    def _calendars_in_use(
+        self, projects: Any, projects_name: str, by_name: dict[str, Any]
+    ) -> list[CalendarInUse]:
+        """The project's calendar, then each one a task names.
+
+        Read whole or named as not read. What Project refuses to give
+        refuses the file, like any other value.
+        """
+        read: list[CalendarInUse] = []
+        for number, name in enumerate(
+            dict.fromkeys([projects_name, *self._followed_by]), start=1
+        ):
+            own = name == projects_name
+            raw = projects if own else by_name.get(name)
+            uids = self._followed_by.get(name, [])
+            if raw is not None:
+                try:
+                    calendar = CalendarInUse(
+                        name=name,
+                        is_projects=own,
+                        task_unique_ids=uids,
+                        week=self._week(raw, "calendar in use"),
+                        exceptions=self._exceptions(raw),
+                        work_weeks=self._work_weeks(raw),
+                    )
+                except ParserError:
+                    raise
+                except (TypeError, ValueError):  # not understood, or not a number
+                    _logger.debug("calendar %d was not understood", number)
+                else:
+                    self._check.calendars += 1
+                    self._check.calendar_exceptions += len(calendar.exceptions)
+                    self._check.work_weeks += len(calendar.work_weeks)
+                    read.append(calendar)
+                    continue
+            if own:
+                self._note(
+                    "project calendar", 0, "Its working hours and holidays were not read"
+                )
+            self._unread_calendars.extend(uids)
+            for uid in uids:
+                self._note(
+                    "task",
+                    uid,
+                    f"Task calendar {name!r} was not read. "
+                    f"Microsoft Project's dates and slack follow its working "
+                    f"hours and holidays; anything this tool calculates itself "
+                    f"does not",
+                )
+        return read
+
+    def _week(self, raw: Any, kind: str) -> list[list[WorkingTime]]:
+        """The hours of the seven days, Sunday first (``PjWeekday``)."""
+        table = self._value(raw, kind, "WeekDays", _REFUSED)
+        if table is _REFUSED:
+            return [[] for _ in range(7)]  # the file is refused later
+        days = []
+        for number in range(1, 8):
+            day = self._item(table, number, "calendar day", f"calendar day {number} of 7")
+            hours = self._shifts(day, "calendar day")
+            working = self._value(day, "calendar day", "Working", _REFUSED)
+            if working is not _REFUSED and bool(working) != bool(hours):
+                raise _HoursNotUnderstood
+            days.append(hours)
+        return days
+
+    def _shifts(self, raw: Any, kind: str) -> list[WorkingTime]:
+        """The hours in ``Shift1`` to ``Shift5``. An unused one answers 0 twice.
+
+        All five are asked for: nothing says that an unused one is the last.
+        """
+        hours = []
+        for number in range(1, 6):
+            shift = self._value(raw, kind, f"Shift{number}", _REFUSED)
+            if shift is _REFUSED:
+                continue
+            start, finish = (
+                self._value(shift, "work shift", prop, _REFUSED) for prop in ("Start", "Finish")
+            )
+            if _REFUSED in (start, finish) or (not start and not finish):
+                continue
+            # A shift that ends at midnight ends at the end of its day.
+            hours.append(
+                WorkingTime(
+                    from_minute=_minute_of_day(start),
+                    to_minute=_minute_of_day(finish) or 24 * 60,
+                )
+            )
+            if len(hours) > 1 and hours[-1].from_minute < hours[-2].to_minute:
+                # "8:00 to 12:00, 1:00 to 5:00": Windows set to a 12-hour clock
+                # that does not write AM and PM.
+                raise _HoursNotUnderstood
+        return hours
+
+    def _exceptions(self, raw: Any) -> list[DaysThatDiffer]:
+        kind = "calendar exception"
+        table = self._value(raw, "calendar in use", "Exceptions", _REFUSED)
+        if table is _REFUSED:
+            return []
+        count = self._count(table, "Exceptions")
+        found = []
+        for number in range(1, count + 1):
+            each = self._item(table, number, kind, f"calendar exception {number} of {count}")
+            pattern = int(self._value(each, kind, "Type", 0))
+            found.append(
+                DaysThatDiffer(
+                    name=self._value(each, kind, "Name") or "",
+                    kind=pattern,
+                    start=self._day(each, kind, "Start"),
+                    finish=self._day(each, kind, "Finish"),
+                    occurrences=int(self._value(each, kind, "Occurrences", 0)),
+                    hours=self._shifts(each, kind),
+                    **{
+                        _FIELDS[prop]: int(self._value(each, kind, prop, 0))
+                        for prop in _PATTERN.get(pattern, ())
+                    },
+                )
+            )
+        return found
+
+    def _work_weeks(self, raw: Any) -> list[SpecialWeek]:
+        kind = "work week"
+        table = self._value(raw, "calendar in use", "WorkWeeks", _REFUSED)
+        if table is _REFUSED:
+            return []
+        count = self._count(table, "WorkWeeks")
+        found = []
+        for number in range(1, count + 1):
+            each = self._item(table, number, kind, f"special work week {number} of {count}")
+            found.append(
+                SpecialWeek(
+                    name=self._value(each, kind, "Name") or "",
+                    start=self._day(each, kind, "Start"),
+                    finish=self._day(each, kind, "Finish"),
+                    week=self._week(each, kind),
+                )
+            )
+        return found
+
+    def _day(self, raw: Any, kind: str, prop: str) -> date:
+        value = self._value(raw, kind, prop, _REFUSED)
+        if value is _REFUSED:
+            return date.min  # the file is refused later
+        if not isinstance(value, datetime):
+            raise _HoursNotUnderstood
+        return value.date()
 
     # -- collections ------------------------------------------------------
 

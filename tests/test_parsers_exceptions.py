@@ -125,7 +125,8 @@ def test_no_reason_is_built_from_a_path_an_error_or_file_content() -> None:
             assert names <= allowed, f"{source.name}:{node.value.lineno} uses {names - allowed}"
     assert seen > 12
     assert com_parser._COUNTED.keys() == {
-        "Tasks", "Resources", "BaseCalendars", "Assignments", "NumberOfTasks", "NumberOfResources",
+        "Tasks", "Resources", "BaseCalendars", "Assignments", "Exceptions", "WorkWeeks",
+        "NumberOfTasks", "NumberOfResources",
     }
 
 
@@ -153,6 +154,7 @@ def test_what_a_refused_value_is_called_never_comes_from_the_file() -> None:
                     assert part.id in {
                         # the object asked, and what is called by number
                         "raw", "raw_task", "project", "calendar", "held", "table",
+                        "day", "shift", "each",
                         "unique_id", "which", "number", "listed", "count",
                         # passed on from a caller, which is itself looked at here
                         "kind", "prop", "instead", "code", "_REFUSED",

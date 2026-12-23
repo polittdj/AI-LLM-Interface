@@ -9,7 +9,14 @@ any cloud SDK (Milestone 2 AC7).
 
 from __future__ import annotations
 
-from app.models.calendar import Calendar, CalendarException, WorkingTime
+from app.models.calendar import (
+    Calendar,
+    CalendarException,
+    CalendarInUse,
+    DaysThatDiffer,
+    SpecialWeek,
+    WorkingTime,
+)
 from app.models.enums import (
     DATE_BEARING_CONSTRAINTS,
     HARD_CONSTRAINTS,
@@ -29,7 +36,9 @@ __all__ = [
     "HARD_CONSTRAINTS",
     "Calendar",
     "CalendarException",
+    "CalendarInUse",
     "ConstraintType",
+    "DaysThatDiffer",
     "ReadCheck",
     "Relation",
     "RelationType",
@@ -37,6 +46,7 @@ __all__ = [
     "ResourceAssignment",
     "ResourceType",
     "Schedule",
+    "SpecialWeek",
     "Task",
     "TaskType",
     "WorkingTime",

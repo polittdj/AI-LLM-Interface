@@ -222,6 +222,8 @@ def test_the_read_is_shown_against_projects_own_counts(
         "  resources: 1 read; Microsoft Project counts 1",
         "  resource assignments: the tasks that were read list 2; 2 were read, 1 of them "
         "name no resource; the resources list 1",
+        "  calendars: 1 read with their hours, of the project's own and those that tasks "
+        "name; 0 exceptions and 0 special work weeks, each as many as Microsoft Project lists",
         "  values: 0 that Microsoft Project would not give; 2 asked again after a refusal; "
         "1 answered and shown another way",
         "  links: 2 predecessor lists read; 1 links followed; 0 written in a form this "
@@ -357,7 +359,8 @@ def test_the_ten_tasks_stay_below_the_line_that_ends_the_copying(
     assert check.main(["--compare", "--withhold-a-row", str(file)]) == 0
     for_pasting, for_the_screen = capsys.readouterr().out.split("STOP COPYING HERE")
     assert "REFUSED, AS IT SHOULD BE" in for_pasting
-    assert "UNIQUE ID " in for_the_screen and "UNIQUE ID " not in for_pasting
+    for theirs in ("UNIQUE ID ", "Usual week: Monday to Friday"):
+        assert theirs in for_the_screen and theirs not in for_pasting
 
 
 def test_a_check_that_misses_the_row_says_so_and_fails(
