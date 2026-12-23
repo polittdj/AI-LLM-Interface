@@ -41,6 +41,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 
 from app.documents.base import ExtractedDocument
+from app.documents.driving_text import paths_asked_for
 
 NO_RETRIEVAL_MATCH_DECLARATION = (
     "[This conversation has a project workspace selected, but retrieval "
@@ -468,6 +469,12 @@ class Conversation:
 
         if context:
             wire.append({"role": str(Role.SYSTEM), "content": context})
+        calculated = paths_asked_for(
+            [each for one in self.attached() for each in one.document.schedules],
+            [turn.content for turn in turns if turn.role is Role.USER],
+        )
+        if calculated:
+            wire.append({"role": str(Role.SYSTEM), "content": calculated})
 
         kept, dropped = _fit_recent(turns, transcript_budget)
         if dropped:

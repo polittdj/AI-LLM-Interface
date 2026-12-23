@@ -203,8 +203,9 @@ class SpecialWeek(BaseModel):
 class CalendarInUse(BaseModel):
     """The project's calendar, or one a task names, as the file has it.
 
-    For showing. **Nothing this tool calculates uses it**: the CPM engine
-    works from :class:`Calendar`, which holds the project's settings only.
+    For showing, and for the driving path (:mod:`app.engine.driving_trace`).
+    The CPM engine does not use it: that works from :class:`Calendar`, which
+    holds the project's settings only.
     """
 
     model_config = ConfigDict(extra="forbid")

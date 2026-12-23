@@ -53,6 +53,7 @@ from app.documents.base import (
     ExtractedDocument,
     UnsupportedDocumentError,
 )
+from app.documents.driving_text import HEADING as DRIVING_PATH_HEADING
 from app.documents.registry import default_registry
 from app.documents.scratch import new_copy, read_and_discard
 from app.export import (
@@ -88,7 +89,10 @@ SYSTEM_PROMPT = (
     "rather than redoing that arithmetic, and do not present it as proof "
     "the source is correct, because it covers only the checks it lists. "
     "The absence of such a section means no rule fired, not that the "
-    "figures are correct. Every other figure is your reading of the text, "
+    f'figures are correct. A section headed "{DRIVING_PATH_HEADING}" was '
+    "calculated by this tool as well: answer a question about that path, how "
+    "many tasks are on it, or which are not complete, from it. "
+    "Every other figure is your reading of the text, "
     "not a computed result, so never describe it as computed or verified. "
     "Where a section says what produced its figures, attribute them to that. "
     "Do not recompute or override a value the analyst supplies."
@@ -101,9 +105,10 @@ the tool's engine".** Nothing on this path computes any of them: the
 schedule engine serves the legacy dashboard pages, and a ``.xer`` attached
 here reaches the model as rendered tables. The model was being told a
 figure had been checked when nothing had checked it. What this path
-*does* compute is the arithmetic reconciliation in :mod:`app.reconcile`,
-and the prompt now names that section by the same constant the
-extractors label it with, so the two cannot drift apart.
+*does* compute is the arithmetic reconciliation in :mod:`app.reconcile`
+and, since 2026-12-23, the driving path to a task that a question names
+(:mod:`app.documents.driving_text`). The prompt names both sections by the
+constants they are headed with, so the two cannot drift apart.
 
 It also says what a *missing* section means. A reconciliation section
 exists only when a rule fired, so a model left to infer would read its

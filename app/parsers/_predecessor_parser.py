@@ -346,4 +346,5 @@ def _parse_token(
         successor_unique_id=successor_unique_id,
         relation_type=relation_type,
         lag_minutes=lag_minutes,
+        lag_is_elapsed=bool(lag_minutes) and unit is not None and unit.startswith("e"),
     )

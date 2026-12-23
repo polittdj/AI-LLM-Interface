@@ -110,6 +110,7 @@ class MppExtractor(DocumentExtractor):
                 "resources": str(len(schedule.resources)),
             },
             warnings=tuple(warnings),
+            schedules=((name, schedule),),
         )
 
     def _read(self, path: Path) -> Schedule:
