@@ -47,6 +47,7 @@ from app.engine.duration import minutes_to_working_days
 from app.models import (
     HARD_CONSTRAINTS,
     ConstraintType,
+    ReadCheck,
     Relation,
     RelationType,
     ResourceType,
@@ -270,6 +271,57 @@ class _View:
         return text
 
 
+def _held_to(check: ReadCheck) -> str:
+    """What the read was held to, and what that does not cover.
+
+    Scoped on purpose. It can stand beside a list of things that were not
+    read, and "complete" by itself would contradict that list.
+    """
+    rows = f"{check.tasks} are tasks and {check.rows_blank} are blank"
+    if check.rows_unanswered:
+        rows += (
+            f", and {check.rows_unanswered} more would not answer and are blank by "
+            f"Microsoft Project's own count"
+        )
+    if check.leaves_out_external_tasks:
+        difference = (
+            f" Its count of tasks leaves out the {check.external_tasks} row(s) that stand "
+            f"for tasks in other projects."
+        )
+    elif not check.counts_agree:
+        difference = (
+            " Every row of both tables was read, so nothing in them is missing here; what "
+            "Project's count takes in is not known."
+        )
+    else:
+        difference = ""
+    nobody = (
+        f"; {check.assignments_without_resource} of them name no resource"
+        if check.assignments_without_resource
+        else ""
+    )
+    another_way = (
+        f"; {check.values_shown_another_way} of the answers could not be shown as given, "
+        f"and the notes below say which"
+        if check.values_shown_another_way
+        else ""
+    )
+    links = (
+        f"links, {check.links_not_followed} of which are not followed and are quoted below,"
+        if check.links_not_followed
+        else "links,"
+    )
+    return (
+        f"Read check: the task table has {check.rows_before} rows; {rows}. Microsoft "
+        f"Project counts {check.tasks_counted} tasks and {check.resources_counted} "
+        f"resources, and this reader read {check.tasks} and {check.resources}.{difference} "
+        f"The tasks list {check.assignments_listed} resource assignments and all "
+        f"{check.assignments_read} were read{nobody}. Every value this tool asks "
+        f"Microsoft Project for was given{another_way}. This check does not cover {links} "
+        f"nor what this tool does not ask for, which is listed above."
+    )
+
+
 def _summary(view: _View, reader: str) -> str:
     schedule, work = view.schedule, view.work
     started = [t for t in work if t.actual_start is not None or t.percent_complete > 0]
@@ -297,6 +349,7 @@ def _summary(view: _View, reader: str) -> str:
         "the points to check below were counted by this tool.",
         STOP_AND_RESUME,
         NOT_READ,
+        *([_held_to(schedule.read_check)] if schedule.read_check is not None else []),
         "",
         NO_STATUS_DATE
         if schedule.status_date is None

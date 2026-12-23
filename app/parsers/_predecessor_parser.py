@@ -72,6 +72,15 @@ _DECIMAL_COMMA: Final[re.Pattern[str]] = re.compile(
     r"([+-]\s*\d+),(\d+)(?=\s*(?!(?:FS|SS|FF|SF)\b)[A-Za-z%])", re.IGNORECASE
 )
 
+# A link into another file: its path, the row number there, and a type and a
+# lag. Taken out whole before the text is cut at its commas, because a folder
+# may have commas in its name, and "Blocks 1,2,3" would leave a link to row 2.
+_IN_ANOTHER_FILE: Final[re.Pattern[str]] = re.compile(
+    r"(?:[A-Za-z]:\\|\\\\).*?\.mpp\\\d+\s*(?:FS|SS|FF|SF)?"
+    r"\s*(?:[+-]\s*\d+(?:[.,]\d+)?\s*[A-Za-z%]*)?",
+    re.IGNORECASE,
+)
+
 # Captures the three logical groups of one token. Whitespace is
 # tolerated between every group to absorb the casual hand-typed
 # values an analyst may paste back into the predecessors column.
@@ -251,8 +260,15 @@ def parse_predecessor_string(
     units = units or CalendarUnits()
     relations: list[Relation] = []
 
-    for token in _TOKEN_SPLIT.split(_DECIMAL_COMMA.sub(r"\1.\2", raw)):
-        cleaned = token.strip()
+    whole: list[str] = []
+
+    def kept(link: re.Match[str]) -> str:
+        whole.append(link.group())
+        return f"\0{len(whole) - 1}\0"
+
+    text = _DECIMAL_COMMA.sub(r"\1.\2", _IN_ANOTHER_FILE.sub(kept, raw))
+    for token in _TOKEN_SPLIT.split(text):
+        cleaned = re.sub(r"\0(\d+)\0", lambda at: whole[int(at[1])], token).strip()
         if not cleaned:
             continue
 

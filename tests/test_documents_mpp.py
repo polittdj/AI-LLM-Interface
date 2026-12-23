@@ -135,6 +135,61 @@ def test_a_chat_attachment_reaches_the_prompt(
     assert "1 predecessor link(s) were not read" in warnings
 
 
+def test_the_line_under_the_file_says_whether_it_was_read_in_full(
+    tmp_path: pathlib.Path, project_app: _NamesTheFileItOpened
+) -> None:
+    path = _write(tmp_path)
+
+    def under_the_file() -> list[str]:
+        warnings = MppExtractor().extract(path).warnings
+        return [line for line in warnings if "read in full" in line]
+
+    # The fixture's file has a link to another project's file.
+    assert under_the_file() == [
+        f"{path.name}: tasks, resources and resource assignments were read in full: 2 "
+        f"tasks, 0 resources and 0 resource assignments, held against Microsoft Project's "
+        f"own counts. 1 link(s) are written in a form this tool does not follow; they are "
+        f"quoted in the text and not followed."
+    ]
+    project_app._project.Tasks.Item(2).Predecessors = "1"
+    assert under_the_file() == [
+        f"{path.name}: read in full: 2 tasks, 0 resources and 0 resource assignments, held "
+        f"against Microsoft Project's own counts."
+    ]
+
+
+def test_a_reader_with_nothing_to_be_held_to_says_nothing_of_the_kind(
+    tmp_path: pathlib.Path,
+) -> None:
+    schedule = small_fs_chain()
+    assert schedule.read_check is None
+    document = MppExtractor(ScheduleReader("A Reader", lambda _path: schedule)).extract(
+        _write(tmp_path)
+    )
+    assert "read in full" not in " ".join(document.warnings)
+
+
+def test_a_file_that_is_not_read_whole_is_refused_with_both_figures(
+    client: FlaskClient, project_app: _NamesTheFileItOpened
+) -> None:
+    project_app._project.Tasks = [None, *(project_app._project.Tasks.Item(i) for i in (1, 2))]
+    project_app._project.NumberOfTasks = 3
+    cid = client.post("/chat/conversations", json={}).get_json()["conversation_id"]
+    response = client.post(
+        f"/chat/conversations/{cid}/attachments",
+        data={"file": (io.BytesIO(OLE), "Rev B.mpp")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 422
+    assert response.get_json()["message"] == (
+        "Rev B.mpp was not read. Microsoft Project opened it, but its contents could not be "
+        "read completely: Microsoft Project counts 3 tasks and 2 were read; 1 row(s) were "
+        "blank and 0 would not answer (IncompleteReadError), so nothing from it is shown."
+    )
+    conversation = next(iter(client.store._by_id.values()))  # type: ignore[attr-defined]
+    assert "Excavate" not in str(conversation.build_wire_messages())
+
+
 def test_a_workspace_document_is_stored_with_its_units_and_no_scratch_name(
     tmp_path: pathlib.Path, project_app: _NamesTheFileItOpened
 ) -> None:

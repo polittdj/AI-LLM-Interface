@@ -32,18 +32,25 @@ Parser gotcha chosen behaviors
   (skip with warning) would silently drop logic links and corrupt
   the CPM result.
 
-* **P12 — deleted tasks.** MS Project preserves deleted rows with
-  null UniqueID / null Name / null Duration. The parser skips a
-  task when ``UniqueID is None`` OR (``Name is None`` AND
-  ``Duration is None``). This heuristic tolerates the two
-  field-vintage combinations observed in the wild while still
-  raising on a genuinely corrupt row (UniqueID present, Name and
-  Duration both null — treated as a ghost row and skipped).
+* **P12 — blank rows.** ``Tasks.Item`` answers a blank row with
+  nothing. That is the only row left out, and it is counted. Until
+  2026-12-23 a row with no UniqueID, or with neither a name nor a
+  duration, was dropped as well, and nothing said so.
 
 * **P15 — large schedules.** The parser iterates by ``Tasks.Count``
   index, not by materializing the ``Tasks`` collection into Python,
-  so COM round-trips stay O(N) in the task count. See
-  :meth:`MPProjectParser._iter_tasks_indexed`.
+  so COM round-trips stay O(N) in the task count.
+
+Whole or refused
+----------------
+
+Every question to the open project goes through :meth:`MPProjectParser._asked`.
+What Project still refuses at the last try refuses the file, and so does a
+count that does not agree with Project's own
+(:func:`app.parsers.read_check.shortfall`). What Project answered and the
+model cannot hold as given is shown another way, noted and counted. The
+operator's condition of 2026-12-22: every task row and every assignment is
+read, none skipped, and each read shows it.
 
 CUI discipline
 --------------
@@ -60,27 +67,29 @@ prompt is built.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import time
-from collections import defaultdict
-from collections.abc import Iterator
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, suppress
 from datetime import datetime
-from functools import partial
+from enum import IntEnum
 from pathlib import PureWindowsPath
-from types import TracebackType
-from typing import Any
+from types import MethodType, TracebackType
+from typing import Any, TypeVar
 
 from app.models import (
     DATE_BEARING_CONSTRAINTS,
     Calendar,
+    ReadCheck,
     Relation,
     Resource,
     ResourceAssignment,
     Schedule,
     Task,
 )
-from app.models.enums import ConstraintType, TaskType
+from app.models.enums import ConstraintType, ResourceType, TaskType
 from app.parsers._com_helpers import (
     cast_minutes,
     coerce_datetime_to_utc,
@@ -97,6 +106,7 @@ from app.parsers._predecessor_parser import (
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
+    IncompleteReadError,
     LevelingError,
     MacroSecurityError,
     MPOpenError,
@@ -105,6 +115,7 @@ from app.parsers.exceptions import (
     reason_of,
 )
 from app.parsers.msproject_session import PARSE_TIMEOUT_SECONDS, run_exclusively
+from app.parsers.read_check import shortfall
 from app.parsers.zombie_cleanup import sweep_orphan_msproject
 
 _logger = logging.getLogger(__name__)
@@ -168,8 +179,8 @@ _OWNER_SECONDS = 5.0
 # (https://learn.microsoft.com/office/vba/api/project.task.calendar).
 _NO_TASK_CALENDAR = "None"
 
-_UNREADABLE = object()
-"""What ``safe_get`` returns when a property *raised*, as against being empty."""
+_REFUSED = object()
+"""What :meth:`MPProjectParser._value` answers when Project would not."""
 
 _CALENDAR_NOT_READ = "Task calendar"
 
@@ -178,22 +189,61 @@ _COUNTED = {
     "Resources": "rows in its resource table",
     "BaseCalendars": "base calendars",
     "Assignments": "resource assignments",
+    "NumberOfTasks": "tasks it counts",
+    "NumberOfResources": "resources it counts",
 }
-"""What each collection holds, in the words of a refusal.
+"""What each count is of, in the words of a refusal.
 
 A closed set, because the words reach the screen and the log: a phrase
 passed in by the caller could one day carry something from the file.
 """
 
+_TABLES = {"Tasks": "task table", "Resources": "resource table"}
+
+_KINDS = {
+    "task": (" task(s)", "UID"),
+    "resource": (" resource(s)", "Unique ID"),
+    "resource assignment": (" resource assignment(s)", "on task UID"),
+    "base calendar": (" base calendar(s)", "number"),
+    "task calendar": (" task calendar(s)", "on task UID"),
+    "project": ("the project", ""),
+    "project calendar": ("the project's calendar", ""),
+}
+"""What can hold a value, how many of them are written, and how each is named."""
+
+_TRIES = 3
+_AGAIN_SECONDS = 0.25
+_VALUES_ASKED_AGAIN = 3
+_ROWS_ASKED_AGAIN = 10
+"""How many holders of one value, and how many rows, get all the tries.
+
+A value Project refuses on every task would otherwise cost half a second for
+each of them. Reading changes nothing in Project, so asking again is safe;
+that it ever helps, other than while Project is busy, has not been seen.
+"""
+
+_GONE = frozenset(
+    number - 2**32
+    for number in (
+        0x800706BA,  # RPC_S_SERVER_UNAVAILABLE
+        0x80010108,  # RPC_E_DISCONNECTED
+        0x80010007,  # RPC_E_SERVER_DIED
+        0x80010012,  # RPC_E_SERVER_DIED_DNE
+    )
+)
+"""Numbers that mean there is nobody left to ask again."""
+
 _SCHEDULED_BY_PROJECT = frozenset(
     {"EarlyStart", "EarlyFinish", "LateStart", "LateFinish", "TotalSlack", "FreeSlack"}
 )
-"""If one of these was not given for one task, none of them are used as
-Project's: the blank would read as a task with no slack."""
+"""If one of these could not be shown as given for one task, none of them are
+used as Project's: the blank would read as a task with no slack."""
 
 _UIDS_PER_NOTE = 400
 """UIDs one reader note names. The rest go in further notes, each saying
 what it is about, so that no passage is a bare list of numbers."""
+
+T = TypeVar("T")
 
 
 # ---------------------------------------------------------------------------
@@ -278,6 +328,14 @@ def _has_a_folder(full_name: str | None) -> bool:
     return full_name is not None and ("\\" in full_name or "/" in full_name)
 
 
+def _is_member(value: Any, enum: type[IntEnum]) -> bool:
+    """Is this one of the numbers ``enum`` has a name for?"""
+    try:
+        return int(value) in {member.value for member in enum}
+    except (TypeError, ValueError):
+        return False
+
+
 def _left_out() -> Any:
     """What stands for an optional argument that is not being given."""
     try:
@@ -352,10 +410,14 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         # pass False, and each link left out is then in ``reader_notes``.
         self._strict_links = strict_links
         self._notes: list[str] = []
-        self._defaulted: dict[str, list[int]] = defaultdict(list)
-        self._unreadable_rows = 0
-        self._unreadable_items: dict[str, int] = defaultdict(int)
-        self._not_given: set[str] = set()
+        # (kind of thing, what is said of it) -> which ones.
+        self._noted: dict[tuple[str, str], list[int]] = defaultdict(list)
+        # (kind of thing, property) -> how many, and the first error's code.
+        self._refused: dict[tuple[str, str], int] = defaultdict(int)
+        self._refusal_codes: dict[tuple[str, str], str] = {}
+        self._given_up: dict[tuple[str, str], int] = defaultdict(int)
+        self._not_as_given: set[str] = set()
+        self._check = ReadCheck()
         # Seconds spent in each part of a read, for ``app.parsers.check``.
         self.timings: dict[str, float] = {}
         self._app: Any = None
@@ -602,14 +664,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                     f"MS Project failed mid-parse on {abs_path}: {exc}",
                     reason=f"the read stopped part way ({failure_code(exc)})",
                 ) from exc
-            # Every property is read through safe_get, which turns a failure
-            # into a blank. A Project that died after 40 of 100 tasks would
-            # come back as a schedule of 40, and be scored as one.
-            if safe_get(self._app, "AutomationSecurity") is None:
-                raise CorruptScheduleError(
-                    f"MS Project went away while reading {abs_path}",
-                    reason="Project stopped answering part way through the read",
-                )
+            # A Project that died after 40 of 100 tasks once came back as a
+            # schedule of 40, and was scored as one.
+            self._require_an_answer()
 
         elapsed = time.monotonic() - started_at
         _logger.info(
@@ -718,105 +775,106 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
     # -- extraction orchestration ----------------------------------------
 
     def _extract_schedule(self, project: Any) -> Schedule:
-        """Walk the ``Project`` COM graph into a :class:`Schedule`.
+        """Walk the ``Project`` COM graph into a :class:`Schedule`, or refuse.
 
-        Two-pass task extraction satisfies parser gotcha P6:
-
-        1. First pass builds ``id_map: dict[task_id → unique_id]`` and
-           constructs every :class:`Task` (without predecessors).
-        2. Second pass parses each task's ``Predecessors`` string
-           into :class:`Relation` objects, translating Task IDs to
-           UniqueIDs via the ``id_map`` built in pass 1.
+        Resources come first, so that an assignment to one that is not in
+        the list is refused where it is read. Everything about a task is
+        read while its row is held: until 2026-12-23 a second walk over the
+        table fetched the assignments, and what it could not fetch again was
+        left out. Links come last, because Project writes them by row ID and
+        not by UniqueID (parser gotcha P6): ``id_map`` has to be complete.
         """
         self._notes = []
-        self._defaulted = defaultdict(list)
-        self._unreadable_rows = 0
-        self._unreadable_items = defaultdict(int)
-        self._not_given = set()
+        self._noted = defaultdict(list)
+        self._refused = defaultdict(int)
+        self._refusal_codes = {}
+        self._given_up = defaultdict(int)
+        self._not_as_given = set()
+        self._check = check = ReadCheck()
 
         # Calendar conversion factors for the predecessor-lag parser.
         # Project has HoursPerWeek and no MinutesPerWeek; this read the
         # latter until 2026-12-21 and so reported 40 hours for every file.
-        hours_per_day = float(safe_get(project, "HoursPerDay", 8.0) or 8.0)
-        minutes_per_week = int(
-            round(float(safe_get(project, "HoursPerWeek", 40.0) or 40.0) * 60)
-        )
-        default_calendar_name = (
-            safe_get(safe_get(project, "Calendar"), "Name") or "Standard"
+        hours_per_day = self._hours(project, "HoursPerDay", 8)
+        minutes_per_week = int(round(self._hours(project, "HoursPerWeek", 40) * 60))
+        default_calendar_name = self._calendar_name(
+            self._value(project, "project", "Calendar"), "project calendar"
         )
         # The two settings are independent, and a round-the-clock project
         # left at 8 hours a day works out to more days than a week has.
         working_days_per_week = min(
             7, max(1, int(round(minutes_per_week / (hours_per_day * 60.0))))
         )
-        cal_units = CalendarUnits(
-            hours_per_day=hours_per_day,
-            working_days_per_week=working_days_per_week,
+        name = self._value(project, "project", "Name") or ""
+        status_date, project_start, project_finish = (
+            self._project_date(project, prop)
+            for prop in ("StatusDate", "ProjectStart", "ProjectFinish")
         )
 
+        began = time.monotonic()
+        resource_table, resources = self._extract_resources(project)
+        resource_types = {each.unique_id: each.resource_type for each in resources}
+        self.timings["resources"] = time.monotonic() - began
+
         # ------------------------------------------------------------
-        # Pass 1 — tasks (by index per P15)
+        # Tasks and their assignments (by index per P15)
         # ------------------------------------------------------------
+        task_table = self._table(project, "Tasks")
+        check.rows_before = self._count(task_table, "Tasks")
+        check.tasks_counted = self._count(project, "NumberOfTasks")
         tasks: list[Task] = []
+        assignments: list[ResourceAssignment] = []
         id_map: dict[int, int] = {}
         raw_predecessors: list[tuple[int, str | None]] = []
-        unread_links: list[int] = []
         delayed: list[int] = []
 
         # When each row began. Whether the last quarter of a table takes
         # longer than the first says if twice the tasks is twice the time.
         marks: list[float] = []
-        for raw_task in self._iter_tasks_indexed(project):
+        for row in range(1, check.rows_before + 1):
             marks.append(time.monotonic())
-            # Gotcha 4 / P12 — null / deleted rows
-            if raw_task is None:
+            raw_task = self._row(task_table, "Tasks", row)
+            if raw_task is _REFUSED:
+                check.rows_unanswered += 1
                 continue
-            unique_id = safe_get(raw_task, "UniqueID")
-            name = safe_get(raw_task, "Name")
-            duration_raw = safe_get(raw_task, "Duration")
-            if unique_id is None:
+            if raw_task is None:  # Gotcha 4 / P12 — a blank row
+                check.rows_blank += 1
                 continue
-            # P12 heuristic — genuinely-empty ghost rows
-            if name is None and duration_raw is None:
-                continue
-
+            unique_id = self._unique_id(raw_task, "task", row)
+            held = self._assignments_of(raw_task)
+            listed = 0 if held is None else self._count(held, "Assignments", unique_id)
             try:
-                task = self._build_task(raw_task)
+                task = self._build_task(raw_task, unique_id, listed)
             except ValueError as exc:
                 raise CorruptScheduleError(
                     f"Task UniqueID={unique_id} failed model validation: {exc}",
                     reason=f"UID {unique_id} holds a value this tool cannot use",
                 ) from exc
 
+            check.tasks += 1
+            check.assignments_listed += listed
+            check.rows_numbered_as_fetched += task.task_id == row
             tasks.append(task)
+            assignments.extend(
+                self._read_assignments(held, unique_id, listed, resource_types)
+            )
             id_map[task.task_id] = task.unique_id
-            delay = cast_minutes(self._read(raw_task, task.unique_id, "LevelingDelay", 0))
+            delay = self._minutes(raw_task, unique_id, "LevelingDelay")
             if delay and task.is_active and not task.is_summary:
                 delayed.append(task.unique_id)
-            predecessors = self._read(
-                raw_task, task.unique_id, "Predecessors", _UNREADABLE
+            raw_predecessors.append(
+                (unique_id, self._value(raw_task, "task", "Predecessors"))
             )
-            if predecessors is _UNREADABLE:
-                # Not the same as having none. Which links are missing is
-                # unknown, so nothing may be computed from the rest.
-                if self._strict_links:
-                    raise CorruptScheduleError(
-                        f"MS Project would not give the predecessor list of "
-                        f"UniqueID={task.unique_id}",
-                        reason=f"the predecessors of UID {task.unique_id} could "
-                        f"not be read",
-                    )
-                unread_links.append(task.unique_id)
-                predecessors = None
-            raw_predecessors.append((task.unique_id, predecessors))
         marks.append(time.monotonic())
         for quarter in range(4):
             first, last = (len(marks) - 1) * quarter // 4, (len(marks) - 1) * (quarter + 1) // 4
-            self.timings[f"tasks, quarter {quarter + 1} of 4"] = marks[last] - marks[first]
+            self.timings[f"tasks and their assignments, quarter {quarter + 1} of 4"] = (
+                marks[last] - marks[first]
+            )
 
         without_hours = sum(
             len(uids)
-            for what, uids in self._defaulted.items()
+            for (_, what), uids in self._noted.items()
             if what.startswith(_CALENDAR_NOT_READ)
         )
         if without_hours:
@@ -829,42 +887,8 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 without_hours,
             )
 
-        # ------------------------------------------------------------
-        # Pass 2 — relations (via Predecessors string + id_map)
-        # ------------------------------------------------------------
-        relations: list[Relation] = []
-        unread_link_count = 0
-        for successor_uid, pred_string in raw_predecessors:
-            unread: list[str] = []
-            relations.extend(
-                parse_predecessor_string(
-                    pred_string,
-                    successor_unique_id=successor_uid,
-                    id_map=id_map,
-                    units=cal_units,
-                    on_unreadable=None if self._strict_links else unread.append,
-                )
-            )
-            if unread:
-                unread_links.append(successor_uid)
-            unread_link_count += len(unread)
-            self._notes.extend(
-                f"UID {successor_uid} has a predecessor link that was not read "
-                f"and is missing from the task list. Microsoft Project writes "
-                f"it, by row ID and not by UID, as: {text}"
-                for text in unread
-            )
-
-        # ------------------------------------------------------------
-        # Resources + assignments
-        # ------------------------------------------------------------
-        began = time.monotonic()
-        resources, assignments = self._extract_resources(project)
-        self.timings["resources and assignments"] = time.monotonic() - began
-
-        # ------------------------------------------------------------
-        # Calendars
-        # ------------------------------------------------------------
+        check.rows_after = self._count(task_table, "Tasks")
+        check.resource_rows_after = self._count(resource_table, "Resources")
         calendars = self._extract_calendars(
             project,
             default_calendar_name,
@@ -872,24 +896,66 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             working_days_per_week,
             minutes_per_week,
         )
+        check.inserted_projects = self._figure(lambda: project.Subprojects.Count)
+        # Before the links: a row or an ID that was not given would show as
+        # a link to a task that is not there.
+        self._require_whole()
+        for number, times in Counter(task.task_id for task in tasks).items():
+            if times > 1:  # a link to it could be to either, so it is to neither
+                del id_map[number]
+
+        # ------------------------------------------------------------
+        # Relations (via Predecessors string + id_map)
+        # ------------------------------------------------------------
+        relations: list[Relation] = []
+        unread_links: list[int] = []
+        check.predecessor_lists = len(raw_predecessors)
+        check.links_not_followed = 0
+        for successor_uid, pred_string in raw_predecessors:
+            unread: list[str] = []
+            relations.extend(
+                parse_predecessor_string(
+                    pred_string,
+                    successor_unique_id=successor_uid,
+                    id_map=id_map,
+                    units=CalendarUnits(
+                        hours_per_day=hours_per_day,
+                        working_days_per_week=working_days_per_week,
+                    ),
+                    on_unreadable=None if self._strict_links else unread.append,
+                )
+            )
+            if unread:
+                unread_links.append(successor_uid)
+            check.links_not_followed += len(unread)
+            self._notes.extend(
+                f"UID {successor_uid} has a predecessor link that was not read "
+                f"and is missing from the task list. Microsoft Project writes "
+                f"it, by row ID and not by UID, as: {text}"
+                for text in unread
+            )
+        check.links_followed = len(relations)
 
         summary = self._default_notes(with_uids=False)
-        if unread_link_count:
+        if check.links_not_followed:
             summary.insert(
                 0,
-                f"{unread_link_count} predecessor link(s) were not read and are "
+                f"{check.links_not_followed} predecessor link(s) were not read and are "
                 f"missing from the task list",
             )
+        if check.inserted_projects:
+            said = (
+                f"{check.inserted_projects} project(s) are inserted in this file, and "
+                f"their own tasks are not read"
+            )
+            self._notes.append(said)
+            summary.insert(0, said)
         try:
             return Schedule(
-                name=safe_get(project, "Name", "") or "",
-                status_date=coerce_datetime_to_utc(safe_get(project, "StatusDate")),
-                project_start=coerce_datetime_to_utc(
-                    safe_get(project, "ProjectStart")
-                ),
-                project_finish=coerce_datetime_to_utc(
-                    safe_get(project, "ProjectFinish")
-                ),
+                name=name,
+                status_date=status_date,
+                project_start=project_start,
+                project_finish=project_finish,
                 default_calendar_name=default_calendar_name,
                 project_calendar_hours_per_day=hours_per_day,
                 tasks=tasks,
@@ -899,9 +965,10 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 calendars=calendars,
                 reader_notes=[*self._notes, *self._default_notes()],
                 reader_summary=summary,
-                slack_is_from_project=self._not_given.isdisjoint(_SCHEDULED_BY_PROJECT),
+                slack_is_from_project=self._not_as_given.isdisjoint(_SCHEDULED_BY_PROJECT),
                 tasks_with_unread_links=unread_links,
                 tasks_delayed_by_leveling=delayed,
+                read_check=check.model_copy(),
             )
         except ValueError as exc:
             raise CorruptScheduleError(
@@ -909,79 +976,247 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 reason="the tasks, links and resources do not agree with each other",
             ) from exc
 
+    # -- asking, and what became of it ------------------------------------
+
+    def _asked(
+        self, call: Callable[[], T], what: tuple[str, str], patience: int = _VALUES_ASKED_AGAIN
+    ) -> T:
+        """``call()``, made again when Project refuses it, up to three times.
+
+        Raises what Project raised at the last try. ``patience`` is how many
+        times ``what`` may use up all its tries; after that it gets one.
+        ``when_free`` waits out a Project that is busy inside each try.
+        """
+        left = _TRIES if self._given_up[what] < patience else 1
+        while True:
+            try:
+                answer = when_free(call)
+                if isinstance(answer, MethodType):
+                    # Without type information pywin32 takes five of Project's
+                    # error numbers to mean that a property is a method.
+                    raise AttributeError
+                return answer
+            except ParserError:
+                raise
+            except Exception as exc:
+                left -= 1
+                if left and getattr(exc, "hresult", None) not in _GONE:
+                    self._check.asked_again += 1
+                    if left == 1:
+                        # An object wrapped while Project was busy says so
+                        # without the number ``when_free`` waits for. The
+                        # application's own object has it.
+                        self._require_an_answer()
+                    time.sleep(_AGAIN_SECONDS)
+                    continue
+                self._given_up[what] += 1
+                # Here and not at the end of the table: a dead Project would
+                # otherwise be asked for every row that is left.
+                self._require_an_answer()
+                raise
+
+    def _require_an_answer(self) -> None:
+        if safe_get(self._app, "AutomationSecurity") is None:
+            raise self._incomplete(
+                "MS Project went away during the read",
+                reason="Project stopped answering part way through the read",
+            )
+
+    def _value(self, raw: Any, kind: str, prop: str, refused: Any = None) -> Any:
+        """``raw.prop``. A refusal is counted, and refuses the file later.
+
+        Not at once, so that one run shows every value Project will not
+        give. ``refused`` is what to go on with until then, and is never
+        in a schedule that is handed over.
+        """
+        try:
+            return self._asked(lambda: getattr(raw, prop), (kind, prop))
+        except ParserError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._not_given(kind, prop, f" ({failure_code(exc)})")
+            return refused
+
+    def _not_given(self, kind: str, prop: str, code: str = "") -> None:
+        self._refused[kind, prop] += 1
+        self._refusal_codes.setdefault((kind, prop), code)
+        self._check.values_refused += 1
+
+    def _note(self, kind: str, which: int, said: str) -> None:
+        self._noted[kind, said].append(which)
+
+    def _shown_another_way(self, kind: str, which: int, prop: str, said: str) -> None:
+        """Project answered, and the model cannot hold the answer as it is."""
+        self._note(kind, which, f"{prop} {said}")
+        self._not_as_given.add(prop)
+        self._check.values_shown_another_way += 1
+
+    def _incomplete(self, message: str, *, reason: str) -> IncompleteReadError:
+        """The refusal, with every value refused so far, so that one run on the
+        only machine with Project shows all of them."""
+        refused = self._refused_values()
+        return IncompleteReadError(
+            message,
+            reason="; ".join(part for part in (reason, refused) if part),
+            read_check=self._check.model_copy(),
+        )
+
+    def _refused_values(self) -> str:
+        if not self._refused:
+            return ""
+        said = "; ".join(
+            f"{prop} for {count if _KINDS[kind][1] else ''}{_KINDS[kind][0]}"
+            f"{self._refusal_codes[kind, prop]}"
+            for (kind, prop), count in self._refused.items()
+        )
+        return (
+            f"Microsoft Project would not give {len(self._refused)} kind(s) of value: {said}"
+        )
+
+    def _require_whole(self) -> None:
+        """The verdict: every row accounted for and every value given."""
+        difference = shortfall(self._check)
+        if difference or self._refused:
+            raise self._incomplete("not everything was read", reason=difference)
+
     def _default_notes(self, *, with_uids: bool = True) -> list[str]:
-        """One note per kind of value that was replaced, naming the tasks.
+        """One note per kind of thing noted, naming the tasks.
 
         Without the UniqueIDs it is one sentence per kind, for a screen.
         """
-        rows = (
-            [
-                f"{self._unreadable_rows} row(s) of the task table were blank "
-                f"or could not be read, and are not in the task list"
-            ]
-            if self._unreadable_rows
-            else []
-        )
-        notes = rows + [
-            f"{count} {what}(s) could not be read and are left out"
-            for what, count in self._unreadable_items.items()
-        ]
-        for what, uids in self._defaulted.items():
-            ordered = sorted(uids)
+        notes = []
+        for (kind, what), which in self._noted.items():
+            plural, named_by = _KINDS[kind]
+            if not named_by:
+                notes.append(f"{what}, for {plural}")
+                continue
+            ordered = sorted(which)
             if not with_uids:
-                notes.append(f"{what}, for {len(ordered)} task(s)")
+                notes.append(f"{what}, for {len(ordered)}{plural}")
                 continue
             for start in range(0, len(ordered), _UIDS_PER_NOTE):
                 named = ordered[start : start + _UIDS_PER_NOTE]
-                scope = f"{len(ordered)} task(s)"
+                scope = f"{len(ordered)}{plural}"
                 if len(ordered) > _UIDS_PER_NOTE:
                     scope += f", {start + 1} to {start + len(named)} of them here"
-                notes.append(f"{what}, for {scope}: UID {', '.join(map(str, named))}")
+                notes.append(
+                    f"{what}, for {scope}: {named_by} {', '.join(map(str, named))}"
+                )
         return notes
 
-    def _read(self, raw: Any, unique_id: int, prop: str, default: Any = None) -> Any:
-        """``raw.prop``, recording the task when Project would not give it.
+    # -- one value, in the shape the model holds ---------------------------
 
-        ``safe_get`` alone turns a failed read into the default, and "0 %
-        complete" or "no predecessor" is then stated as the file's own.
-        """
-        value = safe_get(raw, prop, _UNREADABLE)
-        if value is not _UNREADABLE:
-            return value
-        self._not_given.add(prop)
-        self._defaulted[
-            f"{prop} could not be read and is shown as blank or zero"
-        ].append(unique_id)
-        return default
+    def _number(self, raw: Any, kind: str, which: int, prop: str, instead: float = 0) -> float:
+        value = self._value(raw, kind, prop, _REFUSED)
+        if value is _REFUSED:
+            return instead
+        with suppress(TypeError, ValueError):
+            if math.isfinite(number := float(value)):
+                return number
+        self._shown_another_way(
+            kind, which, prop, f"is not a number and is shown as {instead:g}"
+        )
+        return instead
 
-    # -- task iteration (P15) --------------------------------------------
+    def _minutes(
+        self, raw: Any, which: int, prop: str, *, kind: str = "task", signed: bool = False
+    ) -> int:
+        """Gotcha 5: minutes, whatever Project's window shows (skill §3.5)."""
+        number = self._number(raw, kind, which, prop)
+        if not signed and round(number) < 0:
+            self._shown_another_way(kind, which, prop, "is negative and is shown as 0")
+        return cast_minutes(number, allow_negative=signed)
 
-    def _iter_tasks_indexed(self, project: Any) -> Any:
-        """Iterate ``project.Tasks`` by 1-based index.
+    def _required(self, raw: Any, kind: str, which: int, prop: str) -> Any:
+        """An answer that must be a number. The caller converts it, and text
+        there refuses the file, as it always has."""
+        value = self._value(raw, kind, prop, 0)
+        if value is None or value == "":
+            self._shown_another_way(kind, which, prop, "is blank and is shown as 0")
+            return 0
+        return value
 
-        Parser gotcha P15: materializing the whole COM ``Tasks``
-        collection into a Python list doubles the COM round-trips
-        and hits a wall on schedules with tens of thousands of
-        tasks. Iterating by index keeps traffic O(N).
-        """
-        raw = safe_get(project, "Tasks")
-        if raw is None:
-            return
-        for i in range(1, self._count(raw, "Tasks") + 1):
-            try:
-                item = when_free(partial(raw.Item, i))
-            except ProjectBusyError:
-                raise
-            except Exception:  # noqa: BLE001
-                # A blank row may raise on Item access; treat as null. A
-                # real failure looks the same from here, so it is counted.
-                self._unreadable_rows += 1
-                item = None
-            yield item
+    def _date(self, raw: Any, unique_id: int, prop: str) -> datetime | None:
+        """Gotcha 10 + audit Minor #3: tz-aware UTC at the boundary."""
+        value = self._value(raw, "task", prop)
+        if value is None or (isinstance(value, str) and value.strip().upper() in ("", "NA")):
+            return None
+        date = coerce_datetime_to_utc(value)
+        if date is None:
+            self._shown_another_way(
+                "task",
+                unique_id,
+                prop,
+                "is a date that stands for none and is shown as blank"
+                if isinstance(value, datetime)
+                else "is not a date this tool can read and is shown as blank",
+            )
+        return date
+
+    def _project_date(self, project: Any, prop: str) -> datetime | None:
+        """A blank here says that the file has none, so it is never a guess."""
+        value = self._value(project, "project", prop)
+        date = coerce_datetime_to_utc(value)
+        if date is None and not (
+            value is None
+            or isinstance(value, datetime)
+            or (isinstance(value, str) and value.strip().upper() in ("", "NA"))
+        ):
+            raise CorruptScheduleError(
+                f"{prop} of the project cannot be read",
+                reason=f"the project's {prop} is not a date this tool can read",
+            )
+        return date
+
+    def _flag(self, raw: Any, unique_id: int, prop: str, *, instead: bool = False) -> bool:
+        value = self._value(raw, "task", prop, instead)
+        if isinstance(value, (bool, int)):
+            return bool(value)
+        self._shown_another_way(
+            "task",
+            unique_id,
+            prop,
+            f"is neither yes nor no and is shown as {'yes' if instead else 'no'}",
+        )
+        return instead
+
+    def _hours(self, project: Any, prop: str, instead: int) -> float:
+        hours = self._number(project, "project", 0, prop, instead)
+        if hours <= 0:
+            self._shown_another_way(
+                "project", 0, prop, f"is not above zero and is shown as {instead}"
+            )
+            return float(instead)
+        return hours
+
+    def _unique_id(self, raw: Any, kind: str, row: int) -> int:
+        """What everything else about the row hangs on, so it cannot wait."""
+        try:
+            value = self._asked(lambda: raw.UniqueID, (kind, "UniqueID"))
+        except ParserError:
+            raise
+        except Exception as exc:
+            raise self._incomplete(
+                f"no UniqueID on row {row}: {exc}",
+                reason=f"the {kind} on row {row} would not give its Unique ID "
+                f"({failure_code(exc)})",
+            ) from exc
+        if value is None:
+            raise self._incomplete(
+                f"no UniqueID on row {row}",
+                reason=f"the {kind} on row {row} would not give its Unique ID",
+            )
+        try:
+            return int(value)
+        except (TypeError, ValueError) as exc:
+            raise self._incomplete(
+                f"UniqueID on row {row}: {exc}",
+                reason=f"the {kind} on row {row} has a Unique ID that is not a number",
+            ) from exc
 
     # -- task building ---------------------------------------------------
 
-    def _build_task(self, raw: Any) -> Task:
+    def _build_task(self, raw: Any, unique_id: int, resource_count: int) -> Task:
         """Construct a validated :class:`Task` from a COM task row.
 
         Each field below cites the COM property and the skill
@@ -997,76 +1232,50 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         through a ``Calendar.HoursPerDay`` that does not exist.
         """
         # Identification
-        unique_id = int(safe_get(raw, "UniqueID"))  # Task.UniqueID (skill §5)
-        task_id = int(self._read(raw, unique_id, "ID", 0) or 0)  # Task.ID (skill §5)
-        name = self._read(raw, unique_id, "Name", "") or ""  # Task.Name (skill §3.4)
-        wbs = self._read(raw, unique_id, "WBS", "") or ""  # Task.WBS
-        outline_level = int(self._read(raw, unique_id, "OutlineLevel", 0) or 0)
+        task_id = int(self._required(raw, "task", unique_id, "ID"))  # Task.ID (skill §5)
+        name = self._value(raw, "task", "Name") or ""  # Task.Name (skill §3.4)
+        wbs = self._value(raw, "task", "WBS") or ""  # Task.WBS
+        outline_level = int(self._required(raw, "task", unique_id, "OutlineLevel"))
 
-        # Dates — Gotcha 10 + audit Minor #3: tz-aware UTC at boundary.
-        # (skill §3.10 amendment AM1 this PR)
-        start = coerce_datetime_to_utc(self._read(raw, unique_id, "Start"))
-        finish = coerce_datetime_to_utc(self._read(raw, unique_id, "Finish"))
-        early_start = coerce_datetime_to_utc(self._read(raw, unique_id, "EarlyStart"))
-        early_finish = coerce_datetime_to_utc(self._read(raw, unique_id, "EarlyFinish"))
-        late_start = coerce_datetime_to_utc(self._read(raw, unique_id, "LateStart"))
-        late_finish = coerce_datetime_to_utc(self._read(raw, unique_id, "LateFinish"))
-        baseline_start = coerce_datetime_to_utc(self._read(raw, unique_id, "BaselineStart"))
-        baseline_finish = coerce_datetime_to_utc(self._read(raw, unique_id, "BaselineFinish"))
-        actual_start = coerce_datetime_to_utc(self._read(raw, unique_id, "ActualStart"))
-        actual_finish = coerce_datetime_to_utc(self._read(raw, unique_id, "ActualFinish"))
+        start = self._date(raw, unique_id, "Start")
+        finish = self._date(raw, unique_id, "Finish")
+        early_start = self._date(raw, unique_id, "EarlyStart")
+        early_finish = self._date(raw, unique_id, "EarlyFinish")
+        late_start = self._date(raw, unique_id, "LateStart")
+        late_finish = self._date(raw, unique_id, "LateFinish")
+        baseline_start = self._date(raw, unique_id, "BaselineStart")
+        baseline_finish = self._date(raw, unique_id, "BaselineFinish")
+        actual_start = self._date(raw, unique_id, "ActualStart")
+        actual_finish = self._date(raw, unique_id, "ActualFinish")
         # "NA" until progress is entered. Kept as Project gives them.
-        progress = {
-            prop: self._read(raw, unique_id, prop) for prop in ("Stop", "Resume")
-        }
-        for prop, value in progress.items():
-            # What Project gives here for most kinds of row is not documented,
-            # and a blank says that nothing was started.
-            if not (value is None or isinstance(value, datetime)) and str(
-                value
-            ).strip().upper() not in ("", "NA"):
-                self._defaulted[
-                    f"{prop} is not a date this tool can read and is shown as blank"
-                ].append(unique_id)
-        stop = coerce_datetime_to_utc(progress["Stop"])
-        resume = coerce_datetime_to_utc(progress["Resume"])
-        deadline = coerce_datetime_to_utc(self._read(raw, unique_id, "Deadline"))
-
-        # Durations / slack — Gotcha 5, minutes (skill §3.5). cast_minutes
-        # turns anything that is not a number into 0, and a zero slack
-        # reads as critical, so the substitution is recorded.
-        minutes = {
-            prop: self._read(raw, unique_id, prop, 0)
-            for prop in ("Duration", "RemainingDuration", "TotalSlack", "FreeSlack")
-        }
-        for prop, value in minutes.items():
-            if not isinstance(value, (int, float)):
-                self._not_given.add(prop)
-                self._defaulted[f"{prop} is not a number and is shown as 0"].append(
-                    unique_id
-                )
-        duration_minutes = cast_minutes(minutes["Duration"])
-        remaining_duration_minutes = cast_minutes(minutes["RemainingDuration"])
-        actual_duration_minutes = cast_minutes(self._read(raw, unique_id, "ActualDuration"))
-        baseline_duration_minutes = cast_minutes(
-            self._read(raw, unique_id, "BaselineDuration")
-        )
-        total_slack_minutes = cast_minutes(
-            minutes["TotalSlack"], allow_negative=True
-        )
-        free_slack_minutes = cast_minutes(
-            minutes["FreeSlack"], allow_negative=True
-        )
+        stop = self._date(raw, unique_id, "Stop")
+        resume = self._date(raw, unique_id, "Resume")
+        deadline = self._date(raw, unique_id, "Deadline")
 
         # Constraint — Task.ConstraintType / Task.ConstraintDate.
-        # Parser gotcha P9: ASAP / ALAP must null out the constraint
-        # date before model construction even if COM hands one back.
-        constraint_type = map_constraint_type(self._read(raw, unique_id, "ConstraintType"))
-        constraint_date = coerce_datetime_to_utc(self._read(raw, unique_id, "ConstraintDate"))
+        raw_constraint = self._value(raw, "task", "ConstraintType", 0)
+        constraint_type = map_constraint_type(raw_constraint)
+        if not _is_member(raw_constraint, ConstraintType):
+            self._shown_another_way(
+                "task",
+                unique_id,
+                "ConstraintType",
+                "is not one this tool knows and is shown as As Soon As Possible",
+            )
+        constraint_date = self._date(raw, unique_id, "ConstraintDate")
         if constraint_type in (
             ConstraintType.AS_SOON_AS_POSSIBLE,
             ConstraintType.AS_LATE_AS_POSSIBLE,
         ):
+            # Parser gotcha P9: nulled before the model is built, because
+            # the model refuses a date on either of these.
+            if constraint_date is not None:
+                self._shown_another_way(
+                    "task",
+                    unique_id,
+                    "ConstraintDate",
+                    "is on a task whose constraint uses none and is not shown",
+                )
             constraint_date = None
         elif (
             constraint_type in DATE_BEARING_CONSTRAINTS
@@ -1075,60 +1284,63 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             # Date-bearing constraint without a date is a corrupt COM
             # row — Pydantic G7 would reject it. Fall back to ASAP
             # so the overall parse does not hard-fail on one row.
-            self._defaulted[
-                f"Constraint {constraint_type.name.replace('_', ' ').lower()} "
-                f"had no readable date and is shown as As Soon As Possible"
-            ].append(unique_id)
+            self._shown_another_way(
+                "task",
+                unique_id,
+                "Constraint",
+                f"{constraint_type.name.replace('_', ' ').lower()} had no readable "
+                f"date and is shown as As Soon As Possible",
+            )
             constraint_type = ConstraintType.AS_SOON_AS_POSSIBLE
 
         # Percent complete — clamp [0, 100] (model G8).
-        percent_complete = float(self._read(raw, unique_id, "PercentComplete", 0.0) or 0.0)
-        percent_complete = max(0.0, min(100.0, percent_complete))
+        given = float(self._required(raw, "task", unique_id, "PercentComplete"))
+        percent_complete = max(0.0, min(100.0, given))
+        if percent_complete != given:
+            self._shown_another_way(
+                "task",
+                unique_id,
+                "PercentComplete",
+                f"is outside 0 to 100 and is shown as {percent_complete:g}",
+            )
 
         # Task scheduling type — Task.Type (PjTaskFixedType).
-        try:
-            task_type_raw = int(self._read(raw, unique_id, "Type", 0) or 0)
-        except (TypeError, ValueError):
-            task_type_raw = 0
-        task_type = (
-            TaskType(task_type_raw)
-            if task_type_raw in (0, 1, 2)
-            else TaskType.FIXED_UNITS
-        )
+        raw_type = self._value(raw, "task", "Type", 0)
+        if _is_member(raw_type, TaskType):
+            task_type = TaskType(int(raw_type))
+        else:
+            task_type = TaskType.FIXED_UNITS
+            self._shown_another_way(
+                "task",
+                unique_id,
+                "Type",
+                "is not one this tool knows and is shown as fixed units",
+            )
 
-        # Booleans.
-        is_milestone = bool(self._read(raw, unique_id, "Milestone", False))
-        is_summary = bool(self._read(raw, unique_id, "Summary", False))
-        is_critical = bool(self._read(raw, unique_id, "Critical", False))
-        # Inactive tasks (parser gotcha P13): flag preserved, still parsed.
-        is_active = bool(self._read(raw, unique_id, "Active", True))
-        if safe_get(raw, "ExternalTask") is True:
-            self._defaulted[
+        if self._flag(raw, unique_id, "ExternalTask"):
+            self._check.external_tasks += 1
+            self._note(
+                "task",
+                unique_id,
                 "The row stands for a task in another project's file and is "
-                "listed and counted here as if it were this file's own"
-            ].append(unique_id)
+                "listed and counted here as if it were this file's own",
+            )
 
         # A calendar of the task's own. ``Task.Calendar`` is the calendar's
         # name as a string, and the text "None" when the task inherits the
         # project's. An object with a Name is accepted as well.
-        calendar = self._read(raw, unique_id, "Calendar")
+        calendar = self._value(raw, "task", "Calendar")
         if calendar is not None and not isinstance(calendar, str):
-            calendar = safe_get(calendar, "Name")
+            calendar = self._value(calendar, "task calendar", "Name")
         if calendar and calendar != _NO_TASK_CALENDAR:
-            self._defaulted[
+            self._note(
+                "task",
+                unique_id,
                 f"{_CALENDAR_NOT_READ} {calendar!r} was not read. "
                 f"Microsoft Project's dates and slack follow its working "
                 f"hours and holidays; anything this tool calculates itself "
-                f"does not"
-            ].append(unique_id)
-
-        # Resource count — Task.Assignments.Count.
-        assignments = self._read(raw, unique_id, "Assignments")
-        resource_count = (
-            0
-            if assignments is None
-            else self._count(assignments, "Assignments", unique_id)
-        )
+                f"does not",
+            )
 
         return Task(
             unique_id=unique_id,
@@ -1149,114 +1361,181 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             stop=stop,
             resume=resume,
             deadline=deadline,
-            duration_minutes=duration_minutes,
-            remaining_duration_minutes=remaining_duration_minutes,
-            actual_duration_minutes=actual_duration_minutes,
-            baseline_duration_minutes=baseline_duration_minutes,
-            total_slack_minutes=total_slack_minutes,
-            free_slack_minutes=free_slack_minutes,
+            duration_minutes=self._minutes(raw, unique_id, "Duration"),
+            remaining_duration_minutes=self._minutes(raw, unique_id, "RemainingDuration"),
+            actual_duration_minutes=self._minutes(raw, unique_id, "ActualDuration"),
+            baseline_duration_minutes=self._minutes(raw, unique_id, "BaselineDuration"),
+            total_slack_minutes=self._minutes(raw, unique_id, "TotalSlack", signed=True),
+            free_slack_minutes=self._minutes(raw, unique_id, "FreeSlack", signed=True),
             constraint_type=constraint_type,
             constraint_date=constraint_date,
             percent_complete=percent_complete,
             task_type=task_type,
-            is_milestone=is_milestone,
-            is_summary=is_summary,
-            is_critical_from_msp=is_critical,
-            is_active=is_active,
+            is_milestone=self._flag(raw, unique_id, "Milestone"),
+            is_summary=self._flag(raw, unique_id, "Summary"),
+            is_critical_from_msp=self._flag(raw, unique_id, "Critical"),
+            # Inactive tasks (parser gotcha P13): flag preserved, still parsed.
+            is_active=self._flag(raw, unique_id, "Active", instead=True),
             resource_count=resource_count,
         )
 
     # -- resources + assignments -----------------------------------------
 
-    def _extract_resources(
-        self, project: Any
-    ) -> tuple[list[Resource], list[ResourceAssignment]]:
-        """Build resource and assignment lists.
-
-        Assignment resource-uid / task-uid pairs are filtered against
-        the already-parsed task UIDs in :meth:`_extract_schedule`
-        (Schedule's model_validator G11 handles the referential
-        check). This method only reads; it does not validate.
-        """
+    def _extract_resources(self, project: Any) -> tuple[Any, list[Resource]]:
+        """The resource table, to be counted again, and what it holds."""
+        check = self._check
+        table = self._table(project, "Resources")
+        check.resource_rows_before = self._count(table, "Resources")
+        check.resources_counted = self._count(project, "NumberOfResources")
         resources: list[Resource] = []
-        raw_resources = safe_get(project, "Resources")
-        if raw_resources is not None:
-            for raw in self._iter_collection(raw_resources, "Resources", counted_as="resource"):
-                if raw is None:
-                    continue
-                rid = safe_get(raw, "UniqueID")
-                if rid is None:
-                    continue
-                try:
-                    resources.append(
-                        Resource(
-                            unique_id=int(rid),
-                            resource_id=int(safe_get(raw, "ID", 0) or 0),
-                            name=safe_get(raw, "Name", "") or "",
-                            resource_type=map_resource_type(
-                                safe_get(raw, "Type")
-                            ),
-                            initials=safe_get(raw, "Initials", "") or "",
-                            group=safe_get(raw, "Group", "") or "",
-                            max_units=float(
-                                safe_get(raw, "MaxUnits", 1.0) or 1.0
-                            ),
-                        )
+        for row in range(1, check.resource_rows_before + 1):
+            raw = self._row(table, "Resources", row)
+            if raw is _REFUSED:
+                check.resource_rows_unanswered += 1
+                continue
+            if raw is None:
+                check.resource_rows_blank += 1
+                continue
+            unique_id = self._unique_id(raw, "resource", row)
+            raw_type = self._value(raw, "resource", "Type", 0)
+            if not _is_member(raw_type, ResourceType):
+                self._shown_another_way(
+                    "resource",
+                    unique_id,
+                    "Type",
+                    "is not one this tool knows and is shown as work",
+                )
+            resource_type = map_resource_type(raw_type)
+            try:
+                resources.append(
+                    Resource(
+                        unique_id=unique_id,
+                        resource_id=int(self._required(raw, "resource", unique_id, "ID")),
+                        name=self._value(raw, "resource", "Name") or "",
+                        resource_type=resource_type,
+                        initials=self._value(raw, "resource", "Initials") or "",
+                        group=self._value(raw, "resource", "Group") or "",
+                        # "Does not return any meaningful information for
+                        # material resources", in Microsoft's words
+                        # (.../vba/api/project.resource.maxunits).
+                        max_units=self._number(raw, "resource", unique_id, "MaxUnits", 1)
+                        if resource_type is ResourceType.WORK
+                        else 1.0,
                     )
-                except ValueError as exc:
-                    raise CorruptScheduleError(
-                        f"Resource UniqueID={rid} failed validation: {exc}",
-                        reason="a resource holds a value this tool cannot use",
-                    ) from exc
+                )
+            except ValueError as exc:
+                raise CorruptScheduleError(
+                    f"Resource UniqueID={unique_id} failed validation: {exc}",
+                    reason="a resource holds a value this tool cannot use",
+                ) from exc
+            check.resources += 1
+            listed = self._figure(lambda held=raw: held.Assignments.Count)
+            if listed is None or check.assignments_on_resources is None:
+                check.assignments_on_resources = None
+            else:
+                check.assignments_on_resources += listed
+        return table, resources
 
-        # Assignments are walked via each task's Assignments collection
-        # rather than project.Assignments because older MS Project
-        # vintages do not expose a project-level Assignments property.
-        assignments: list[ResourceAssignment] = []
-        raw_tasks = safe_get(project, "Tasks")
-        if raw_tasks is not None:
-            for raw_task in self._iter_collection(raw_tasks, "Tasks"):
-                if raw_task is None:
-                    continue
-                tuid = safe_get(raw_task, "UniqueID")
-                if tuid is None:
-                    continue
-                raw_assigns = safe_get(raw_task, "Assignments")
-                if raw_assigns is None:
-                    continue
-                for raw_a in self._iter_collection(
-                    raw_assigns, "Assignments", tuid, counted_as="resource assignment"
-                ):
-                    if raw_a is None:
-                        continue
-                    ruid = safe_get(raw_a, "ResourceUniqueID")
-                    if ruid is None or int(ruid) <= 0:
-                        # Unassigned placeholder — skip.
-                        continue
-                    try:
-                        assignments.append(
-                            ResourceAssignment(
-                                resource_unique_id=int(ruid),
-                                task_unique_id=int(tuid),
-                                units=float(
-                                    safe_get(raw_a, "Units", 1.0) or 1.0
-                                ),
-                                work_minutes=cast_minutes(
-                                    safe_get(raw_a, "Work")
-                                ),
-                            )
-                        )
-                    except ValueError as exc:
-                        raise CorruptScheduleError(
-                            f"Assignment (resource={ruid}, task={tuid}) "
-                            f"failed validation: {exc}",
-                            reason=f"a resource assignment on UID {tuid} holds a "
-                            f"value this tool cannot use",
-                        ) from exc
+    @staticmethod
+    def _figure(call: Callable[[], Any]) -> int | None:
+        """A count that is only shown. Project refusing it costs the figure and
+        not the file, and it is asked for once."""
+        try:
+            return int(when_free(call))
+        except ParserError:
+            raise
+        except Exception:  # noqa: BLE001
+            return None
 
-        return resources, assignments
+    def _assignments_of(self, raw_task: Any) -> Any:
+        """A task's ``Assignments``, or ``None`` once it is counted as refused.
+
+        A task with no assignments answers an empty collection. Nothing at
+        all is not that answer.
+        """
+        held = self._value(raw_task, "task", "Assignments", _REFUSED)
+        if held is None:
+            self._not_given("task", "Assignments")
+        return None if held is _REFUSED else held
+
+    def _read_assignments(
+        self,
+        held: Any,
+        unique_id: int,
+        listed: int,
+        resource_types: dict[int, ResourceType],
+    ) -> Iterator[ResourceAssignment]:
+        """Every one of the ``listed`` assignments a task holds, or a refusal.
+
+        One that names no resource is read and noted, and is not among them.
+        Read through the tasks because Project documents no collection of a
+        project's assignments.
+        """
+        for number in range(1, listed + 1):
+            raw = self._item(
+                held,
+                number,
+                "resource assignment",
+                f"resource assignment {number} of {listed} on UID {unique_id}",
+            )
+            assignment = self._build_assignment(raw, unique_id, resource_types)
+            self._check.assignments_read += 1
+            if assignment is not None:
+                yield assignment
+
+    def _build_assignment(
+        self, raw: Any, unique_id: int, resource_types: dict[int, ResourceType]
+    ) -> ResourceAssignment | None:
+        """``None`` for one that names no resource, which is noted.
+
+        Work is asked of people only. For a cost Project can answer an empty
+        text, and for a material it is a quantity and not time.
+        """
+        kind = "resource assignment"
+        given = self._value(raw, kind, "ResourceUniqueID", _REFUSED)
+        if given is _REFUSED:
+            return None
+        try:
+            resource_uid = int(given or 0)
+            if resource_uid <= 0:
+                self._check.assignments_without_resource += 1
+                self._note(kind, unique_id, "It names no resource and is not listed")
+                return None
+            if resource_uid not in resource_types:
+                raise self._incomplete(
+                    f"resource {resource_uid} of UniqueID={unique_id} is not in the list",
+                    reason=f"a resource assignment on UID {unique_id} names a resource "
+                    f"that is not in the resource list",
+                )
+            return ResourceAssignment(
+                resource_unique_id=resource_uid,
+                task_unique_id=unique_id,
+                units=self._number(raw, kind, unique_id, "Units", 1),
+                work_minutes=self._minutes(raw, unique_id, "Work", kind=kind)
+                if resource_types[resource_uid] is ResourceType.WORK
+                else 0,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CorruptScheduleError(
+                f"Assignment (resource={given}, task={unique_id}) "
+                f"failed validation: {exc}",
+                reason=f"a resource assignment on UID {unique_id} holds a "
+                f"value this tool cannot use",
+            ) from exc
 
     # -- calendars --------------------------------------------------------
+
+    def _calendar_name(self, raw: Any, kind: str, number: int = 0) -> str:
+        """A calendar's name. ``raw`` is ``None`` if there is no calendar, which
+        is already counted when Project refused it."""
+        name = None if raw is None else self._value(raw, kind, "Name", "Standard")
+        if name:
+            return name
+        if ("project", "Calendar") not in self._refused:
+            self._shown_another_way(
+                kind, number, "Name", "is blank and is shown as Standard"
+            )
+        return "Standard"
 
     def _extract_calendars(
         self,
@@ -1268,108 +1547,124 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
     ) -> list[Calendar]:
         """Build the :class:`Calendar` list.
 
-        The project's default calendar is populated with the
-        ``HoursPerDay`` / ``MinutesPerWeek`` values read at parse
-        time. Additional per-task calendars (if any) are copied
-        across with the same hours-per-day default; working-time
-        exceptions are out of scope for Phase 1 (M8 overlay only
-        reads ``hours_per_day`` per BUILD-PLAN §2.6).
+        Names only. Every calendar is given the project's own
+        ``HoursPerDay`` and ``HoursPerWeek``; its working times and
+        exceptions are not read (BUILD-PLAN §2.6).
         """
-        calendars: list[Calendar] = []
-        raw_calendars = safe_get(project, "BaseCalendars")
-        if raw_calendars is None:
-            # Fallback: synthesize a single default calendar so
-            # downstream consumers always have at least one.
-            calendars.append(
+        table = self._value(project, "project", "BaseCalendars", _REFUSED)
+        names: list[str] = []
+        if table is not None and table is not _REFUSED:
+            count = self._count(table, "BaseCalendars")
+            for number in range(1, count + 1):
+                raw = self._item(
+                    table, number, "base calendar", f"base calendar {number} of {count}"
+                )
+                names.append(self._calendar_name(raw, "base calendar", number))
+        if not names:
+            # Downstream consumers always have at least one.
+            names.append(default_calendar_name)
+            if table is not _REFUSED:
+                self._shown_another_way(
+                    "project",
+                    0,
+                    "BaseCalendars",
+                    "is empty and is shown as the project's own calendar",
+                )
+        try:
+            return [
                 Calendar(
-                    name=default_calendar_name,
+                    name=name,
                     hours_per_day=hours_per_day,
                     working_days_per_week=working_days_per_week,
                     minutes_per_week=minutes_per_week,
                 )
-            )
-            return calendars
-
-        for raw in self._iter_collection(raw_calendars, "BaseCalendars"):
-            if raw is None:
-                continue
-            try:
-                calendars.append(
-                    Calendar(
-                        name=safe_get(raw, "Name", "Standard") or "Standard",
-                        hours_per_day=hours_per_day,
-                        working_days_per_week=working_days_per_week,
-                        minutes_per_week=minutes_per_week,
-                    )
-                )
-            except ValueError as exc:
-                raise CorruptScheduleError(
-                    f"Calendar failed validation: {exc}",
-                    reason="a calendar holds a value this tool cannot use",
-                ) from exc
-        if not calendars:
-            calendars.append(
-                Calendar(
-                    name=default_calendar_name,
-                    hours_per_day=hours_per_day,
-                    working_days_per_week=working_days_per_week,
-                    minutes_per_week=minutes_per_week,
-                )
-            )
-        return calendars
+                for name in names
+            ]
+        except ValueError as exc:
+            raise CorruptScheduleError(
+                f"Calendar failed validation: {exc}",
+                reason="a calendar holds a value this tool cannot use",
+            ) from exc
 
     # -- collections ------------------------------------------------------
 
-    def _count(self, raw: Any, which: str, unique_id: int | None = None) -> int:
-        """``raw.Count``, or no schedule at all.
+    def _table(self, project: Any, which: str) -> Any:
+        """One of the two tables, or no schedule: a table that was not given
+        is not an empty one."""
+        code = ""
+        cause: Exception | None = None
+        try:
+            table = self._asked(lambda: getattr(project, which), ("project", which))
+            if table is not None:
+                return table
+        except ParserError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            cause, code = exc, f" ({failure_code(exc)})"
+        raise self._incomplete(
+            f"MS Project would not give {which}: {cause}",
+            reason=f"Microsoft Project would not give its {_TABLES[which]}{code}",
+        ) from cause
 
-        How many there are is the one thing that shows a collection was
-        read to its end. The operator decided on 2026-12-23 that a value
-        Project will not give refuses the file
-        (``docs/STATE/READER-UNIT-DESIGN.md``, decision 2). Walking the
-        collection without its count, as this did where ``Count`` failed,
-        could end early and look whole.
+    def _count(self, raw: Any, which: str, unique_id: int | None = None) -> int:
+        """How many there are, or no schedule at all.
+
+        It is the one thing that shows a collection was read to its end.
+        The operator decided on 2026-12-23 that a value Project will not
+        give refuses the file (``docs/STATE/READER-UNIT-DESIGN.md``,
+        decision 2). Walking a collection without its count, as this did
+        where ``Count`` failed, could end early and look whole.
 
         ``which`` is a key of ``_COUNTED``; ``unique_id`` is the task's,
         for a collection that belongs to one. The error's number is kept,
-        because a Project that has gone away fails here as well, and only
-        the number tells that from a refusal.
+        because only the number tells one refusal from another.
         """
+        prop = which if which.startswith("NumberOf") else "Count"
+
+        def counted() -> int:
+            number = int(getattr(raw, prop))
+            if number < 0:
+                raise ValueError
+            return number
+
         try:
-            return int(when_free(partial(getattr, raw, "Count")))
-        except ProjectBusyError:
+            return self._asked(counted, (which, prop))
+        except ParserError:
             raise
         except Exception as exc:
-            raise CorruptScheduleError(
-                f"MS Project would not give {which}.Count (UniqueID={unique_id}): {exc}",
+            raise self._incomplete(
+                f"MS Project would not give {which}.{prop} (UniqueID={unique_id}): {exc}",
                 reason=f"Microsoft Project would not give the number of {_COUNTED[which]}"
                 + (f" on UID {unique_id}" if unique_id is not None else "")
                 + f" ({failure_code(exc)})",
             ) from exc
 
-    def _iter_collection(
-        self,
-        raw: Any,
-        which: str,
-        unique_id: int | None = None,
-        *,
-        counted_as: str | None = None,
-    ) -> Any:
-        """Every item of a COM collection, by its one-based index.
+    def _row(self, table: Any, which: str, row: int) -> Any:
+        """What a row answers: an object, ``None`` for blank, or ``_REFUSED``.
 
-        An item that raises is yielded as ``None``, and counted under
-        ``counted_as`` when the caller has not already counted it.
+        A blank row may raise, for all that is documented, so a refusal is
+        not yet a loss. Project's own count decides (:meth:`_require_whole`).
         """
-        for i in range(1, self._count(raw, which, unique_id) + 1):
-            try:
-                item = when_free(partial(raw.Item, i))
-            except ProjectBusyError:
-                raise
-            except Exception:  # noqa: BLE001
-                if counted_as is not None:
-                    self._unreadable_items[counted_as] += 1
-                item = None
-            yield item
+        try:
+            return self._asked(lambda: table.Item(row), (which, "Item"), _ROWS_ASKED_AGAIN)
+        except ParserError:
+            raise
+        except Exception:  # noqa: BLE001
+            return _REFUSED
+
+    def _item(self, raw: Any, number: int, kind: str, said: str) -> Any:
+        """An item that cannot be blank, so one that is not there is lost."""
+        try:
+            item = self._asked(lambda: raw.Item(number), (kind, "Item"))
+        except ParserError:
+            raise
+        except Exception as exc:
+            raise self._incomplete(
+                f"{said}: {exc}", reason=f"{said} would not answer ({failure_code(exc)})"
+            ) from exc
+        if item is None:
+            raise self._incomplete(said, reason=f"{said} gave nothing")
+        return item
 
 
 # ---------------------------------------------------------------------------

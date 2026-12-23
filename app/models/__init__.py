@@ -18,6 +18,7 @@ from app.models.enums import (
     ResourceType,
     TaskType,
 )
+from app.models.read_check import ReadCheck
 from app.models.relation import Relation
 from app.models.resource import Resource, ResourceAssignment
 from app.models.schedule import Schedule
@@ -29,6 +30,7 @@ __all__ = [
     "Calendar",
     "CalendarException",
     "ConstraintType",
+    "ReadCheck",
     "Relation",
     "RelationType",
     "Resource",

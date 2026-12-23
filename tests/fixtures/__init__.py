@@ -323,6 +323,7 @@ class FakeProject(_ComObject):
     Tasks = _CollectionProperty()
     Resources = _CollectionProperty()
     BaseCalendars = _CollectionProperty()
+    Subprojects = _CollectionProperty()
 
     def __init__(
         self,
@@ -354,6 +355,7 @@ class FakeProject(_ComObject):
             Calendar=FakeCalendar(name=default_calendar_name),
             HoursPerDay=hours_per_day,
             HoursPerWeek=hours_per_week,
+            Subprojects=[],
         )
 
     @property

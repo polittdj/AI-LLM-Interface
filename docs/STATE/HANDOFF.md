@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: b327ae8
-git rev-list --count origin/main          # expect: 176
+git rev-parse origin/main                 # expect: cfd9d14
+git rev-list --count origin/main          # expect: 177
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -33,6 +33,7 @@ ls app/engine/network.py                  # expect: present; absent means the in
 ls app/engine/project_result.py           # expect: present; absent means the Project-slack commit has not merged
 ls tests/test_legacy_dashboard_switch.py  # expect: present; absent means the hidden-dashboard commit has not merged
 ls tests/test_fake_project_shape.py       # expect: present; absent means the stand-in-for-Project commit has not merged
+ls tests/test_parsers_read_check.py       # expect: present; absent means the whole-or-refused commit has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -5246,3 +5247,100 @@ closed: a drill that called a real failed launch a success; a window list
 Windows could not finish, taken for "no window", which is older than this
 unit; a launch error lost when time ran out during the clean-up; two
 sentences that could be untrue; and lines no test held.
+
+**On the workstation, 2026-12-23**, at `badb3b0`: every count as before, and
+the drill ended as expected. One hidden Project after the start, started for a
+program, no window, ended by its process id, none left, no administrator
+rights. The operator then opened Project by hand and it showed nothing
+unusual, so that one forced end left no recovery pane and no question about
+safe mode. They had set Project's leveling to Manual themselves on
+2026-12-22. Their file has as many rows as tasks, so it has no blank row and
+says nothing about what Project answers for one.
+
+#### Fourth unit: a read is whole or refused, and shows which (build-order step 5)
+
+- **Every question to the open project goes through one place**
+  (`MPProjectParser._asked`): up to three tries, a quarter of a second apart,
+  and none for an error that says Project is gone. The first three holders of
+  a value that is refused get all three, and the first ten rows; later ones
+  get one. After each failure Project is asked one cheap question, so a dead
+  one ends the read there.
+- **What is still refused refuses the file**, at the end, naming every value
+  and for how many (`IncompleteReadError`). Until now a value of a resource,
+  of an assignment or of the project was replaced and nothing said so.
+- **The rows are held against Project's own counts**, `NumberOfTasks` and
+  `NumberOfResources`, in both directions, wherever a row was blank or would
+  not answer (`app/parsers/read_check.py`). Where every row of a table gave a
+  task nothing can be missing from it, so a count that differs is shown and
+  refuses nothing: Microsoft does not say whether it takes in the project's own
+  summary task or inactive tasks. Each task's assignments are held against
+  their own count.
+- **Two rules that dropped a row are gone.** A row with no Unique ID refuses
+  the file; one with neither a name nor a duration is a task with no name.
+- **An answer the model cannot hold as given is noted and counted**: text
+  where a date or a number belongs, a negative duration, an unknown type. A
+  zero in Units or MaxUnits stays a zero.
+- **Each read shows it.** `Schedule.read_check` holds the figures. The check
+  prints nine lines and a verdict, the model's text has one paragraph, and one
+  line stands under the file in the chat. A link the tool cannot follow is
+  quoted and counted, and such a read is never called plainly "read in full".
+
+**One agent reviewed it before the push and found ten things**; what is real is
+fixed here, each with a test seen failing first. The two that mattered: the
+file would have been refused with every row read, if Project's count takes in
+more than rows; and pywin32 hands back a method, not an error, for five of
+Project's error numbers, which was noted as "not a number" and handed over as
+0. Also: a busy Project that has lost its number is waited for; a refusal
+names the values refused before it; a link to an ID that two tasks gave is
+followed to neither; a path with commas in it is one link and quoted whole (it
+was cut, and a piece of digits became a link to that row, which is older than
+this unit); projects inserted in the file are named as not read; Work is asked
+of people only.
+
+Where it differs from the design: there is no switch for decision 2, because
+the operator has made it. A status date that is given and cannot be read
+refuses the file, because the text would otherwise say that none is set.
+`Resource.Assignments` is only a printed cross-check, so a refusal of it costs
+the figure and not the file.
+
+**What it cannot show**: that a value is right; anything about links, for which
+Project gives no count; and a row lost on a file that also has rows standing for
+other projects' tasks, if Project answers it with nothing and leaves exactly as
+many of those out of its count.
+
+#### Fifth unit: one walk, and a row withheld on purpose (build-order step 6)
+
+- **The assignments are read while their task's row is held.** The second walk
+  over the task table is gone, and with it about four calls a task. Every row,
+  every task's `Assignments` and every item is fetched once, which a test
+  counts.
+- The timing lines have new names, so that an old paste is not taken for the
+  same measure: "resources", and "tasks and their assignments, quarter n of 4".
+- **`check --withhold-a-row`** reads the file once more through a stand-in for
+  Project's task table that answers nothing for one row that holds a task. That
+  read must be refused, for that row: any other refusal, or none, fails the
+  check. It is the only way to see the rule work on a real file.
+
+Suite: **`3366 passed`**, `ruff` clean, after both units. Deliberate
+breakages: 51 for the fourth unit and 14 for this one, each caught. The reader
+of #136 and this one gave the same schedules for 600 made-up healthy projects,
+but for MaxUnits, which is no longer asked of materials and costs. **Neither
+unit has run against Microsoft Project.**
+
+#### What the operator decided on 2026-12-23, after #136
+
+- Steps 5 and 6 share one pull request, as two commits. That is an exception to
+  "one step per pull request", for these two.
+- Then step 7, the limit on silence. **Steps 8 and 9, the live count and the Stop
+  button, wait until after the chat work**: accurate answers, trends, several
+  models.
+- The reader and the chat are worked on at the same time, on two branches with
+  one pull request each. They touch different files.
+- "I approve all requests for this session", of that session's plan.
+
+**Agents must use no connected tool.** That session's agents made 118 lookups
+through them, 115 on Microsoft's documentation, and each one that asked stopped
+until the operator clicked, up to nine minutes. A rule in
+`.claude/settings.json` allows those lookups; it did not stop the prompts in the
+session that added it, and whether it does in a new one has not been seen. The
+session itself looks things up, or an agent works from pages already read.

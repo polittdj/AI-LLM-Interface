@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.models._validators import require_tz_aware
 from app.models.calendar import Calendar
+from app.models.read_check import ReadCheck
 from app.models.relation import Relation
 from app.models.resource import Resource, ResourceAssignment
 from app.models.task import Task
@@ -122,6 +123,10 @@ class Schedule(BaseModel):
     """UniqueIDs of active tasks with a resource-leveling delay stored in
     the file (COM property: ``Task.LevelingDelay``). Their dates include
     it, and no link or constraint explains it."""
+
+    read_check: ReadCheck | None = None
+    """How the read was held against Project's own counts. ``None`` when the
+    reader has none to be held to, as with a schedule saved as XML."""
 
     @field_validator("status_date", "project_start", "project_finish")
     @classmethod

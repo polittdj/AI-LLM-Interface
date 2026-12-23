@@ -15,6 +15,8 @@ of the log. Its ``reason`` may be shown and logged: see
 
 from __future__ import annotations
 
+from app.models.read_check import ReadCheck
+
 
 class ParserError(Exception):
     """Root of the parser exception tree.
@@ -70,6 +72,20 @@ class CorruptScheduleError(ParserError):
     error class is preserved as ``__cause__`` so the analyst can read
     the underlying MS Project diagnostic.
     """
+
+
+class IncompleteReadError(CorruptScheduleError):
+    """Raised when something Microsoft Project lists could not be read.
+
+    A row, a resource, an assignment or a value. The operator decided on
+    2026-12-22 and 2026-12-23 that such a file is refused and not shown
+    with a part missing (``docs/STATE/READER-UNIT-DESIGN.md``).
+    ``read_check`` holds the counts as far as the read got.
+    """
+
+    def __init__(self, *args: object, reason: str = "", read_check: ReadCheck) -> None:
+        super().__init__(*args, reason=reason)
+        self.read_check = read_check
 
 
 class UnsupportedVersionError(ParserError):
