@@ -92,6 +92,19 @@ class Task(BaseModel):
     actual_finish: datetime | None = None
     """COM property: ``Task.ActualFinish``."""
 
+    stop: datetime | None = None
+    """COM property: ``Task.Stop``, where the finished part of the task
+    ends. ``None`` where Project has "NA", as it does until progress is
+    entered. A completed task has its finish in both this and ``resume``.
+    A summary task has an early date from the work under it in both, and
+    not how far it has got (seen on the workstation, 2026-12-23; Microsoft
+    documents neither)."""
+
+    resume: datetime | None = None
+    """COM property: ``Task.Resume``, where the rest of the task is
+    scheduled to go on. A task split anywhere but between the two is not
+    shown by them; only ``Task.SplitParts`` would, and nothing reads it."""
+
     deadline: datetime | None = None
     """COM property: ``Task.Deadline``. Soft date target distinct
     from constraint date."""
@@ -210,6 +223,8 @@ class Task(BaseModel):
         "baseline_finish",
         "actual_start",
         "actual_finish",
+        "stop",
+        "resume",
         "deadline",
         "constraint_date",
     )

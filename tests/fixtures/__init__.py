@@ -133,7 +133,8 @@ class FakeTask(_ComObject):
     ``Stop`` and ``Resume`` are the text ``"NA"`` until progress is
     entered: Microsoft's property page says so of ``Resume``, and its field
     page of both. The default is that and nothing cleverer, so a test with
-    progress on a task gives both itself.
+    progress on a task gives both itself. On the workstation a completed
+    task had its finish in both.
     """
 
     Assignments = _CollectionProperty()
@@ -506,9 +507,8 @@ def make_minimal_project(
         remaining_duration=0,
         actual_duration=2400,
         percent_complete=100.0,
-        # An inference: Microsoft's pages do not say what a completed task
-        # gives (docs/STATE/READER-UNIT-DESIGN.md, D1).
         stop=datetime(2025, 1, 8, 17, 0, 0),
+        resume=datetime(2025, 1, 8, 17, 0, 0),
     )
     t2 = FakeTask(
         unique_id=20,

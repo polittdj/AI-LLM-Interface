@@ -72,8 +72,19 @@ NO_STATUS_DATE = (
 NOT_READ = (
     "Not included here, so their absence below says nothing about the file: "
     "notes, custom fields, money, earned value, baselines 1 to 10, early and "
-    "late dates, and calendars. Level-of-effort, rolling-wave and margin "
-    "tasks are not identified."
+    "late dates, calendars, and the parts of a split task. Level-of-effort, "
+    "rolling-wave and margin tasks are not identified."
+)
+
+STOP_AND_RESUME = (
+    "Stop is where the completed part of a task ends and Resume is where the "
+    "rest is scheduled to begin, as Microsoft Project gives them; both are "
+    "blank until progress is entered. Resume is normally the next working "
+    "time after Stop, so a night or a weekend between them is not a split. "
+    "On a completed task both show its finish. On a summary row neither says "
+    "how far it has got: both are an early date from the work under it. "
+    "A split inside the completed part, or inside the rest, does not show in "
+    "these two dates."
 )
 
 _CONSTRAINT_NAMES: dict[ConstraintType, str] = {
@@ -284,6 +295,7 @@ def _summary(view: _View, reader: str) -> str:
         "Dates, slack and the critical flag are Microsoft Project's own "
         "values. This tool did not recalculate the schedule. The counts and "
         "the points to check below were counted by this tool.",
+        STOP_AND_RESUME,
         NOT_READ,
         "",
         NO_STATUS_DATE
@@ -524,6 +536,8 @@ def _task_table(view: _View) -> str:
         ("Baseline duration (days)", baseline_duration),
         ("Actual start", lambda t: _date(t.actual_start)),
         ("Actual finish", lambda t: _date(t.actual_finish)),
+        ("Stop (end of the completed part; not so on a summary row)", lambda t: _date(t.stop)),
+        ("Resume (start of the rest; not so on a summary row)", lambda t: _date(t.resume)),
         ("Constraint (blank = As Soon As Possible)", constraint),
         ("Deadline", lambda t: _date(t.deadline)),
         (

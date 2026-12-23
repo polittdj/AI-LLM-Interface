@@ -53,6 +53,8 @@ def test_values_are_written_the_way_project_shows_them_and_nothing_is_named() ->
         total_slack_minutes=-600,
         is_critical_from_msp=True,
         finish=datetime(2026, 3, 6, 17, tzinfo=UTC),
+        stop=datetime(2026, 3, 3, 17, tzinfo=UTC),
+        resume=datetime(2026, 3, 4, 8, tzinfo=UTC),
     )
     links = [
         Relation(predecessor_unique_id=1, successor_unique_id=2, lag_minutes=-1200),
@@ -73,6 +75,12 @@ def test_values_are_written_the_way_project_shows_them_and_nothing_is_named() ->
     assert shown["Total Slack"] == "-1 days"
     assert shown["Critical"] == "Yes"
     assert shown["Finish"] == "Fri 2026-03-06 17:00"
+    assert list(shown)[3:6] == ["Finish", "Stop", "Resume"]
+    assert shown["Stop"] == "Tue 2026-03-03 17:00"
+    assert shown["Resume"] == "Wed 2026-03-04 08:00"
+    without_progress = [line.split() for line in text.split("UNIQUE ID ")[2].splitlines()]
+    assert ["Stop:", "NA"] in without_progress
+    assert ["Resume:", "NA"] in without_progress
     assert shown["Unique ID Predecessors"] == "1FS-2 days, 3SS"
     assert shown["Deadline"] == "NA"
     assert "Secret" not in text
