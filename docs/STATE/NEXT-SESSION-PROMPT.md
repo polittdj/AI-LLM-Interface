@@ -276,7 +276,11 @@ it answered that it was not given that. The operator: *"This is incorrect. ... T
 the LLM how to accomplish this task in the future or fix the code or whatever you
 have to do to resolve this."* They gave the path that the SSI add-on calculated, as
 the answer to hold it against. **The tool has to calculate it and the model read it.**
-~~To build.~~ **Done 2026-12-23**: `HANDOFF.md §8.1ay`, which says what is not known.
+**Built 2026-12-23**: `HANDOFF.md §8.1ay`, which says what is not known. **Still open: one
+answer from a real model.** The gateway's budget for the operator's key ran out on
+2026-12-23, and they expect a new one at the end of the month. Until then nothing that
+needs the gateway can be tried. What each question costs is in the same place: read it
+before items 4 and 5.
 It also keeps the parsed `Schedule` beside the text, which items 4 and 5 need.
 
 0. ~~Read the task calendars.~~ **Done 2026-12-23, #138**, and run against

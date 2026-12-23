@@ -5769,7 +5769,25 @@ task, which is not followed down to the work under it.
 - It works for a file attached to the conversation. A project workspace keeps text
   only, and the text says that it cannot be done there. An .xml or .xer file is not
   read into a `Schedule` either.
-- No model has seen the new section yet.
+- **No model has answered with the new section yet.** On 2026-12-23 the operator's
+  question went out with it, and the gateway refused with HTTP 429: the budget of their
+  key for the month was used up. They expect a new one at the end of the month. Ask the
+  same question then, first thing: 76 with the task itself, 75 without.
+
+**On the workstation, 2026-12-23, at `0489a06`**: `python -m app.parsers.check` read the
+file in full in 107 s, and the chat read it in two minutes. **Two reads before those
+failed**, in a test copy of the server that a script had started with
+`-WindowStyle Hidden` while a message box of the script stood open: one ran into the
+five minutes, and in the next Project stopped answering part way. Its process was
+still there, and Windows had logged no crash and no hang. Started as the desktop icon
+does it (`-NoNewWindow`), the same commit read the file at the first try. That the way
+of starting was the cause is likely and not shown. Do not start the server hidden, and
+see `designs/SILENCE-LIMIT.md`: nothing told the operator slow from stuck.
+
+**What a question costs.** The whole text of the file goes with every question, so
+every question of a conversation pays for it again, and a second version of the file or
+a second model multiplies it. That is a design question for items 4 and 5 of START
+HERE, and it was not looked at before the budget ran out.
 
 Suite: **`3789 passed`**, `ruff` clean. Fifty-five deliberate breakages: three went
 unnoticed; two got a test, and the third was code that did nothing and is gone.
