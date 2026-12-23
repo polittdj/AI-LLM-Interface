@@ -40,10 +40,11 @@ Errors are all `ParserError` subclasses so callers can catch broadly.
 | `CorruptScheduleError` | MS Project opened the file but extraction failed (P3, P7, model validation failures) |
 | `UnsupportedVersionError` | File vintage pre-dates the supported COM surface |
 | `ProjectBusyError` | Microsoft Project is open, or another read holds it. The text is for the analyst |
+| `ProjectStartError` | Windows could not start Project. Says what became of a process the attempt left. The text is for the analyst |
 | `ProjectTimeoutError` | The deadline passed. The text is for the analyst |
 | `MacroSecurityError` | Project would not turn macros off, so the file was not opened. The text is for the analyst |
 
-All descend from `ParserError`. The last three share `ReadRefusedError`,
+All descend from `ParserError`. `LevelingError` and the last four share `ReadRefusedError`,
 whose text a surface may show as it is. Every other message may carry a
 path or file content; what a surface may show, and what the log gets, is
 `reason_of(exc)`.
@@ -60,6 +61,9 @@ It opens a copy as the reader does, and if that works reads all of it and
 prints the counts and the time. If not, it tries the original file and the
 fewest options, and then lets Project show its own message. The output is
 fixed sentences, numbers and exception class names, so it can be pasted.
+
+`--drill` reads no file. It starts a hidden Project of the tool's own, acts
+as if the start had failed, and shows what the clean-up does.
 
 ## Design Contract
 

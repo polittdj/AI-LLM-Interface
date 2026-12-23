@@ -8,6 +8,11 @@ With ``--compare`` it then prints ten tasks as the reader read them, to hold
 against Project's own window (:mod:`app.parsers.compare_rows`). That part
 has the file's dates in it and is not for pasting; it says so.
 
+With ``--drill`` it reads nothing. It starts a hidden Project, says that the
+launch failed when it did not, and shows what the clean-up after a failed
+launch then does to a real process: the one thing no test can show, and no
+real failure can be asked for.
+
 It exists because the only machine with Microsoft Project is not the one
 this tool is written on. It opens a copy as the reader does. If that works
 it reads the whole file and prints the counts and the time. If it is
@@ -54,11 +59,21 @@ from app.parsers.compare_rows import rows
 from app.parsers.exceptions import (
     MPOpenError,
     ParserError,
+    ProjectStartError,
     ProjectTimeoutError,
     ReadRefusedError,
     reason_of,
 )
-from app.parsers.msproject_session import PARSE_TIMEOUT_SECONDS, run_exclusively
+from app.parsers.msproject_session import (
+    EXIT_WAIT_SECONDS,
+    PARSE_TIMEOUT_SECONDS,
+    end_project_process,
+    run_exclusively,
+    running_project_pids,
+    shows_a_window,
+    started_by_automation,
+    wait_until_gone,
+)
 
 # openPool stays: without it Project may ask about a resource pool on a
 # window nobody can see.
@@ -211,6 +226,108 @@ def _remove(copy: Path) -> None:
     )
 
 
+class _PretendFailure(Exception):
+    """What the drill raises in place of Windows, after a launch that worked."""
+
+
+def _drill() -> bool:
+    """The clean-up after a failed launch, on a real hidden Project of our own.
+
+    Everything but the failure is what a read runs: the same session, the
+    same questions to Windows, the same ending by process id.
+    """
+    print(
+        "Drill: this starts a hidden Microsoft Project of this tool's own, opens no "
+        "file and changes no setting. Then it acts as if the start had failed.",
+        flush=True,
+    )
+    held: list[Any] = []
+    really_started = False
+    ended: list[int] = []
+    asked_to_quit = False
+    counts: list[int] = []
+    answers: dict[str, bool] = {}
+
+    def dispatch(prog_id: str) -> Any:
+        # Held, or a Project nobody refers to may leave before it is looked at.
+        nonlocal really_started
+        held.append(com_parser._default_dispatch(prog_id))
+        really_started = True
+        raise _PretendFailure
+
+    def let_go() -> None:
+        # What the clean-up left alone is still this drill's to close, if
+        # Project itself says that no person is using it.
+        nonlocal asked_to_quit
+        if held and not ended and safe_get(held[0], "UserControl") in (False, 0):
+            asked_to_quit = True
+            with suppress(Exception):
+                held[0].Quit(0)  # pjDoNotSave
+        # Before COM is taken down: a release after that is an error.
+        held.clear()
+        com_parser._default_co_uninitialize()
+
+    def list_pids() -> frozenset[int]:
+        found = running_project_pids()
+        counts.append(len(found))
+        return found
+
+    # The first answer is printed. What is returned is always the answer for
+    # the process that was asked about.
+    def by_automation(pid: int) -> bool:
+        answer = started_by_automation(pid)
+        answers.setdefault("started for a program", answer)
+        return answer
+
+    def in_view(pid: int) -> bool:
+        answer = shows_a_window(pid)
+        answers.setdefault("showing a window", answer)
+        return answer
+
+    def end_process(pid: int) -> None:
+        ended.append(pid)
+        end_project_process(pid)
+
+    def work(owned: Callable[[str], Any]) -> None:
+        with MPProjectParser(
+            dispatch=owned, sweep=lambda: None, co_uninitialize=let_go
+        ) as parser:
+            parser.start()
+
+    said = ""
+    try:
+        run_exclusively(
+            work,
+            dispatch,
+            list_pids=list_pids,
+            end_process=end_process,
+            in_view=in_view,
+            by_automation=by_automation,
+        )
+    except ProjectStartError as exc:
+        said = str(exc)
+    if not said:
+        print("DRILL NOT RUN: the start was not taken for a failed one.")
+        return False
+    print(f"  Project processes before: {counts[0]}")
+    print(f"  Project processes after the start: {counts[1] if len(counts) > 1 else 'unknown'}")
+    for question in ("started for a program", "showing a window"):
+        answer = {True: "yes", False: "no", None: "not asked"}[answers.get(question)]
+        print(f"  {question}: {answer}")
+    if asked_to_quit:
+        print("  left alone by the clean-up, so this drill asked it to quit")
+        wait_until_gone(set(running_project_pids()), EXIT_WAIT_SECONDS, running_project_pids)
+    now = len(running_project_pids())
+    print(f"  Project processes now: {now}")
+    print(f"  An analyst would have read: {said}")
+    if not really_started:
+        print("THE START REALLY FAILED. This was no drill. Paste all of this.")
+        return False
+    good = counts[:2] == [0, 1] and now == 0 and "This tool ended the hidden" in said
+    print("DRILL DONE: as expected." if good else "DRILL NOT AS EXPECTED. Paste all of this.")
+    return good
+
+
 def _versions() -> str:
     def ask(what: Callable[[], str]) -> str:
         try:
@@ -236,10 +353,14 @@ def main(argv: list[str] | None = None) -> int:
     """0 when the file was read, 1 when it was not."""
     given = list(sys.argv[1:] if argv is None else argv)
     compare = "--compare" in given
-    given = [argument for argument in given if argument != "--compare"]
+    drill = "--drill" in given
+    given = [argument for argument in given if argument not in ("--compare", "--drill")]
     # The same kind of name in the same folder the reader is given.
     copy = Path(Config.UPLOAD_ROOT) / uuid.uuid4().hex / f"{uuid.uuid4().hex}.mpp"
     try:
+        if drill:
+            print(_versions())
+            return 0 if _drill() else 1
         # Not echoed: the path would be the first line of what gets pasted.
         typed = given[0] if given else getpass.getpass(
             "Drag the .mpp file onto this window, then press Enter. "

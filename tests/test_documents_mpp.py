@@ -28,7 +28,7 @@ from app.documents import (
 )
 from app.documents.registry import DocumentRegistry
 from app.knowledge.corpus import chunk_plain_text
-from app.parsers import com_parser
+from app.parsers import com_parser, msproject_session
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
@@ -41,7 +41,7 @@ from app.parsers.exceptions import (
 from app.parsers.msproject_session import run_exclusively
 from app.projects.store import ProjectStore
 from app.routes import chat as chat_routes
-from tests.fixtures import FakeMSProjectApp, FakeProject, FakeTask
+from tests.fixtures import FakeComError, FakeMSProjectApp, FakeProject, FakeTask
 from tests.fixtures.schedules import small_fs_chain
 
 OLE = bytes.fromhex("D0CF11E0A1B11AE1") + b"\x00" * 64
@@ -345,6 +345,45 @@ def test_what_the_analyst_must_do_reaches_the_analyst(
 ) -> None:
     with pytest.raises(ExtractorUnavailableError, match="Close it first"):
         _failing(kind("Close it first.")).extract(_write(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("number", "says", "does_not_say"),
+    [
+        (-2146959355, "Windows could not start Microsoft Project", "is installed"),
+        (-2147221005, "where Microsoft Project is installed", "Open Microsoft Project yourself"),
+        (-2147221164, "where Microsoft Project is installed", "Open Microsoft Project yourself"),
+    ],
+    ids=["0x80080005", "0x800401F3", "0x80040154"],
+)
+def test_would_not_start_and_not_installed_are_told_apart(
+    client: FlaskClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    number: int,
+    says: str,
+    does_not_say: str,
+) -> None:
+    def fails(_prog_id: str):
+        raise FakeComError(number, "text that may name a file")
+
+    monkeypatch.setattr(com_parser, "_default_dispatch", fails)
+    monkeypatch.setattr(msproject_session, "_silent_until", 0.0)
+    cid = client.post("/chat/conversations", json={}).get_json()["conversation_id"]
+    with caplog.at_level("WARNING", logger="app.parsers.com_parser"):
+        response = client.post(
+            f"/chat/conversations/{cid}/attachments",
+            data={"file": (io.BytesIO(OLE), "Rev B.mpp")},
+            content_type="multipart/form-data",
+        )
+    monkeypatch.setattr(msproject_session, "_silent_until", 0.0)
+    message = response.get_json()["message"]
+    assert response.status_code == 422
+    assert message.startswith("Rev B.mpp was not read.")
+    assert says in message and does_not_say not in message
+    code = f"0x{number & 0xFFFFFFFF:08X}"
+    assert code in message
+    assert code in caplog.text, "the launcher's window is where the number is looked for"
 
 
 def test_a_machine_without_microsoft_project_says_so(

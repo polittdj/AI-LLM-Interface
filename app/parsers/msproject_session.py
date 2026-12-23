@@ -14,6 +14,11 @@ visible. Every read therefore has a deadline. When it passes, the
 instance this read started is ended by process id, unless it is showing a
 window: then somebody can see it, and may be working in it.
 
+**A launch can fail and leave a hidden Project behind**, which then has
+every later read refused as "Project is open". It is ended only when no
+Project was running before, exactly one is now, Windows says a program
+started it, and it shows no window.
+
 **Only one read may run.** The dashboard and the document path both come
 through :func:`run_exclusively`, so an attachment cannot start while a
 dashboard parse holds Project.
@@ -29,6 +34,7 @@ a caller may show them to the analyst as they are.
 
 from __future__ import annotations
 
+import copy
 import csv
 import ctypes
 import subprocess
@@ -38,8 +44,14 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Any, TypeVar
 
-from app.parsers._com_helpers import safe_get
-from app.parsers.exceptions import ProjectBusyError, ProjectTimeoutError
+from app.parsers._com_helpers import failure_code, safe_get
+from app.parsers.exceptions import (
+    ParserError,
+    ProjectBusyError,
+    ProjectStartError,
+    ProjectTimeoutError,
+    ReadRefusedError,
+)
 
 PROJECT_IMAGE_NAME = "WINPROJ.EXE"
 
@@ -69,10 +81,17 @@ started it refuses every call.
 _POLL_SECONDS = 0.25
 
 # The files of one drop are read back to back, some of them twice. After one
-# minute without an answer the rest are refused at once, for a time too short
-# to meet somebody who has gone and dealt with Project as the message asks.
+# minute without an answer, or a launch that failed, the rest are refused at
+# once in the same words, for a time too short to meet somebody who has gone
+# and dealt with Project as the message asks.
 _SILENT_SECONDS = 10.0
 _silent_until = 0.0
+_silent_because: ReadRefusedError | None = None
+
+# CO_E_CLASSSTRING and REGDB_E_CLASSNOTREG, as Python has them: the name, or
+# the class, is not registered. Project is not installed, nothing was
+# started, and the advice to open it would be wrong.
+_NOT_REGISTERED = frozenset({0x800401F3 - 2**32, 0x80040154 - 2**32})
 _LOCK = threading.Lock()
 
 # A read that outlived its deadline and has not come back. COM calls
@@ -107,6 +126,37 @@ _NO_ANSWER = (
     "This tool started Microsoft Project and got no answer from it, so the "
     "file was not read. Open Microsoft Project yourself, deal with anything "
     "it asks, close it, and add the file again."
+)
+_NOT_STARTED = (
+    "Windows could not start Microsoft Project for this tool ({code}, after "
+    "{seconds:.0f} s), so the file was not read. {left}Open Microsoft Project "
+    "yourself, deal with anything it shows, close it, and add the file again."
+)
+_LEFT_NOTHING = ""
+_LEFT_AND_ENDED = (
+    "This tool ended the hidden Microsoft Project the attempt had left "
+    "running. "
+)
+_LEFT_ALONE = (
+    "The attempt left a Microsoft Project running that this tool did not "
+    "end, because it is showing a window or Windows could not say that a "
+    "program started it. Save any work you have open in Project and close "
+    "it; if no Project window is visible, end WINPROJ.EXE in Task Manager. "
+)
+_LEFT_SEVERAL = (
+    "More than one Microsoft Project is running now, and this tool cannot "
+    "tell which one the attempt left, so it ended none. Save any work you "
+    "have open in Project and close it; if no Project window is visible, end "
+    "WINPROJ.EXE in Task Manager. "
+)
+_LEFT_AND_STAYED = (
+    "The attempt left a hidden Microsoft Project running that this tool "
+    "could not end. End WINPROJ.EXE in Task Manager. "
+)
+_LEFT_UNKNOWN = (
+    "This tool could not check whether the attempt left a Microsoft Project "
+    "running. If the next file is refused because Project is open, end "
+    "WINPROJ.EXE in Task Manager. "
 )
 _STRANDED = (
     "An earlier schedule is still stuck in Microsoft Project. If Project is "
@@ -214,7 +264,10 @@ def shows_a_window(pid: int) -> bool:
                 found.append(window)
             return 1
 
-        user32.EnumWindows(visit, None)
+        # Zero is a list that was not read to its end, and an error inside
+        # ``visit`` ends it early too.
+        if not user32.EnumWindows(visit, None):
+            return True
         return bool(found)
     except Exception:  # noqa: BLE001 — unsure is a yes here
         return True
@@ -266,8 +319,8 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
         if _stranded is not None and _stranded.is_alive():
             raise ProjectBusyError(_STRANDED)
         _stranded = None
-        if time.monotonic() < _silent_until:
-            raise ProjectBusyError(_NO_ANSWER)
+        if _silent_because is not None and time.monotonic() < _silent_until:
+            raise copy.copy(_silent_because)  # its text and its reason, not its traceback
         if list_pids():
             raise ProjectBusyError(_ALREADY_OPEN)
 
@@ -290,15 +343,67 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
             # analyst may have started it a moment before this read did.
             end_unseen(pid for pid in only_process() if by_automation(pid))
 
+        def refuse_the_next_ones(because: ReadRefusedError) -> None:
+            """For a few seconds, unless this read is itself over already."""
+            global _silent_until, _silent_because
+            if not given_up.is_set():
+                _silent_until = time.monotonic() + _SILENT_SECONDS
+                _silent_because = because
+
+        def after_a_failed_launch() -> str:
+            """End what it left, if that is certainly ours. Say what was done.
+
+            None was running when this read looked, before it asked for
+            one. So whatever runs now came since, and the rest of the rule
+            is that there is one, that Windows says a program started it,
+            and that nobody can see it. Raises nothing: the launch error is
+            what the caller has to hear.
+            """
+            try:
+                left = list_pids()
+            except ProjectBusyError:
+                return _LEFT_UNKNOWN
+            if not left:
+                return _LEFT_NOTHING
+            if len(left) > 1:
+                return _LEFT_SEVERAL
+            (pid,) = left
+            if not by_automation(pid) or in_view(pid):
+                return _LEFT_ALONE
+            if given_up.is_set():
+                return _LEFT_UNKNOWN
+            end_process(pid)
+            went = wait_until_gone({pid}, exit_wait, list_pids)
+            if went is None:
+                return _LEFT_UNKNOWN
+            return _LEFT_AND_ENDED if went else _LEFT_AND_STAYED
+
         def owned_dispatch(prog_id: str) -> Any:
             asked.set()
-            app = dispatch(prog_id)
+            began = time.monotonic()
+            try:
+                app = dispatch(prog_id)
+            except ParserError:
+                raise
+            except Exception as exc:
+                took = time.monotonic() - began
+                # Once nobody is waiting, another read may have begun, and
+                # what runs now may be its own or the analyst's.
+                if given_up.is_set() or getattr(exc, "hresult", None) in _NOT_REGISTERED:
+                    raise
+                said = _NOT_STARTED.format(
+                    code=failure_code(exc), seconds=took, left=after_a_failed_launch()
+                )
+                not_started = ProjectStartError(said, reason=failure_code(exc))
+                refuse_the_next_ones(not_started)
+                raise not_started from exc
             ours = _run_by_us(app, given_up)
             if ours is None:
-                global _silent_until
-                _silent_until = time.monotonic() + _SILENT_SECONDS
-                end_unanswering()
-                raise ProjectBusyError(_NO_ANSWER)
+                refusal = ProjectBusyError(_NO_ANSWER)
+                if not given_up.is_set():
+                    end_unanswering()
+                    refuse_the_next_ones(refusal)
+                raise refusal
             if not ours:
                 # Opened by the analyst between the check and here.
                 raise ProjectBusyError(_ALREADY_OPEN)
@@ -339,6 +444,9 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
                 if worker.is_alive():
                     _stranded = worker
         if given_up.is_set():
+            # A launch that failed while time ran out has the better reason.
+            if outcome and isinstance(outcome[0][1], ProjectStartError):
+                raise outcome[0][1]
             raise ProjectTimeoutError(_TIMED_OUT)
 
         _wait_for_exit(started, exit_wait, list_pids)
@@ -350,6 +458,22 @@ def run_exclusively(  # noqa: UP047 — the launcher accepts Python 3.11
         _LOCK.release()
 
 
+def wait_until_gone(
+    pids: set[int], limit: float, list_pids: Callable[[], frozenset[int]]
+) -> bool | None:
+    """Have ``pids`` gone within ``limit`` seconds? None when nobody can look."""
+    deadline = time.monotonic() + limit
+    while True:
+        try:
+            if not pids & list_pids():
+                return True
+        except ProjectBusyError:
+            return None
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(_POLL_SECONDS)
+
+
 def _wait_for_exit(
     pids: set[int], limit: float, list_pids: Callable[[], frozenset[int]]
 ) -> None:
@@ -359,14 +483,8 @@ def _wait_for_exit(
     opened a file into it, and their work is worth more than the next
     read. That read is refused with an explanation instead.
     """
-    deadline = time.monotonic() + limit
-    while pids and time.monotonic() < deadline:
-        try:
-            if not pids & list_pids():
-                return
-        except ProjectBusyError:
-            return
-        time.sleep(_POLL_SECONDS)
+    if pids:
+        wait_until_gone(pids, limit, list_pids)
 
 
 __all__ = [
@@ -379,4 +497,5 @@ __all__ = [
     "running_project_pids",
     "shows_a_window",
     "started_by_automation",
+    "wait_until_gone",
 ]
