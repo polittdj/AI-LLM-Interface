@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 from collections.abc import Iterator
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,11 +41,13 @@ from app.chat.conversation import (
     Attachment,
     Conversation,
     ConversationStore,
+    Ending,
     Message,
     Role,
     default_store,
     digest_bytes,
 )
+from app.chat.listening import listen
 from app.documents.base import (
     DocumentError,
     ExtractedDocument,
@@ -164,6 +168,20 @@ def _effective_classification(conversation: Conversation) -> str:
     )
 
 
+def _message_payload(message: Message) -> dict[str, object]:
+    """One turn as the page gets it, when it ends and when it is read back."""
+    return {
+        "role": str(message.role),
+        "content": message.content,
+        "timestamp": message.timestamp,
+        "attachment_ids": list(message.attachment_ids),
+        "question_id": message.question_id,
+        "answered_by": message.answered_by,
+        "seconds": message.seconds,
+        "note": message.note,
+    }
+
+
 def _not_found() -> tuple[Response, int]:
     """Uniform 404 for absent *and* other-session conversations.
 
@@ -209,15 +227,7 @@ def read_conversation(conversation_id: str) -> tuple[Response, int]:
         jsonify(
             {
                 **conversation.summary(),
-                "messages": [
-                    {
-                        "role": str(m.role),
-                        "content": m.content,
-                        "timestamp": m.timestamp,
-                        "attachment_ids": list(m.attachment_ids),
-                    }
-                    for m in conversation.messages
-                ],
+                "messages": [_message_payload(m) for m in conversation.messages],
                 # Before the attachments: a file that arrives in between is
                 # then in both lists. The other way round it is in neither,
                 # and the page takes it for one that did not arrive.
@@ -410,6 +420,10 @@ def remove_attachment(conversation_id: str, attachment_id: str) -> tuple[Respons
     if not conversation.detach(attachment_id):
         return jsonify({"error": "not_found", "message": "No such attachment."}), 404
     return jsonify({"deleted": attachment_id}), 200
+
+
+_SILENCE = ": \n\n"
+"""A frame that says nothing. A page skips it."""
 
 
 def _sse(event: str, payload: dict[str, object]) -> str:
@@ -654,8 +668,9 @@ def _export_payload(conversation: Conversation, backend: str) -> ConversationExp
         turns=tuple(
             ExportTurn(
                 role=str(message.role),
-                content=message.content,
+                content=message.with_note,
                 timestamp=message.timestamp,
+                answered_by=message.answered_by,
             )
             for message in conversation.messages
         ),
@@ -727,7 +742,13 @@ def export_conversation(conversation_id: str, fmt: str):
 
     gateway_id = session.get(GATEWAY_ID_KEY)
     model = session.get(GATEWAY_MODEL_KEY)
-    backend = f"{gateway_id} / {model}" if gateway_id and model else "local backend"
+    selected = f"{gateway_id} / {model}" if gateway_id and model else "local backend"
+    # Whoever did answer, and not whoever is selected now: the model can have
+    # been changed since.
+    answered = dict.fromkeys(
+        m.answered_by for m in conversation.messages if m.answered_by
+    )
+    backend = ", ".join(answered) or selected
 
     try:
         payload, media_type = render_export(
@@ -775,6 +796,37 @@ def _backend_label(client: object) -> str:
     return name
 
 
+CUT_SHORT = frozenset({"length", "max_tokens"})
+"""The words a backend uses for an answer that reached its length limit."""
+
+WHOLE = frozenset({None, "stop", "stop_sequence", "end_turn", "eos", "eos_token"})
+"""Those for one that the model ended itself. Any other word means that
+something else ended it, such as a filter."""
+
+
+@chat_bp.post("/chat/conversations/<conversation_id>/stop")
+def stop_answer(conversation_id: str) -> tuple[Response, int]:
+    """End one answer. What has arrived of it is kept.
+
+    Said to the server, and not by hanging up. A question sent right after
+    would otherwise overtake the answer it follows, which is stored only once
+    the server has noticed. This way that answer's stream ends as every other
+    does, with ``done``, after it has been stored.
+    """
+    conversation = _conversation_or_404(conversation_id)
+    if conversation is None:
+        return _not_found()
+    body = request.get_json(silent=True)
+    question_id = body.get("question_id") if isinstance(body, dict) else None
+    if not isinstance(question_id, str) or not question_id:
+        return (
+            jsonify({"error": "bad_request", "message": "question_id is required."}),
+            400,
+        )
+    conversation.stopped.add(question_id)
+    return jsonify({"stopping": question_id}), 202
+
+
 @chat_bp.post("/chat/conversations/<conversation_id>/messages")
 def send_message(conversation_id: str):
     """Append a user turn and stream the assistant's reply as SSE.
@@ -803,6 +855,21 @@ def send_message(conversation_id: str):
             400,
         )
 
+    # The one the page shows beside the box. What it saved in the session can
+    # still be on its way when the question is sent.
+    model = body.get("model") or session.get(GATEWAY_MODEL_KEY)
+    question_id = body.get("question_id") or uuid.uuid4().hex
+    if not isinstance(model, str | None) or not isinstance(question_id, str):
+        return (
+            jsonify(
+                {
+                    "error": "invalid_body",
+                    "message": "model and question_id must be strings.",
+                }
+            ),
+            400,
+        )
+
     # Before the gate, so that a question about to be sent again leaves
     # nothing behind: no turn, no client, no line in the audit trail.
     too_early = _refuse_while_reading(conversation)
@@ -826,7 +893,7 @@ def send_message(conversation_id: str):
             gateway_id=gateway_id,
             operator_attested=attested,
             api_key=api_key,
-            model=session.get(GATEWAY_MODEL_KEY),
+            model=model,
             # The audit trail is not optional on this path. Since the
             # 2026-09-22 ruling downgraded the registry's ATO fields
             # from a halt to an advisory, this log is the control that
@@ -862,8 +929,10 @@ def send_message(conversation_id: str):
             role=Role.USER,
             content=content.strip(),
             attachment_ids=tuple(conversation.attachments),
+            question_id=question_id,
         )
     )
+    asked_at = time.monotonic()
     going_out = False
     try:
         wire = conversation.build_wire_messages(
@@ -882,6 +951,9 @@ def send_message(conversation_id: str):
         collected: list[str] = []
         reasoning_chars = 0
         failed = False
+        # Until it is known better: whatever ends this without a word, the
+        # answer is not whole.
+        ending = Ending.CUT_OFF
         try:
             # Unconditional. This used to probe hasattr(client, "chat")
             # and fall back to generate(user_message.content), which
@@ -891,24 +963,47 @@ def send_message(conversation_id: str):
             # actually uses. chat() is now part of AIClient with a
             # flattening default, so there is nothing to probe.
             #
-            # chat_events, not chat: a reasoning model deliberates for
-            # minutes before its first answer token, and a surface that
-            # cannot see those frames renders "thinking hard" and
-            # "dead" identically. Reasoning is shown, never collected —
+            # chat_events (inside listen), not chat: a reasoning model
+            # deliberates for minutes before its first answer token, and a
+            # surface that cannot see those frames renders "thinking hard"
+            # and "dead" identically. Reasoning is shown, never collected —
             # it is not the answer and must not enter the transcript.
-            for kind, text in client.chat_events(wire):
-                if kind == "content":
-                    collected.append(text)
-                    yield _sse("delta", {"content": text})
-                else:
-                    reasoning_chars += len(text)
-                    yield _sse("thinking", {"characters": reasoning_chars})
+            #
+            # An empty frame in every silence. Writing it is the only way to
+            # learn that the page is gone, and the first one tells the page
+            # that its question has arrived.
+            yield _SILENCE
+            if question_id in conversation.stopped:
+                ending = Ending.STOPPED
+            else:
+                with closing(listen(client, wire)) as events:
+                    for event in events:
+                        if question_id in conversation.stopped:
+                            ending = Ending.STOPPED
+                            break
+                        if event is None:
+                            yield _SILENCE
+                            continue
+                        kind, text = event
+                        if kind == "content":
+                            collected.append(text)
+                            yield _sse("delta", {"content": text})
+                        else:
+                            reasoning_chars += len(text)
+                            yield _sse("thinking", {"characters": reasoning_chars})
+                    else:
+                        if client.finish_reason in CUT_SHORT:
+                            ending = Ending.TOO_LONG
+                        elif client.finish_reason not in WHOLE:
+                            ending = Ending.ENDED_EARLY
+                        else:
+                            ending = Ending.COMPLETE if collected else Ending.FAILED
         except RuntimeError as exc:
             # Surfaced inside the stream because headers are already
             # sent. The partial reply is still recorded below: a
             # transcript that silently drops a failed turn hides what
             # was asked.
-            failed = True
+            ending, failed = Ending.FAILED, True
             yield _sse("error", {"message": str(exc)})
         except Exception as exc:  # noqa: BLE001
             # **Everything else, and the class name only.** Until
@@ -922,7 +1017,7 @@ def send_message(conversation_id: str):
             # client is a message that client wrote for an operator to
             # read; an arbitrary exception is not, and per §2d its text
             # may carry a fragment of the material being analysed.
-            failed = True
+            ending, failed = Ending.FAILED, True
             yield _sse(
                 "error",
                 {
@@ -936,18 +1031,28 @@ def send_message(conversation_id: str):
                 },
             )
         finally:
-            # Persisting the partial reply belongs here so it happens
-            # even when the browser disconnects mid-stream. Yielding
-            # here would not: during GeneratorExit a yield from a
-            # finally block raises "generator ignored GeneratorExit",
-            # so the terminal frame is emitted after the try instead,
-            # on the paths that can still write to the socket.
-            if collected:
-                conversation.append(
-                    Message(role=Role.ASSISTANT, content="".join(collected))
+            # Recording the answer belongs here so it happens even when the
+            # browser disconnects mid-stream. Yielding here would not work:
+            # during GeneratorExit a yield from a finally block raises
+            # "generator ignored GeneratorExit", so the terminal frame is
+            # emitted after the try instead, on the paths that can still
+            # write to the socket.
+            #
+            # With nothing collected as well. The question is in the
+            # conversation, and would stand there without a word about it.
+            conversation.stopped.discard(question_id)
+            answer = conversation.append(
+                Message(
+                    role=Role.ASSISTANT,
+                    content="".join(collected),
+                    question_id=question_id,
+                    answered_by=_backend_label(client),
+                    seconds=round(time.monotonic() - asked_at, 1),
+                    ending=ending,
                 )
+            )
 
-        if not collected and not failed:
+        if not collected and ending is not Ending.STOPPED and not failed:
             # **A completed stream that produced no answer.** Measured
             # 2026-09-22: a gateway answering 200 with frames this tool
             # cannot read emits `done` alone, and the browser renders an
@@ -980,6 +1085,7 @@ def send_message(conversation_id: str):
                 "conversation_id": conversation.conversation_id,
                 "title": conversation.title,
                 "message_count": len(conversation.messages),
+                "answer": _message_payload(answer),
             },
         )
 

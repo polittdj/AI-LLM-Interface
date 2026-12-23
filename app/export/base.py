@@ -33,7 +33,7 @@ committed.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 
@@ -73,6 +73,14 @@ class ExportTurn:
     role: str
     content: str
     timestamp: str
+    answered_by: str = ""
+    """The backend and model of this one answer: a conversation can have
+    been answered by several."""
+
+    def speaker(self, labels: Mapping[str, str]) -> str:
+        """The name over this turn, the same in every format."""
+        name = labels.get(self.role, self.role.capitalize())
+        return f"{name} ({self.answered_by})" if self.answered_by else name
 
 
 @dataclass(frozen=True, slots=True)

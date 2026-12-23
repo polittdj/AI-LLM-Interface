@@ -584,7 +584,9 @@ def test_attachments_reach_the_model_as_cited_context(client: FlaskClient, monke
             yield "ok"
 
     monkeypatch.setattr("app.routes.chat.select_client", lambda *a, **k: _Fake())
-    client.post(f"/chat/conversations/{cid}/messages", json={"content": "summarize"})
+    client.post(
+        f"/chat/conversations/{cid}/messages", json={"content": "summarize"}
+    ).get_data()
 
     wire = captured["messages"]
     combined = "\n".join(m["content"] for m in wire)

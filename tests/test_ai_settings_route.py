@@ -538,3 +538,54 @@ def test_a_connectivity_test_refusal_records_the_real_attestation(
         "the refusal recorded an un-attested operator while attestation was "
         "in force — the audit trail lying about its own control"
     )
+
+
+# ---------------------------------------------------------------------------
+# the list of models
+# ---------------------------------------------------------------------------
+
+
+def _lists(monkeypatch: pytest.MonkeyPatch, *models: str) -> None:
+    monkeypatch.setattr(
+        "app.ai.gateway_client.GatewayClient.list_models", lambda self: models
+    )
+
+
+def test_the_list_is_kept_for_the_picker_without_what_is_not_for_chat(
+    client: FlaskClient, monkeypatch
+):
+    everything = ("fam-2", "fam-1", "fam-1-flash-image", "text-embedding-9")
+    _lists(monkeypatch, *everything)
+    _select(client)
+    client.post("/ai-settings", json={"api_key": SECRET, "operator_attested": True})
+    assert client.get("/ai-settings").get_json()["models"] == []
+
+    tested = client.post("/ai-settings/test").get_json()
+    assert tested["models"] == list(everything)
+    assert tested["chat_models"] == ["fam-2", "fam-1"]
+    assert client.get("/ai-settings").get_json()["models"] == ["fam-2", "fam-1"]
+
+
+@pytest.mark.parametrize("how", ["another key", "forget"])
+def test_the_list_goes_with_the_key_it_was_got_with(
+    client: FlaskClient, monkeypatch, how: str
+):
+    _lists(monkeypatch, "fam-1")
+    _select(client)
+    client.post("/ai-settings", json={"api_key": SECRET, "operator_attested": True})
+    client.post("/ai-settings/test")
+    if how == "forget":
+        client.post("/ai-settings/forget")
+    else:
+        client.post("/ai-settings", json={"api_key": SECRET + "2"})
+    assert client.get("/ai-settings").get_json()["models"] == []
+
+
+def test_another_session_does_not_see_the_list(client: FlaskClient, app, monkeypatch):
+    _lists(monkeypatch, "fam-1")
+    _select(client)
+    client.post("/ai-settings", json={"api_key": SECRET, "operator_attested": True})
+    client.post("/ai-settings/test")
+    with app.test_client() as other:
+        _select(other)
+        assert other.get("/ai-settings").get_json()["models"] == []

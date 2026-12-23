@@ -253,7 +253,9 @@ def test_workspace_text_reaches_the_model_as_cited_context(client, monkeypatch):
     client.put(
         f"/chat/conversations/{cid}/project", json={"project_id": project_id}
     )
-    client.post(f"/chat/conversations/{cid}/messages", json={"content": "float?"})
+    client.post(
+        f"/chat/conversations/{cid}/messages", json={"content": "float?"}
+    ).get_data()
 
     joined = "\n".join(m["content"] for m in captured["wire"])
     assert "float consumed on task 1200" in joined
@@ -281,7 +283,7 @@ def test_pdf_text_reaches_the_model_as_cited_context(client, monkeypatch):
     client.post(
         f"/chat/conversations/{cid}/messages",
         json={"content": "summarise the delay narrative"},
-    )
+    ).get_data()
 
     joined = "\n".join(m["content"] for m in captured["wire"])
     assert "delay narrative for window three" in joined
@@ -318,7 +320,7 @@ def test_a_workspace_that_matched_nothing_says_so(client, monkeypatch):
     client.post(
         f"/chat/conversations/{cid}/messages",
         json={"content": "what is the turbopump bearing clearance?"},
-    )
+    ).get_data()
 
     joined = "\n".join(m["content"] for m in captured["wire"])
     assert "delay narrative for window three" not in joined
@@ -343,7 +345,7 @@ def test_a_workspace_of_excel_and_pdf_delivers_both(client, monkeypatch):
     client.post(
         f"/chat/conversations/{cid}/messages",
         json={"content": "reconcile the baseline finish against the letter"},
-    )
+    ).get_data()
 
     joined = "\n".join(m["content"] for m in captured["wire"])
     assert "baseline finish 2026-03-14" in joined, "the spreadsheet was dropped"
@@ -680,6 +682,7 @@ def test_an_ordinary_prompt_is_not_refused(client, monkeypatch):
     response = client.post(
         f"/chat/conversations/{cid}/messages", json={"content": "what is the float?"}
     )
+    response.get_data()
 
     assert response.status_code == 200
     assert captured["wire"]

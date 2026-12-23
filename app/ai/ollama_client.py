@@ -74,6 +74,8 @@ class OllamaClient(AIClient):
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+        self.finish_reason = None
+        done = False
         try:
             with urllib.request.urlopen(req, timeout=_GENERATE_TIMEOUT_SECONDS) as resp:
                 for raw in resp:
@@ -85,7 +87,14 @@ class OllamaClient(AIClient):
                     if chunk:
                         yield chunk
                     if obj.get("done"):
+                        done = True
+                        self.finish_reason = obj.get("done_reason")
                         break
+            if not done:
+                raise RuntimeError(
+                    "The local model's answer ended before it was complete. What has "
+                    "arrived of it is kept."
+                )
         except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as exc:
             raise RuntimeError(f"Ollama transport error: {type(exc).__name__}") from exc
         except json.JSONDecodeError as exc:

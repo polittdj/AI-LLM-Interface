@@ -178,13 +178,113 @@ button { font: inherit; }
 .empty-state h2 { font-size: 20px; margin: 0 0 10px; }
 .empty-state p { color: var(--ink-soft); margin: 0 0 10px; }
 
-/* Typing caret on the streaming turn. Deliberately CSS-only: a JS
-   spinner would keep a timer alive on a disconnected stream. */
+/* Where the answer goes on. The rest of the sign is over the message box. */
 .turn.streaming .body::after {
   content: "▍"; color: var(--ink-faint);
   animation: blink 1s steps(2, start) infinite;
 }
 @keyframes blink { to { visibility: hidden; } }
+
+/* Three dots, where the answer will be and beside the seconds. */
+.dots { display: inline-flex; gap: 4px; }
+.dots i, .turn.working .body::before {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+  animation: breathe 1.2s ease-in-out infinite;
+}
+.dots i:nth-child(2) { animation-delay: .2s; }
+.dots i:nth-child(3) { animation-delay: .4s; }
+.turn.working .body::before {
+  content: ""; display: block; width: 9px; height: 9px;
+}
+@keyframes breathe { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .dots i, .turn.working .body::before, .turn.streaming .body::after { animation: none; }
+}
+
+/* ── a reply that has been drawn (reply.js) ──────────────────── */
+
+.body.drawn { white-space: normal; }
+.body.drawn p, .body.drawn th, .body.drawn td { white-space: pre-wrap; }
+.body.drawn > :first-child { margin-top: 0; }
+.body.drawn > :last-child { margin-bottom: 0; }
+.body.drawn p { margin: 0 0 12px; }
+.body.drawn h3, .body.drawn h4, .body.drawn h5, .body.drawn h6 {
+  margin: 20px 0 8px; font-size: 16px; line-height: 1.35;
+}
+.body.drawn h3 { font-size: 18px; }
+.body.drawn ul, .body.drawn ol { margin: 0 0 12px; padding-left: 26px; }
+.body.drawn ul.dashed { list-style-type: "-  "; }
+.body.drawn li { margin-bottom: 4px; }
+.body.drawn li p { margin-bottom: 4px; }
+.body.drawn hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+.body.drawn code {
+  font: 13px/1.5 ui-monospace, Consolas, "Cascadia Mono", monospace;
+  background: var(--rail); border-radius: 4px; padding: 1px 5px;
+}
+.body.drawn pre {
+  margin: 0 0 12px; padding: 11px 13px; overflow-x: auto;
+  background: var(--rail); border-radius: 8px;
+}
+.body.drawn pre code { padding: 0; background: none; }
+.body.drawn .language { font-size: 11px; color: var(--ink-faint); margin-bottom: 3px; }
+
+/* A table as wide as its columns need scrolls by itself, and the page does
+   not. */
+.body.drawn .table {
+  overflow-x: auto; margin: 0 0 14px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+}
+.body.drawn table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.body.drawn th, .body.drawn td {
+  padding: 7px 11px; text-align: left; vertical-align: top;
+  border-bottom: 1px solid var(--line); overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
+}
+.body.drawn th { background: var(--rail); font-weight: 600; }
+.body.drawn tbody tr:last-child td { border-bottom: 0; }
+
+.turn .foot {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px;
+}
+.turn .foot .by { font-size: 12px; color: var(--ink-faint); }
+.turn .foot .copy {
+  font-size: 12px; padding: 3px 10px; cursor: pointer; color: var(--ink-soft);
+  background: none; border: 1px solid var(--line); border-radius: 6px;
+}
+.turn .foot .copy:hover { background: var(--rail); }
+.turn .foot .ending {
+  width: 100%; margin: 0; padding: 7px 10px; font-size: 13px; color: #7a5a12;
+  background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px;
+}
+
+/* ── the answer being given, and the messages held for it ────── */
+
+#working, #held { border-top: 1px solid var(--line); background: var(--surface); }
+#working {
+  display: flex; align-items: center; gap: 10px; padding: 8px 24px;
+  font-size: 14px; color: var(--ink-soft);
+}
+#working[hidden], #held[hidden] { display: none; }
+#working-stage { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#working-time { font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+#stop { margin-left: auto; padding: 4px 14px; }
+#stop:disabled { opacity: .5; cursor: default; }
+#latest { margin-left: auto; padding: 4px 12px; }
+#latest[hidden] { display: none; }
+#latest:not([hidden]) + #stop { margin-left: 0; }
+
+#held { padding: 9px 24px; max-height: 26vh; overflow-y: auto; }
+#held-state { margin: 0 0 6px; font-size: 12px; color: var(--ink-faint); }
+#held-list { list-style: none; margin: 0; padding: 0; }
+#held-list li {
+  display: flex; align-items: center; gap: 6px; margin-bottom: 5px;
+  padding: 5px 6px 5px 12px; font-size: 14px;
+  background: var(--user-bubble); border-radius: 8px;
+}
+.held-text {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#held-list button { font-size: 12px; padding: 3px 10px; background: var(--surface); }
 
 /* ── attachments ─────────────────────────────────────────────── */
 
@@ -245,7 +345,12 @@ button { font: inherit; }
   padding: 7px 12px; cursor: pointer; color: var(--ink-soft); font-size: 14px;
 }
 .attach-button:hover { background: var(--rail); }
-.composer-actions #send { margin-left: auto; }
+#model-picker {
+  margin-left: auto; min-width: 0; max-width: 320px; padding: 7px 10px; font: inherit;
+  font-size: 14px; color: var(--ink-soft); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 8px;
+}
+#composer-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── settings drawer ─────────────────────────────────────────── */
 

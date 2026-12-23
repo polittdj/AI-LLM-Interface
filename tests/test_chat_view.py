@@ -23,6 +23,7 @@ WEB = pathlib.Path(__file__).resolve().parent.parent / "app" / "web"
 TEMPLATE = WEB / "templates" / "chat.html"
 CSS = WEB / "static" / "css" / "chat.css"
 JS = WEB / "static" / "js" / "chat.js"
+REPLY_JS = WEB / "static" / "js" / "reply.js"
 
 _ABSOLUTE_URL = re.compile(r"""["'(]\s*(?:https?:)?//[^"')\s]+""", re.IGNORECASE)
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
@@ -83,7 +84,7 @@ def _clean_store():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("asset", [TEMPLATE, CSS, JS])
+@pytest.mark.parametrize("asset", [TEMPLATE, CSS, JS, REPLY_JS])
 def test_no_asset_references_an_external_origin(asset: pathlib.Path):
     """A CDN reference is egress on page load, before any consent."""
     text = _fetchable(asset.read_text(encoding="utf-8"))
@@ -207,9 +208,10 @@ def test_the_accepted_upload_types_match_the_document_registry(client: FlaskClie
 # ---------------------------------------------------------------------------
 
 
-def test_script_never_assigns_innerhtml():
+@pytest.mark.parametrize("script", [JS, REPLY_JS], ids=lambda path: path.name)
+def test_script_never_assigns_innerhtml(script: pathlib.Path):
     """Replies and extracted text are untrusted strings."""
-    js = _code_only(JS.read_text(encoding="utf-8"))
+    js = _code_only(script.read_text(encoding="utf-8"))
     assert "innerHTML" not in js
     assert "outerHTML" not in js
     assert "insertAdjacentHTML" not in js
@@ -217,8 +219,9 @@ def test_script_never_assigns_innerhtml():
     assert "textContent" in js
 
 
-def test_script_never_evaluates_a_string():
-    js = _code_only(JS.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("script", [JS, REPLY_JS], ids=lambda path: path.name)
+def test_script_never_evaluates_a_string(script: pathlib.Path):
+    js = _code_only(script.read_text(encoding="utf-8"))
     assert "eval(" not in js
     assert "new Function(" not in js
 
@@ -237,3 +240,4 @@ def test_script_only_sends_a_key_when_one_was_typed():
 def test_static_assets_are_served(client: FlaskClient):
     assert client.get("/static/css/chat.css").status_code == 200
     assert client.get("/static/js/chat.js").status_code == 200
+    assert client.get("/static/js/reply.js").status_code == 200

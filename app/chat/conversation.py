@@ -116,6 +116,27 @@ class Role(StrEnum):
     SYSTEM = "system"
 
 
+class Ending(StrEnum):
+    """How an answer ended. Anything but ``COMPLETE`` is said wherever the
+    answer is shown: an answer that was cut off reads like a whole one."""
+
+    COMPLETE = "complete"
+    STOPPED = "stopped"
+    CUT_OFF = "cut_off"
+    FAILED = "failed"
+    TOO_LONG = "too_long"
+    ENDED_EARLY = "ended_early"
+
+
+_WHY_NOT_COMPLETE = {
+    Ending.STOPPED: "it was stopped before the end.",
+    Ending.CUT_OFF: "the page was closed, or lost its connection.",
+    Ending.FAILED: "an error ended it.",
+    Ending.TOO_LONG: "it was cut off at the length limit for one answer.",
+    Ending.ENDED_EARLY: "the gateway ended it before the model had finished.",
+}
+
+
 _TOUCH_SEQUENCE = itertools.count(1)
 """Monotonic counter used to order conversations.
 
@@ -146,10 +167,34 @@ class Message:
     content: str
     timestamp: str = field(default_factory=_now)
     attachment_ids: tuple[str, ...] = ()
+    question_id: str = ""
+    """The page's own name for a question, on its answer as well. Its words do not identify it: the
+    same ones can be asked twice."""
+    answered_by: str = ""
+    """The backend and model of an answer. Per answer, because the model can
+    be changed between two of them."""
+    seconds: float | None = None
+    """How long the answer took."""
+    ending: Ending = Ending.COMPLETE
+
+    @property
+    def note(self) -> str:
+        """What is missing from this answer, or ``""``."""
+        if self.ending is Ending.COMPLETE:
+            return ""
+        what = "Not complete" if self.content.strip() else "No answer"
+        return f"{what}: {_WHY_NOT_COMPLETE[self.ending]}"
+
+    @property
+    def with_note(self) -> str:
+        """The content, and what is missing from it."""
+        if not self.note:
+            return self.content
+        return f"{self.content}\n\n[{self.note}]".strip()
 
     def to_wire(self) -> dict[str, str]:
         """Render for the gateway's chat-completions payload."""
-        return {"role": str(self.role), "content": self.content}
+        return {"role": str(self.role), "content": self.with_note}
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +274,10 @@ class Conversation:
     :meth:`reading_file`. Whatever else needs to know what is being read
     should look here, so that there is one answer to it.
     """
+    stopped: set[str] = field(default_factory=set)
+    """The questions whose answers the analyst has stopped, by
+    ``question_id``. An id can be here before its question is: the two
+    requests come in on two connections."""
     created_at: str = field(default_factory=_now)
     updated_at: str = field(default_factory=_now)
     touch_seq: int = field(default_factory=_next_touch)
@@ -620,6 +669,7 @@ __all__ = [
     "Attachment",
     "Conversation",
     "ConversationStore",
+    "Ending",
     "Message",
     "Role",
     "default_store",

@@ -191,7 +191,9 @@ def test_the_route_sends_the_workspace_to_a_generate_only_backend(
         == 200
     )
 
-    client.post(f"/chat/conversations/{cid}/messages", json={"content": "float?"})
+    client.post(
+        f"/chat/conversations/{cid}/messages", json={"content": "float?"}
+    ).get_data()
 
     assert len(seen) == 1, "the backend was not reached exactly once"
     prompt = seen[0]

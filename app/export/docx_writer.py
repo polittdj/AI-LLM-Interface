@@ -90,7 +90,7 @@ class DocxExporter(ConversationExporter):
         for turn in visible_turns(export.turns):
             heading = document.add_paragraph()
             speaker = heading.add_run(
-                f"{_ROLE_LABELS.get(turn.role, turn.role.capitalize())}"
+                f"{turn.speaker(_ROLE_LABELS)}"
             )
             speaker.bold = True
             stamp = heading.add_run(f"   {turn.timestamp}")

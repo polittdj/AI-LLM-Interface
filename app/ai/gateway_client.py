@@ -27,11 +27,13 @@ gaps exactly where somebody was in a hurry.
 
 from __future__ import annotations
 
+import http.client
 import json
+import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 from app.ai.base import AIClient
 from app.ai.egress_log import EgressContext, EgressRecord, Operation, Outcome
@@ -60,18 +62,22 @@ class _ByteCounter:
     Wraps the HTTP response so the audit trail can report how much came
     back without the decoded text ever being retained. The counter holds
     a running integer and nothing else — there is no buffer here that
-    could end up carrying response content.
+    could end up carrying response content. ``ended`` says whether the
+    stream announced its own end.
     """
 
-    __slots__ = ("_source", "total")
+    __slots__ = ("_source", "ended", "total")
 
     def __init__(self, source: Iterator[bytes]) -> None:
         self._source = source
         self.total = 0
+        self.ended = False
 
     def __iter__(self) -> Iterator[bytes]:
         for chunk in self._source:
             self.total += len(chunk)
+            if chunk.strip().endswith(_SSE_TERMINATOR.encode()):
+                self.ended = True
             yield chunk
 
 
@@ -99,6 +105,7 @@ class GatewayClient(AIClient):
         self._timeout_seconds = timeout_seconds
         self._max_tokens = max_tokens
         self._egress = egress
+        self._abandon: Callable[[], None] | None = None
         self.content_deltas = 0
         """Answer-text deltas seen on the most recent stream."""
         self.reasoning_deltas = 0
@@ -396,19 +403,52 @@ class GatewayClient(AIClient):
         # one did.
         self.content_deltas = 0
         self.reasoning_deltas = 0
+        self.finish_reason = None
         outcome = Outcome.TRANSPORT_ERROR
         status: int | None = None
         error_class: str | None = None
+        once = threading.Lock()
+
+        def record(
+            outcome: Outcome, status: int | None, error_class: str | None
+        ) -> None:
+            if not once.acquire(blocking=False):
+                return
+            self._record(
+                Operation.CHAT,
+                outcome,
+                request_bytes=len(payload),
+                response_bytes=counter.total,
+                duration_ms=int((time.monotonic() - started) * 1000),
+                status_code=status,
+                error_class=error_class,
+            )
+
+        # The request was sent, whatever comes of it, so this is a completed
+        # transmission for audit purposes, annotated so the short response
+        # count is not read as a truncated reply.
+        self._abandon = lambda: record(Outcome.OK, None, "ConsumerAbandoned")
 
         try:
             with urllib.request.urlopen(request, timeout=self._timeout_seconds) as response:
                 counter = _ByteCounter(response)
                 for kind, text in self._iter_sse_events(counter):
+                    if kind == "finish":
+                        self.finish_reason = text
+                        continue
                     if kind == "content":
                         self.content_deltas += 1
                     else:
                         self.reasoning_deltas += 1
                     yield (kind, text)
+            if not (counter.ended or self.finish_reason):
+                # It simply stopped, and what has arrived reads like a whole
+                # answer.
+                error_class = "EndedEarly"
+                raise RuntimeError(
+                    f"The connection to gateway {self._gateway.id} ended before the "
+                    f"answer did. What has arrived of it is kept."
+                )
             outcome, status = Outcome.OK, 200
         except urllib.error.HTTPError as exc:
             outcome, status, error_class = (
@@ -419,29 +459,28 @@ class GatewayClient(AIClient):
             raise RuntimeError(
                 self._describe_http_error(exc, request_bytes=len(payload))
             ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (http.client.HTTPException, TimeoutError, OSError) as exc:
             outcome, error_class = Outcome.TRANSPORT_ERROR, type(exc).__name__
             raise RuntimeError(
                 f"Gateway transport error contacting {self._gateway.id}: "
                 f"{type(exc).__name__}"
             ) from exc
         except GeneratorExit:
-            # The consumer stopped reading part-way. The request was
-            # still sent and bytes still came back, so this is a
-            # completed transmission for audit purposes, annotated so
-            # the short response count is not read as a truncated reply.
+            # The consumer stopped reading part-way. See ``_abandon``.
             outcome, error_class = Outcome.OK, "ConsumerAbandoned"
             raise
         finally:
-            self._record(
-                Operation.CHAT,
-                outcome,
-                request_bytes=len(payload),
-                response_bytes=counter.total,
-                duration_ms=int((time.monotonic() - started) * 1000),
-                status_code=status,
-                error_class=error_class,
-            )
+            record(outcome, status, error_class)
+
+    def give_up(self) -> None:
+        """Make the audit record now.
+
+        The thread that streams the answer can be waiting for the next word
+        for as long as the timeout, and if the tool were closed in that time
+        a question that was sent would be missing from the trail.
+        """
+        if self._abandon is not None:
+            self._abandon()
 
     @staticmethod
     def _iter_sse_events(response: Iterator[bytes]) -> Iterator[tuple[str, str]]:
@@ -469,6 +508,13 @@ class GatewayClient(AIClient):
             except json.JSONDecodeError:
                 continue
 
+            problem = chunk.get("error")
+            if problem:
+                said = problem.get("message") if isinstance(problem, dict) else problem
+                raise RuntimeError(
+                    f'The gateway broke off the answer (it said: "{str(said)[:400]}").'
+                )
+
             choices = chunk.get("choices") or ()
             if not choices:
                 continue
@@ -490,3 +536,7 @@ class GatewayClient(AIClient):
                 if reasoning:
                     yield ("reasoning", str(reasoning))
                     break
+
+            finish = choices[0].get("finish_reason")
+            if finish:
+                yield ("finish", str(finish))

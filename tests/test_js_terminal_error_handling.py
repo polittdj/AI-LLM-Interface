@@ -31,7 +31,17 @@ import pytest
 
 JS_DIR = pathlib.Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js"
 
-LIVE_SCRIPTS = ("ai_narrative.js", "chat.js", "classification_toggle.js", "upload.js")
+LIVE_SCRIPTS = (
+    "ai_narrative.js",
+    "chat.js",
+    "classification_toggle.js",
+    "reply.js",
+    "upload.js",
+)
+
+REPORTING_SCRIPTS = tuple(name for name in LIVE_SCRIPTS if name != "reply.js")
+"""Those with something to report. ``reply.js`` asks the server for nothing and
+throws to its caller."""
 
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 
@@ -86,7 +96,13 @@ def test_every_live_script_parses(name: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", LIVE_SCRIPTS)
+def test_reply_js_reports_nothing_and_asks_for_nothing() -> None:
+    code = _code("reply.js")
+    for way_out in ("console.", "fetch(", "XMLHttpRequest", "href", ".src", "import("):
+        assert way_out not in code
+
+
+@pytest.mark.parametrize("name", REPORTING_SCRIPTS)
 def test_console_is_reached_only_through_the_reporting_shim(name: str) -> None:
     """One console call per file, and it lives inside ``reportFailure``.
 
@@ -110,7 +126,7 @@ def test_no_console_channel_other_than_error(name: str) -> None:
         assert channel not in code, f"{name} uses {channel}"
 
 
-@pytest.mark.parametrize("name", LIVE_SCRIPTS)
+@pytest.mark.parametrize("name", REPORTING_SCRIPTS)
 def test_the_shim_logs_the_error_class_and_never_the_error_object(name: str) -> None:
     """An Error's ``message`` and ``stack`` are unbounded.
 
@@ -254,18 +270,21 @@ def test_chat_rail_is_not_blanked_when_the_server_is_unreachable() -> None:
     assert "return;" in code[guard:blank]
 
 
-def test_chat_send_frees_the_composer_when_the_server_is_unreachable() -> None:
-    """``sending`` and the disabled button are set before the fetch.
+def test_chat_send_frees_the_composer_however_a_question_ends() -> None:
+    """``running`` is claimed before anything is waited for.
 
-    The ``finally`` further down guards only the stream read loop, which
-    a rejected fetch never reaches — so without an explicit reset the
-    composer stays dead until the analyst reloads the page.
+    It is let go in one place, the ``finally`` around everything that can go
+    wrong, and before anything there that draws. It used to be let go in
+    each branch, and one that was missed left the composer dead until the
+    page was reloaded.
     """
     code = _code("chat.js")
     assert "Message not sent — the server was not reached." in code
-    tail = code[code.index("Message not sent"):]
-    assert "sending = false;" in tail[:400]
-    assert "el.send.disabled = false;" in tail[:400]
+    assert code.count("running = run;") == 1
+    assert code.count("running = null;") == 2  # its declaration, and this
+    after = code[code.index("whole = await ask(run);"):]
+    let_go = after.index("running = null;")
+    assert after.index("} finally {") < let_go < after.index("removeSign(run);")
 
 
 def test_chat_upload_clears_the_hint_when_the_server_is_unreachable() -> None:

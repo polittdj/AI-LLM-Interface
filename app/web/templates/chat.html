@@ -122,6 +122,22 @@
       </div>
     </div>
 
+    <!-- Over the message box and not in the transcript, so that it is in
+         sight wherever the transcript is scrolled to. -->
+    <div id="working" hidden>
+      <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="working-stage" role="status"></span>
+      <span id="working-time" aria-hidden="true"></span>
+      <button type="button" id="latest" class="ghost" hidden>Go to the end</button>
+      <button type="button" id="stop" class="ghost danger"
+              title="Ends this answer. What has arrived of it is kept.">Stop</button>
+    </div>
+
+    <section id="held" aria-labelledby="held-state" hidden>
+      <p id="held-state"></p>
+      <ul id="held-list"></ul>
+    </section>
+
     <div id="attachment-tray" hidden>
       <span class="tray-label">Attached</span>
       <ul id="attachment-list"></ul>
@@ -141,6 +157,10 @@
                  accept=".mpp,.pdf,.pmxml,.pptx,.xer,.xlsm,.xlsx,.xml,.zip" hidden>
         </label>
         <span id="composer-hint" class="muted"></span>
+        <label for="model-picker" class="visually-hidden">Model</label>
+        <select id="model-picker" disabled>
+          <option value="">Local model</option>
+        </select>
         <button type="submit" id="send" class="primary">Send</button>
       </div>
     </form>
@@ -224,6 +244,7 @@
   <p id="settings-status" role="status"></p>
 </aside>
 
+<script src="/static/js/reply.js"></script>
 <script src="/static/js/chat.js"></script>
 </body>
 </html>

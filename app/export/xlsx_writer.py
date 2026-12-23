@@ -93,7 +93,7 @@ class XlsxExporter(ConversationExporter):
         for turn in visible_turns(export.turns):
             transcript.append(
                 [
-                    _ROLE_LABELS.get(turn.role, turn.role.capitalize()),
+                    turn.speaker(_ROLE_LABELS),
                     turn.timestamp,
                     turn.content,
                 ]

@@ -56,6 +56,19 @@ GATEWAY_MODEL_KEY = "gateway_model"
 GATEWAY_ATTESTED_KEY = "gateway_attested"
 
 
+NOT_FOR_CHAT = ("embed", "image")
+"""Words in the names of models that do not answer questions. A gateway lists
+all it has, and says of none what it is for."""
+
+_models: dict[tuple[str, str], tuple[str, ...]] = {}
+"""What each gateway listed, by session and gateway, for as long as this
+process runs. The names are the organization's: they are not written down."""
+
+
+def _chat_models(models: tuple[str, ...]) -> list[str]:
+    return [m for m in models if not any(word in m.lower() for word in NOT_FOR_CHAT)]
+
+
 def _credential_store() -> CredentialStore:
     """Indirection so tests can substitute a store without patching Flask."""
     return default_store()
@@ -136,15 +149,18 @@ def _state() -> dict[str, object]:
     classification = _classification()
     gateway_id = session.get(GATEWAY_ID_KEY)
     fingerprint = None
+    models: list[str] = []
 
     if gateway_id:
         stored = _credential_store().fingerprint(_session_id(), gateway_id)
         fingerprint = str(stored) if stored else None
+        models = _chat_models(_models.get((_session_id(), gateway_id), ()))
 
     return {
         "classification": classification,
         "selected_gateway_id": gateway_id,
         "selected_model": session.get(GATEWAY_MODEL_KEY),
+        "models": models,
         "operator_attested": bool(session.get(GATEWAY_ATTESTED_KEY, False)),
         "credential": fingerprint,
         "credential_present": fingerprint is not None,
@@ -266,6 +282,8 @@ def write_settings() -> tuple[Response, int]:
                 ),
                 400,
             )
+        # Another key can be entitled to other models.
+        _models.pop((session_id, target), None)
         if api_key is None or api_key == "":
             store.delete(session_id, target)
         elif isinstance(api_key, str):
@@ -357,6 +375,7 @@ def test_connection() -> tuple[Response, int]:
             502,
         )
 
+    _models[(_session_id(), gateway.id)] = tuple(models)
     return (
         jsonify(
             {
@@ -364,6 +383,7 @@ def test_connection() -> tuple[Response, int]:
                 "gateway_id": gateway.id,
                 "base_url": gateway.base_url,
                 "models": list(models),
+                "chat_models": _chat_models(models),
                 "credential": client.key_fingerprint(),
             }
         ),
@@ -385,5 +405,7 @@ def forget_credentials() -> tuple[Response, int]:
         if hasattr(store, "clear_session")
         else 0
     )
+    for known in [key for key in list(_models) if key[0] == _session_id()]:
+        _models.pop(known, None)
     session[GATEWAY_ATTESTED_KEY] = False
     return jsonify({"removed": removed, **_state()}), 200

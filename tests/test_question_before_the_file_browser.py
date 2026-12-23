@@ -1225,7 +1225,7 @@ def test_an_answer_does_not_outlive_the_session_it_was_asked_in(
     _shows(_turns(page, "user"))
 
     first_word.release()
-    expect(page.locator("#send")).to_be_enabled(timeout=WITHIN)
+    expect(page.locator("#working")).to_be_hidden(timeout=WITHIN)
     _shows(_turns(page, "assistant"))
     expect(page.locator("#conversation-title")).to_have_text("New conversation")
 
@@ -1244,7 +1244,7 @@ def test_a_question_refused_after_another_conversation_was_opened_is_not_lost(
 
     _open(page, FIRST)
     refusing.release()
-    expect(page.locator("#send")).to_be_enabled(timeout=WITHIN)
+    expect(page.locator("#working")).to_be_hidden(timeout=WITHIN)
     _shows(_turns(page, "error"))
     assert _box(page) == ""
     _open(page, "New conversation")
