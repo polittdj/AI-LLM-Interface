@@ -238,7 +238,7 @@ class TestItReachesTheModelAndKeepsTheSilenceFix:
         client.put(f"/chat/conversations/{cid}/project", json={"project_id": project_id})
         client.post(
             f"/chat/conversations/{cid}/messages", json={"content": "overhead?"}
-        )
+        ).get_data()
 
         joined = "\n".join(m["content"] for m in captured["wire"])
         assert "Cost-element coverage" in joined
@@ -264,7 +264,7 @@ class TestItReachesTheModelAndKeepsTheSilenceFix:
         client.post(
             f"/chat/conversations/{cid}/messages",
             json={"content": "what is the turbopump bearing clearance?"},
-        )
+        ).get_data()
 
         joined = "\n".join(m["content"] for m in captured["wire"])
         assert "retrieval matched no passage" in joined
@@ -300,6 +300,7 @@ class TestItReachesTheModelAndKeepsTheSilenceFix:
         response = client.post(
             f"/chat/conversations/{cid}/messages", json={"content": "overhead?"}
         )
+        response.get_data()
 
         assert response.status_code == 200
         joined = "\n".join(m["content"] for m in captured["wire"])

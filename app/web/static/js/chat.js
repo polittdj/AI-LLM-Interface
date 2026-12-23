@@ -62,6 +62,15 @@
     input: $("composer-input"),
     hint: $("composer-hint"),
     send: $("send"),
+    picker: $("model-picker"),
+    working: $("working"),
+    stage: $("working-stage"),
+    time: $("working-time"),
+    stop: $("stop"),
+    held: $("held"),
+    heldState: $("held-state"),
+    heldList: $("held-list"),
+    latest: $("latest"),
     file: $("file-input"),
     openSettings: $("open-settings"),
     closeSettings: $("close-settings"),
@@ -90,7 +99,6 @@
   };
 
   let currentId = null;
-  let sending = false;
 
   /* The conversation on screen. Behind `currentId` while one is fetched. */
   let drawn = null;
@@ -115,8 +123,18 @@
   const adding = new Set();
 
   /* The question being answered, with its turns. The server has the answer
-   * only once it has ended, so `open` puts them back from here. */
+   * only once it has ended, so `open` puts them back from here. There is one
+   * at a time, and it is claimed before anything is waited for: two questions
+   * typed while the first conversation was being made used to go out side by
+   * side. */
   let running = null;
+
+  /* What was sent while another question was being answered, oldest first, as
+   * { conversation, typed }. Each goes out when the answer before it is whole.
+   * After one that is not, they stay: they were written with a different
+   * answer in mind. `resting` says so. */
+  const held = [];
+  let resting = false;
 
   /* Errors about a conversation that was not open, until it is. */
   const untold = new Map();
@@ -214,6 +232,36 @@
     }
   }
 
+  /* Until the analyst scrolls up, by however little. Not simply whether the
+   * end is in sight: a panel that opens below leaves the transcript short of
+   * it, and nobody has scrolled. */
+  let wasAtEnd = true;
+  let lastTop = 0;
+
+  /* Asked, and not only told by the scroll event: that comes a frame later,
+   * and text that arrives in between would take the analyst back down. */
+  function following() {
+    const top = el.transcript.scrollTop;
+    const left = el.transcript.scrollHeight - top - el.transcript.clientHeight;
+    if (left < 2) wasAtEnd = true;
+    else if (top < lastTop) wasAtEnd = false;
+    else if (top > lastTop && left < 60) wasAtEnd = true;
+    lastTop = top;
+    if (wasAtEnd) el.latest.hidden = true;
+    return wasAtEnd;
+  }
+
+  function toEnd() {
+    el.transcript.scrollTop = el.transcript.scrollHeight;
+    lastTop = el.transcript.scrollTop;
+    el.latest.hidden = true;
+    wasAtEnd = true;
+  }
+
+  /* The sign and the held messages take their room from the transcript, and
+   * would cover its last lines. */
+  new ResizeObserver(() => following() && toEnd()).observe(el.transcript);
+
   /* With `run`, a turn of the running question: on screen only while its own
    * conversation is, and kept for when that is opened again. */
   function turn(role, text, extraClass, run) {
@@ -231,10 +279,74 @@
     wrapper.append(label, body);
     if (run) run.turns.push(wrapper);
     if (!run || run.conversation === drawn) {
+      // An answer begins when it is ready, and a held question goes when its
+      // turn comes. The analyst can be reading something further up by then.
+      const byItself = role === "assistant" || (run && run.item);
+      const follow = !byItself || following();
       el.transcript.appendChild(wrapper);
-      el.transcript.scrollTop = el.transcript.scrollHeight;
+      if (follow) toEnd();
+      else el.latest.hidden = false;
     }
     return body;
+  }
+
+  /* The text of an answer. A fault in drawing it must not cost the text. */
+  function drawReply(body, text) {
+    try {
+      window.Reply.draw(body, text);
+      body.classList.add("drawn");
+    } catch (error) {
+      reportFailure("chatDraw", true, error);
+      body.classList.remove("drawn");
+      body.textContent = text;
+    }
+  }
+
+  function duration(seconds) {
+    const whole = Math.floor(seconds);
+    if (whole < 60) return `${whole} s`;
+    return `${Math.floor(whole / 60)} min ${String(whole % 60).padStart(2, "0")} s`;
+  }
+
+  /* An answer that has ended, as the server has it: what is missing from it,
+   * which model gave it, how long it took, and a button that copies it. */
+  function finishAnswer(body, answer) {
+    if (answer.content) drawReply(body, answer.content);
+    else body.textContent = answer.note;
+
+    const foot = document.createElement("div");
+    foot.className = "foot";
+    if (answer.note && answer.content) {
+      const note = document.createElement("p");
+      note.className = "ending";
+      note.textContent = answer.note;
+      foot.append(note);
+    }
+    if (answer.content) {
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "copy";
+      copy.textContent = "Copy";
+      copy.title = "Copies the answer. Its tables paste as tables into Word and Excel.";
+      copy.addEventListener("click", async () => {
+        try {
+          const whole = await window.Reply.copy(body, answer.content, answer.note);
+          copy.textContent = whole ? "Copied" : "Copied as plain text";
+        } catch (error) {
+          reportFailure("chatCopy", true, error);
+          copy.textContent = "Not copied: select the text and press Ctrl+C";
+        }
+        setTimeout(() => (copy.textContent = "Copy"), 2500);
+      });
+      foot.append(copy);
+    }
+    const by = document.createElement("span");
+    by.className = "by";
+    const facts = [answer.answered_by];
+    if (answer.seconds !== null) facts.push(duration(answer.seconds));
+    by.textContent = facts.filter(Boolean).join(" · ");
+    foot.append(by);
+    body.parentElement.append(foot);
   }
 
   /* An error about one conversation. On another one's screen it would be
@@ -253,15 +365,9 @@
   }
 
   /* How many of the server's turns come before the running question: all of
-   * them while it has not arrived. An earlier question can have had the same
-   * words, so those that were on screen before it do not count. */
+   * them while it has not arrived. */
   function turnsBefore(run, messages) {
-    let asked = 0;
-    const at = messages.findIndex((message) => {
-      if (message.role !== "user") return false;
-      asked += 1;
-      return asked > run.earlier && message.content === run.text;
-    });
+    const at = messages.findIndex((message) => message.question_id === run.id);
     return at === -1 ? messages.length : at;
   }
 
@@ -286,17 +392,28 @@
     el.title.textContent = body.title;
     const kept = first ? el.transcript.querySelectorAll(".turn.error") : [];
     el.transcript.replaceChildren(...kept);
-    // `before` too: the answer may have ended since the server wrote this.
-    const run = [running, before].find((each) => each && each.conversation === conversationId);
-    const upTo = run ? turnsBefore(run, body.messages) : body.messages.length;
-    for (const message of body.messages.slice(0, upTo)) turn(message.role, message.content);
-    if (run) el.transcript.append(...run.turns);
+    // `before` too: the answer may have ended since the server wrote this, and
+    // a held question can have followed it.
+    const runs = [...new Set([before, running])].filter(
+      (each) => each && each.conversation === conversationId
+    );
+    const upTo = Math.min(
+      body.messages.length,
+      ...runs.map((run) => turnsBefore(run, body.messages))
+    );
+    for (const message of body.messages.slice(0, upTo)) {
+      if (message.role === "assistant") finishAnswer(turn("assistant", ""), message);
+      else turn(message.role, message.content);
+    }
+    for (const run of runs) el.transcript.append(...run.turns);
     const told = untold.get(conversationId) || [];
     untold.delete(conversationId);
     for (const message of told) tell(conversationId, message);
-    el.transcript.scrollTop = el.transcript.scrollHeight;
+    toEnd();
     renderAttachments(body.attachments);
     paintHint();
+    paintWork();
+    paintHeld();
     follow(conversationId, body.reading);
     await applyProjectState(body);
     await refreshRail();
@@ -318,8 +435,8 @@
     }
     if (first) {
       // Before it is opened: from then on a question is held against its id.
-      for (const item of waiting) {
-        if (!item.conversation) item.conversation = body.conversation_id;
+      for (const item of [...waiting, ...held, running]) {
+        if (item && !item.conversation) item.conversation = body.conversation_id;
       }
     }
     await open(body.conversation_id, first);
@@ -935,52 +1052,242 @@
     );
   }
 
+  /* The files that hold a question for this conversation back. One whose
+   * conversation is still being made holds back every question, because it may
+   * turn out to be for this one. */
+  const unread = (conversationId) =>
+    [...waiting]
+      .filter((item) => !item.conversation || item.conversation === conversationId)
+      .map((item) => item.file.name);
+
+  function fillBox(text) {
+    el.input.value = text;
+    el.input.dispatchEvent(new Event("input")); // the box fits its height to this
+  }
+
   /* A question that was not taken does not stay on screen as if it had
-   * been. It goes back into the box as it was typed. Where the next one is
-   * already being typed there, or another conversation has been opened, the
-   * message carries it instead. */
+   * been. A held one goes back to the front of those held. One from the box
+   * goes back into it as it was typed. Where the next one is already being
+   * typed there, or another conversation has been opened, the message
+   * carries it instead. */
   function giveBack(run, message) {
     for (const wrapper of run.turns.splice(0)) wrapper.remove();
+    if (run.item) {
+      held.unshift(run.item);
+      if (message) tell(run.conversation, message);
+      return;
+    }
     const free = !el.input.value && (!run.conversation || run.conversation === currentId);
-    tell(run.conversation, free ? message : `${message}\n\nThe question was:\n${run.text}`);
-    if (!free) return;
-    el.input.value = run.typed;
-    el.input.dispatchEvent(new Event("input")); // the box fits its height to this
+    if (free) fillBox(run.typed);
+    const said = message || "Not sent.";
+    if (!free) tell(run.conversation, `${said}\n\nThe question was:\n${run.text}`);
+    else if (message) tell(run.conversation, message);
   }
 
   const CONNECTION_LOST =
     "The connection was lost before the answer was complete. The question is in " +
     "the conversation. Open it again to see how much of the answer was kept.";
 
-  async function send(typed) {
-    await ensureConversation();
+  /* The sign that something is happening: over the message box, wherever the
+   * transcript is scrolled to, and with the seconds, because a sign that only
+   * blinks looks the same when it is stuck. */
+  function paintWork() {
+    el.working.hidden = !running;
+    // Or a screen reader reads out every state of a growing answer.
+    el.transcript.setAttribute("aria-busy", String(Boolean(running)));
+    el.send.textContent = running ? "Hold" : "Send";
+    el.send.title = running ? "Held here, and sent when this answer is complete." : "";
+    if (!running) return;
+    const elsewhere_ = running.conversation !== drawn;
+    const title = titles.get(running.conversation) || "another conversation";
+    const stage = running.stopping ? "Stopping" : running.stage;
+    const text = elsewhere_ ? `${stage}, in "${title}"` : stage;
+    const passed = duration((performance.now() - running.started) / 1000);
+    // Only when it changes: a screen reader says it aloud each time.
+    if (el.stage.textContent !== text) el.stage.textContent = text;
+    el.time.textContent = [passed, !running.stopping && running.detail].filter(Boolean).join(" · ");
+    el.stop.disabled = running.stopping;
+  }
 
-    // Whatever comes of the question belongs to this conversation, also when
-    // another one is open by then.
+  function paintHeld() {
+    // One without a conversation was typed before there was any, and none could
+    // be made. It is shown wherever the analyst is, and goes where they send it.
+    const own = held.filter((item) => !item.conversation || item.conversation === currentId);
+    el.held.hidden = !own.length;
+    el.heldState.textContent = resting
+      ? "Held. Press Send now, or they follow your next complete answer."
+      : "Held until the answer is complete, then sent in this order.";
+    el.heldList.textContent = "";
+    for (const item of own) {
+      const li = document.createElement("li");
+      const text = document.createElement("span");
+      text.className = "held-text";
+      text.textContent = item.typed.trim();
+
+      const button = (label, title, act) => {
+        const made = document.createElement("button");
+        made.type = "button";
+        made.className = "ghost";
+        made.textContent = label;
+        made.title = title;
+        made.setAttribute("aria-label", `${label}: ${text.textContent.slice(0, 80)}`);
+        made.disabled = Boolean(running && running.next === item);
+        made.addEventListener("click", (event) => {
+          // The second click of a double-click lands on the next one.
+          if (event.detail > 1) return;
+          act();
+          el.input.focus(); // the button is gone
+        });
+        return made;
+      };
+      const drop = () => held.splice(held.indexOf(item), 1);
+      li.append(
+        text,
+        button(
+          "Send now",
+          running
+            ? "Stops the answer being given, keeps what has arrived, and sends this."
+            : "Sends this.",
+          () => sendNow(item)
+        ),
+        button("Edit", "Puts this back into the message box.", () => {
+          drop();
+          const typing = el.input.value;
+          fillBox(typing.trim() ? `${typing}\n\n${item.typed}` : item.typed);
+          paintHeld();
+        }),
+        button("Remove", "Removes this without sending it.", () => {
+          drop();
+          paintHeld();
+        })
+      );
+      el.heldList.append(li);
+    }
+  }
+
+  function hold(typed) {
+    // Of the question being answered, if that is the one whose conversation is
+    // still being made.
+    held.push({ conversation: currentId, typed });
+    paintHeld();
+  }
+
+  async function sendNow(item) {
+    if (running) {
+      running.next = item;
+      paintHeld();
+      await stop(running);
+      return;
+    }
+    sendHeld(item);
+  }
+
+  /* False when a file its conversation is waiting for holds it back. */
+  function sendHeld(item) {
+    const conversation = item.conversation || currentId;
+    const names = unread(conversation);
+    if (names.length) {
+      resting = true;
+      tell(conversation, stillReading(names));
+      paintHeld();
+      return;
+    }
+    held.splice(held.indexOf(item), 1);
+    send({ conversation, typed: item.typed, item });
+  }
+
+  /* Ends the answer. The server is told, and what it then sends is the end of
+   * the answer as it has been kept, so whatever is asked next comes after it. */
+  async function stop(run) {
+    if (run.stopping) return;
+    run.stopping = true;
+    paintWork();
+    if (!run.conversation) return; // nothing has been sent: see `ask`
+    const { ok } = await api("POST", `/chat/conversations/${run.conversation}/stop`, {
+      question_id: run.id,
+    });
+    // It cannot be told. Hanging up is what is left.
+    if (!ok) run.hangUp.abort();
+  }
+
+  /* `item` when the question was held. */
+  async function send({ conversation, typed, item = null }) {
     const run = {
-      conversation: currentId,
+      id: crypto.randomUUID(),
+      conversation,
       typed,
       text: typed.trim(),
-      earlier: el.transcript.querySelectorAll(".turn.user").length,
+      item,
       turns: [],
+      started: performance.now(),
+      stage: "Sending the question",
+      detail: "",
+      stopping: false,
+      next: null,
+      hangUp: new AbortController(),
     };
     running = run;
-    sending = true;
-    el.send.disabled = true;
+    resting = false;
     turn("user", run.text, "", run);
+    run.sign = turn("working", "", "", run).parentElement;
+    paintWork();
+    paintHeld();
+    const clock = setInterval(paintWork, 1000);
 
+    let whole = false;
+    try {
+      whole = await ask(run);
+    } catch (error) {
+      reportFailure("chatSend", true, error);
+      tell(run.conversation, CONNECTION_LOST);
+    } finally {
+      // Before anything that can throw: whether the analyst can go on must
+      // not depend on what is drawn.
+      clearInterval(clock);
+      running = null;
+      resting = !whole;
+      removeSign(run);
+      paintWork();
+      const next = held.includes(run.next) ? run.next : whole ? held[0] : null;
+      if (next) sendHeld(next);
+      else paintHeld();
+    }
+    // Given back, the tray as well: the reason can be a file this page does not
+    // know of.
+    if (run.conversation && !run.turns.length) await refreshTray(run.conversation);
+    else await refreshRail();
+  }
+
+  function removeSign(run) {
+    run.sign.remove();
+    run.turns = run.turns.filter((wrapper) => wrapper !== run.sign);
+  }
+
+  /* Asks the question and shows the answer. True when the answer is whole. */
+  async function ask(run) {
+    if (!run.conversation) {
+      try {
+        await ensureConversation();
+      } catch (error) {
+        // It was made and could not be drawn, so the question can go to it.
+        reportFailure("chatSend", true, error);
+      }
+      if (!run.conversation || run.stopping) {
+        giveBack(run, "");
+        return false;
+      }
+    }
+
+    const model = el.picker.value;
     let response;
     try {
       response = await fetch(`/chat/conversations/${run.conversation}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: run.text }),
+        body: JSON.stringify({ content: run.text, question_id: run.id, model: model || null }),
+        signal: run.hangUp.signal,
       });
     } catch (error) {
-      // `sending` and the disabled send button were set above, and the
-      // try/finally further down guards only the read loop — which is
-      // never entered when the fetch itself rejects. Without this
-      // branch the composer stays dead until the analyst reloads.
       reportFailure("chatSend", false, error);
       // The connection can also be lost after the question has arrived. Given
       // back then, it would go to the model twice.
@@ -990,11 +1297,7 @@
       } else {
         giveBack(run, "Message not sent — the server was not reached.");
       }
-      running = null;
-      sending = false;
-      el.send.disabled = false;
-      await refreshRail();
-      return;
+      return false;
     }
 
     // A refusal arrives as an HTTP error before the stream opens, which
@@ -1007,24 +1310,44 @@
         if (payload && payload.message) message = payload.message;
       } catch { /* keep the status-only message */ }
       giveBack(run, message);
-      running = null;
-      sending = false;
-      el.send.disabled = false;
-      // The tray as well: the reason can be a file this page does not know of.
-      await refreshTray(run.conversation);
-      return;
+      return false;
     }
 
-    const body = turn("assistant", "", "streaming", run);
-    const reader = response.body.getReader();
+    run.stage = model ? `Waiting for ${model}` : "Waiting for the model";
+    paintWork();
+    return hear(run, response.body.getReader());
+  }
+
+  /* Shows an answer as it comes in. True when it is whole. */
+  async function hear(run, reader) {
     const decoder = new TextDecoder();
-    const scroll = () => {
-      if (run.conversation !== drawn) return;
-      el.transcript.scrollTop = el.transcript.scrollHeight;
-    };
     let buffer = "";
-    let thinking = false;
-    let complete = false;
+    let text = "";
+    let body = null;
+    let failed = false;
+    let answer = null;
+    let due = null;
+
+    const begin = () => {
+      removeSign(run);
+      body = turn("assistant", "", "streaming", run);
+    };
+    /* All of it is drawn again each time, because the next line can make a
+     * table of the last one. So the longer that takes, the less often. */
+    const drawSoon = (wait) => {
+      if (due) return;
+      due = setTimeout(() => {
+        due = null;
+        const started = performance.now();
+        const follow = following();
+        drawReply(body, text);
+        if (run.conversation === drawn) {
+          if (follow) toEnd();
+          else el.latest.hidden = false;
+        }
+        run.drawing = performance.now() - started;
+      }, wait);
+    };
 
     try {
       for (;;) {
@@ -1033,51 +1356,51 @@
         buffer += decoder.decode(value, { stream: true });
         buffer = drainFrames(buffer, (name, payload) => {
           if (name === "delta") {
-            if (thinking) { body.textContent = ""; thinking = false; }
-            body.textContent += payload.content;
-            scroll();
+            if (!body) begin();
+            text += payload.content;
+            run.stage = "Answering";
+            run.detail = "";
+            drawSoon(Math.max(40, 10 * (run.drawing || 0)));
           } else if (name === "thinking") {
-            /* A reasoning model emits nothing readable for minutes.
-             * Showing the deliberation's size — not its text, which is
-             * scratch work and not a finding — is what separates
-             * "working" from "hung" on screen. Replaced by the first
-             * answer token. */
-            if (!body.textContent || thinking) {
-              thinking = true;
-              body.textContent = `Thinking… (${payload.characters.toLocaleString()} characters)`;
-              scroll();
+            /* The deliberation's size — not its text, which is scratch
+             * work and not a finding. */
+            if (!text) {
+              run.stage = "Thinking";
+              run.detail = `${payload.characters.toLocaleString()} characters`;
             }
           } else if (name === "error") {
-            if (thinking) { body.textContent = ""; thinking = false; }
+            failed = true;
             tell(run.conversation, payload.message);
           } else if (name === "done") {
-            complete = true;
+            answer = payload.answer;
             if (run.conversation === drawn) el.title.textContent = payload.title;
           }
         });
+        paintWork();
       }
     } catch (error) {
       reportFailure("chatStream", true, error);
     } finally {
-      /* Release the composer before anything that can throw.
-       * Hardening, and claimed as nothing more: the theory that this
-       * ordering stranded the 2026-09-22 composer was mutation-tested
-       * and disproved — `body.parentElement` is the wrapper div, which
-       * emptying #transcript detaches without orphaning the body, so
-       * the old first line never threw. It is still the wrong order to
-       * write, because the flag that decides whether the analyst can
-       * type again must not depend on a cosmetic class surviving. */
-      running = null;
-      sending = false;
-      el.send.disabled = false;
-      try {
-        if (body.parentElement) body.parentElement.classList.remove("streaming");
-      } catch { /* a detached node must not strand the composer */ }
-      if (!body.textContent) body.textContent = "(no answer returned)";
-      // Or an answer cut short would be read as a whole one.
-      if (!complete) tell(run.conversation, CONNECTION_LOST);
-      await refreshRail();
+      clearTimeout(due);
     }
+
+    const follow = following();
+    if (body) body.parentElement.classList.remove("streaming");
+    if (!answer) {
+      if (body) drawReply(body, text);
+      // Or an answer cut short would be read as a whole one.
+      tell(run.conversation, CONNECTION_LOST);
+      return false;
+    }
+    // The error has said why there is no answer.
+    if (!body && !failed) {
+      removeSign(run);
+      body = turn("assistant", "", "", run);
+    }
+    if (body) finishAnswer(body, answer);
+    if (follow && run.conversation === drawn) toEnd();
+    // Stopped a moment too late, it is whole, and what was held still waits.
+    return !answer.note && !run.stopping;
   }
 
   // ── settings ───────────────────────────────────────────────
@@ -1139,6 +1462,57 @@
         "application — open Settings and enter the key again.";
   }
 
+  /* Puts the models into one of the two lists, with `chosen` selected. It is
+   * kept whatever the gateway lists: "Test connection" used to leave the first
+   * of the list selected, and Save then stored that one. By family, because
+   * thirty names in one run cannot be read. */
+  function fillModels(select, models, chosen, whenNone) {
+    const option = (value, text) => {
+      const made = document.createElement("option");
+      made.value = value;
+      made.textContent = text;
+      return made;
+    };
+    select.textContent = "";
+    if (!chosen) select.append(option("", whenNone));
+    if (chosen && !models.includes(chosen)) {
+      select.append(option(chosen, models.length ? `${chosen} (not in the gateway's list)` : chosen));
+    }
+    const families = new Map();
+    for (const model of models) {
+      const family = model.split(/[-/.]/)[0];
+      families.set(family, [...(families.get(family) || []), model]);
+    }
+    for (const [family, names] of families) {
+      const group = document.createElement("optgroup");
+      group.label = family;
+      for (const name of names) group.append(option(name, name));
+      select.append(group);
+    }
+    select.value = chosen || "";
+  }
+
+  const GET_LIST = "\u0000list"; // no model is called this
+
+  function paintPicker(state) {
+    if (!state.selected_gateway_id) {
+      fillModels(el.picker, [], "", "Local model");
+      el.picker.disabled = true;
+      el.picker.title = "Choose a gateway in AI Settings to pick a model.";
+      return;
+    }
+    const models = state.models || [];
+    fillModels(el.picker, models, state.selected_model, "Choose a model…");
+    if (!models.length) {
+      const get = document.createElement("option");
+      get.value = GET_LIST;
+      get.textContent = "Get the gateway's list of models…";
+      el.picker.append(get);
+    }
+    el.picker.disabled = false;
+    el.picker.title = "The model that answers your next question.";
+  }
+
   function renderSettings(state) {
     el.classification.value = state.classification;
     el.badge.textContent = state.classification.toUpperCase();
@@ -1195,25 +1569,24 @@
       ? `A key is saved — ${state.credential}`
       : "No key saved for this gateway.";
 
-    if (state.selected_model) {
-      let option = [...el.model.options].find(
-        (candidate) => candidate.value === state.selected_model
-      );
-      if (!option) {
-        option = document.createElement("option");
-        option.value = state.selected_model;
-        option.textContent = state.selected_model;
-        el.model.appendChild(option);
-      }
-      el.model.value = state.selected_model;
-    }
-
+    fillModels(
+      el.model,
+      state.models || [],
+      state.selected_model,
+      state.selected_gateway_id ? "Choose a model…" : "(select a gateway, then test the connection)"
+    );
+    paintPicker(state);
     applyEgressBanner(state);
   }
 
+  /* How often a model has been picked: what the server says of an earlier pick
+   * must not put it back. */
+  let picks = 0;
+
   async function loadSettings() {
+    const before = picks;
     const { body } = await api("GET", "/ai-settings");
-    if (body) renderSettings(body);
+    if (body && before === picks) renderSettings(body);
   }
 
   async function saveSettings() {
@@ -1245,28 +1618,49 @@
     }
     renderSettings(body);
     say("Saved.", true);
+    // What comes next is always to pick a model, and that takes the list.
+    if (body.credential_present && body.operator_attested && !body.models.length) {
+      await testConnection("Saved. ");
+    }
   }
 
-  async function testConnection() {
-    say("Testing…");
+  async function testConnection(before = "") {
+    say(`${before}Testing…`);
     const { ok, body } = await api("POST", "/ai-settings/test");
     if (!ok) {
-      say((body && body.message) || "Connection test failed.", false);
+      say(before + ((body && body.message) || "Connection test failed."), false);
       return;
     }
 
-    el.model.textContent = "";
-    for (const id of body.models || []) {
-      const option = document.createElement("option");
-      option.value = id;
-      option.textContent = id;
-      el.model.appendChild(option);
-    }
+    // As it stands in the drawer, which may not be saved yet.
+    const chosen = el.model.value;
+    fillModels(el.model, body.chat_models, chosen, "Choose a model…");
+    const { ok: read, body: state } = await api("GET", "/ai-settings");
+    if (read) paintPicker(state);
+    const others = body.models.length - body.chat_models.length;
     say(
-      `Reachable. ${(body.models || []).length} model(s) available. ` +
+      `${before}Reachable. ${body.chat_models.length} model(s) available` +
+        (others ? `, and ${others} not for chat, left out. ` : ". ") +
         `Key sent: ${body.credential}`,
       true
     );
+  }
+
+  /* The picker beside the message box. */
+  async function pickModel() {
+    const picked = el.picker.value;
+    picks += 1;
+    const mine = picks;
+    if (picked === GET_LIST) {
+      el.picker.value = "";
+      const { ok, body } = await api("POST", "/ai-settings/test");
+      if (!ok) tell(currentId, (body && body.message) || "Could not get the list of models.");
+      await loadSettings();
+      return;
+    }
+    const { ok, body } = await api("POST", "/ai-settings", { model: picked || null });
+    if (!ok) tell(currentId, (body && body.message) || "Could not change the model.");
+    if (mine === picks) await loadSettings();
   }
 
   function toggleSettings(show) {
@@ -1283,6 +1677,8 @@
   el.newChat.addEventListener("click", () => createConversation());
 
   el.clearAll.addEventListener("click", async () => {
+    held.length = 0;
+    if (running) await stop(running);
     await api("POST", "/chat/conversations/clear");
     currentId = null;
     el.transcript.textContent = "";
@@ -1291,6 +1687,8 @@
     untold.clear();
     renderAttachments([]);
     paintHint();
+    paintWork();
+    paintHeld();
     await refreshRail();
   });
 
@@ -1348,26 +1746,29 @@
     event.preventDefault();
     const typed = el.input.value;
     if (!typed.trim()) return;
-    if (sending) {
-      /* Never silent. A bare `return` here is indistinguishable from a
-       * broken key, a dead server and a tool that has decided to ignore
-       * you — and when `sending` was stuck, it was all the analyst got. */
-      tell(currentId, "Still waiting on the previous reply. Reload the page if it never arrives.");
-      return;
-    }
-    // A file whose conversation is still being made holds every question
-    // back, because it may turn out to be for this one.
-    const unread = [...waiting].filter(
-      (item) => !item.conversation || item.conversation === currentId
-    );
-    if (unread.length) {
-      tell(currentId, stillReading(unread.map((item) => item.file.name)));
-      return;
+    if (running) {
+      hold(typed);
+    } else {
+      const names = unread(currentId);
+      if (names.length) {
+        tell(currentId, stillReading(names));
+        return;
+      }
     }
     el.input.value = "";
     el.input.style.height = "auto";
-    await send(typed);
+    if (!running) await send({ conversation: currentId, typed });
   });
+
+  el.stop.addEventListener("click", () => {
+    if (running) stop(running);
+    el.input.focus(); // the button goes with the answer
+  });
+  el.latest.addEventListener("click", toEnd);
+  el.transcript.addEventListener("scroll", () => {
+    following();
+  });
+  el.picker.addEventListener("change", pickModel);
 
   // Enter sends, Shift+Enter inserts a newline — the convention an
   // analyst arrives with from every other chat surface.
@@ -1403,7 +1804,7 @@
   });
 
   el.save.addEventListener("click", saveSettings);
-  el.test.addEventListener("click", testConnection);
+  el.test.addEventListener("click", () => testConnection());
   el.forget.addEventListener("click", async () => {
     const { body } = await api("POST", "/ai-settings/forget");
     el.apiKey.value = "";

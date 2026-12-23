@@ -100,7 +100,7 @@ class PdfExporter(ConversationExporter):
         story.append(PageBreak())
         story.append(Paragraph("Conversation", styles["Heading2"]))
         for turn in visible_turns(export.turns):
-            speaker = _ROLE_LABELS.get(turn.role, turn.role.capitalize())
+            speaker = turn.speaker(_ROLE_LABELS)
             story.append(
                 Paragraph(
                     f"<b>{escape(speaker)}</b> "

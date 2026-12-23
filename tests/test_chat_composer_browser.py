@@ -20,11 +20,11 @@ It is never null, and the line never threw. The test was deleted; the
 ordering was kept as hardening and is claimed as nothing more.
 
 What remains here is the one silent path in this file that is real and
-does fail without its fix: the submit handler's busy guard. It is
-correct to refuse a second send mid-stream, but a bare ``return`` is
-indistinguishable from a broken key, a dead server, and a tool that has
-decided to ignore you. **Mutation-tested**: restore the bare ``return``
-and this goes red.
+does fail without its fix: a send while an answer is being given. A bare
+``return`` is indistinguishable from a broken key, a dead server, and a
+tool that has decided to ignore you. It used to be refused out loud;
+since 2026-12-23 the message is held, in sight, and sent when the answer
+is complete (``tests/test_chat_answering_browser.py`` has the rest).
 """
 
 from __future__ import annotations
@@ -111,23 +111,22 @@ def _ask(page: Page, text: str) -> None:
     page.click("#send")
 
 
-def test_a_send_arriving_mid_stream_is_refused_out_loud(page: Page):
-    """A bare ``return`` is indistinguishable from a broken key.
-
-    The guard is correct — one request at a time — but when it fired,
-    the analyst got nothing whatsoever. Whatever the reason the composer
-    declines, it says so.
-    """
+def test_a_send_arriving_mid_stream_is_held_in_sight(page: Page):
+    """Whatever becomes of a message, the analyst sees it."""
     _ask(page, "first question")
     page.wait_for_function(
         "() => document.querySelector('#transcript .turn.assistant .body')"
         "?.textContent.includes('partial')"
     )
 
-    # Bypass the disabled button: requestSubmit drives the same handler
-    # the Enter key does, which is the path that was silent.
     page.fill("#composer-input", "impatient second question")
-    page.evaluate("document.querySelector('#composer').requestSubmit()")
+    page.press("#composer-input", "Enter")
+    assert page.text_content("#held-list .held-text") == "impatient second question"
+    assert page.input_value("#composer-input") == ""
 
-    page.wait_for_selector("#transcript .turn.error", timeout=5000)
-    assert "Still waiting" in page.text_content("#transcript .turn.error .body")
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('#transcript .turn.user .body')]"
+        ".map((body) => body.textContent).join() === "
+        "'first question,impatient second question'"
+    )
+    page.wait_for_selector("#held", state="hidden")

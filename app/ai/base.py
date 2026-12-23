@@ -55,6 +55,15 @@ class AIClient(ABC):
     pre-computed AnalysisResult payloads (§2a) — never raw ScheduleData.
     """
 
+    finish_reason: str | None = None
+    """Why the last answer ended, in the backend's own word, or ``None`` where
+    it did not say. ``"length"`` is an answer that was cut off."""
+
+    def give_up(self) -> None:  # noqa: B027 - most backends have nothing to do
+        """Nobody waits for the answer any more. Called from another thread,
+        which may still be waiting for the next word. After the end of an
+        answer it does nothing."""
+
     @abstractmethod
     def is_available(self) -> bool:
         """Return True iff the backend endpoint is reachable and ready.

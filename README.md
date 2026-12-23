@@ -62,6 +62,25 @@ sent: it would be answered without the file. It stays in the box, and
 the page says which file it is waiting for. A new conversation can be
 used meanwhile.
 
+**See that it is working, and stop it.** From the moment a question is
+sent, a line over the message box says what is happening and for how many
+seconds. **Stop** ends the answer and keeps what has arrived of it. An
+answer that is not whole (stopped, cut off or failed) says so under it, in
+an export too, and the model is told so with the next question. The
+gateway may go on for a moment: its connection is closed when its next
+word arrives.
+
+**Type ahead.** A message sent while another is being answered is held, in
+sight, and goes out when that answer is complete. **Send now** stops the
+answer and sends it at once. After an answer that was not completed the
+held messages wait for you. They are on the page only: a reload loses them.
+
+**Pick the model** beside the message box. It is asked your next question,
+and each answer names the model that gave it and the time it took. Tables
+and lists are shown as such, and **Copy** gives Word and Excel real tables.
+If a cell looks like a formula you get plain text instead, because a
+formula in a schedule would run where it is pasted.
+
 **Build a project workspace.** A project is a named library of
 documents that persists across conversations, in the way Claude
 desktop's projects do. Select a project and its documents become
@@ -178,8 +197,11 @@ eligible to receive controlled content. The settings UI selects from
 that list and can never mint a new entry at runtime, so adding an
 endpoint is a deliberate, reviewable, version-controlled edit.
 
-Select the endpoint, tick the attestation box, paste the key, and use
-**Test connection** before relying on it.
+Select the endpoint, tick the attestation box, paste the key and press
+**Save**. The tool then gets the list of models, and you pick one there or
+beside the message box. **Test connection** does the same again. Models
+whose names say that they are not for chat (embeddings, images) are left
+out.
 
 **About the key.** It is sent only as the endpoint's `Authorization`
 header. It is never written to the repository, never placed in a

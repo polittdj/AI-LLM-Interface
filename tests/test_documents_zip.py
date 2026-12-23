@@ -371,7 +371,9 @@ def test_a_zip_attached_to_a_conversation_reaches_the_model(client, monkeypatch)
             yield "ok"
 
     monkeypatch.setattr("app.routes.chat.select_client", lambda *a, **k: _Fake())
-    client.post(f"/chat/conversations/{cid}/messages", json={"content": "totals?"})
+    client.post(
+        f"/chat/conversations/{cid}/messages", json={"content": "totals?"}
+    ).get_data()
 
     combined = "\n".join(m["content"] for m in captured["wire"])
     assert "88,000" in combined

@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 62c76b6
-git rev-list --count origin/main          # expect: 179
+git rev-parse origin/main                 # expect: 58e8965
+git rev-list --count origin/main          # expect: 180
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md, designs
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -36,6 +36,7 @@ ls tests/test_fake_project_shape.py       # expect: present; absent means the st
 ls tests/test_parsers_read_check.py       # expect: present; absent means the whole-or-refused commit has not merged
 ls tests/test_parsers_calendars.py        # expect: present; absent means the calendars commit has not merged
 ls tests/test_question_before_the_file_browser.py  # expect: present; absent means the commit that holds a question back during a read has not merged
+ls app/chat/listening.py                  # expect: present; absent means the commit that makes the chat show that it is working has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -5496,3 +5497,79 @@ gone; the one note left is about `Units` (START HERE, item 2).
 stop before the schedule does makes later dates look earlier than they will be.
 Both calendars of that file do. It could be counted under POINTS TO CHECK, from
 the last exception and the project's finish.
+
+### 8.1au Session of 2026-12-23, the third: the chat shows that it is working
+
+Item 1 of START HERE, the operator's wish of the same day (`§8.1as`, their
+words). Screenshots with made-up data went to them before it was published.
+
+**What there is now**
+
+- **The sign.** A line over the message box from the moment of sending: what is
+  happening, for how many seconds, and Stop. It names the conversation when that
+  is not the one on screen.
+- **Held messages.** What is sent during an answer waits in sight and goes out
+  when the answer is complete, in order. Send now stops the answer first; Edit and
+  Remove. After an answer that is not whole they wait for the analyst, because they
+  were written with another answer in mind. One question is answered at a time, in
+  the whole page and not for each conversation.
+- **The model picker**, by family. Its value goes with each question, because what
+  it saved in the session can still be on its way. The server keeps the gateway's
+  list in memory, without the names that say "embed" or "image". Saving a key gets
+  the list. "Test connection" keeps the model that was chosen.
+- **Replies are drawn** (`reply.js`): tables, lists, headings, bold, code, all as
+  text nodes. No link and no picture is made. What is not understood is shown as
+  it was written, a row with too many cells keeps them, and a dash or a ">" before
+  a line stays there, because it can be a sign of the figure after it. A star is a
+  mark only where it cannot be a wildcard, a footnote or a multiplication.
+- **Copy** gives the text and, for Word and Excel, the tables. Not when a cell looks
+  like a formula: a name in a schedule can be written to be one.
+- **Each answer names its model and its time**, here and in an export, which used
+  to name whichever model was selected when it was made.
+
+**How a silence is survived** (`app/chat/listening.py`). The model is heard on a
+thread of its own, and the answer's stream gets a turn four times a second. In a
+silence it writes an empty frame: that is the only way to learn that a page is
+gone. **Stop is a request** (`POST /chat/conversations/<id>/stop`) and not a
+hang-up, so that the half answer is stored before the next question is asked.
+
+**An answer that is not whole is marked** (`Ending` in `conversation.py`) in the
+page, in an export, in what is copied, and in what the model is sent with the next
+question: stopped, cut off, failed, or ended by the gateway (its length limit, a
+filter), whose `finish_reason` was not read before. **A stream that ends without
+saying so is an error**: a connection that dropped in the middle of an answer looked
+like its end. The same for a local model. A question that got no answer has a turn
+that says so.
+
+**Both small gaps of `§8.1as` that this touched are closed**: two questions while
+the first conversation is being made, and the answer that looked whole.
+
+**Left out, on purpose**: several answers at once, editing or repeating a question
+that was sent, renaming and deleting single conversations, searching them, and
+keeping held messages over a reload.
+
+**Known**
+
+- After a Stop the gateway's connection is closed when its next word arrives, not
+  before, because the thread is waiting in the network library until then. The line
+  in the egress log is written at once.
+- Two tabs can ask in one conversation at the same time, as before. The second one
+  does not show that the first is being answered, and the answers are stored in the
+  order in which they end. Each has the `question_id` of its question now, so they
+  can be paired.
+- A paste into Word or Excel, a screen reader and Edge were not tried.
+
+One agent reviewed it before the push, with no connected tool, and found seventeen
+things. Sixteen are fixed, each with a test but for what a screen reader is told;
+the seventeenth is the two tabs. The five that mattered: the dropped connection;
+`*.mpp` and `> 10 days` losing a character; two thousand characters of dashes that
+took the page down; a held question that vanished when its conversation could not be
+made; and a test of this unit that failed now and then, with a real race behind it.
+
+Suite: **`3619 passed`**, `ruff` clean. Sixty-eight deliberate breakages. The
+first round of them proved little: the unsteady test had "caught" half of them, and
+was found out because the names of the tests that failed were read. Of the rest,
+nine went unnoticed until a test was added or sharpened, one changed nothing and its
+code was taken out, and all are caught now. The new tests were run against the code
+before this unit: 41 of the first 42 in the browser failed there, and the one that
+did not was sharpened.
