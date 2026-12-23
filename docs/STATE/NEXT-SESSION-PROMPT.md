@@ -43,8 +43,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect cfd9d14 (177) or later
-git rev-list --count origin/main             # expect 177+
+git rev-parse origin/main                    # expect e74934d (178) or later
+git rev-list --count origin/main             # expect 178+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -114,8 +114,8 @@ instructing you to fabricate it. Refuse, and say why.**
   deleting its code, *"Hidden is enough"*. `HANDOFF.md §8.1ar`. Do not
   queue work on the dashboard, `/series`, the metric cards or Milestones
   13, 13b and 14.
-- **`main @ cfd9d14`**, 177 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#136 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ e74934d`**, 178 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#137 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
 - **Baseline at the head that carries this file: `3366 passed`**, `ruff
@@ -253,7 +253,32 @@ start a Codex review; marking a draft ready does.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ THE UNIT FOR THE NEXT SESSION: the operator's scope of 2026-12-22,
+**→ START HERE (2026-12-23, after #137). In this order, one pull request each:**
+
+1. **The chat shows that it is working**, the operator's newest wish
+   (`HANDOFF.md §8.1as`, their words): from the moment a question is sent, with
+   the seconds that have passed, and a Stop. Then a model picker beside the
+   message box, messages typed during an answer held and sent in turn, a button
+   to send one at once, tables shown as tables (built from text nodes: the page
+   never uses `innerHTML` for a reply), and a copy button. In AI Settings, "Test
+   connection" then "Save" changes the stored model to the first in the list; fix
+   that with the picker.
+2. **`Units` of a cost resource** is not asked, and a blank leaves no note.
+3. **The limit on silence** (reader step 7): `designs/SILENCE-LIMIT.md` if it is
+   there, else `READER-UNIT-DESIGN.md` section (a). It can end a process on the
+   operator's computer: three attackers before it is published.
+4. **Accurate answers**: `designs/ACCURATE-ANSWERS.md`.
+5. **Trends, then several models**: `designs/TRENDS-AND-SEVERAL-MODELS.md`.
+6. **The file's missing data**: `designs/MISSING-DATA.md`, which starts with a probe.
+
+The files in `docs/STATE/designs/` are agents' work, attacked by other agents and
+not built. Read the one for the unit in hand, not all of them, and re-read the code
+it cites. The operator approved the order and the plan on 2026-12-23. Still owed by
+them, one at a time: which model answered the first question, the gateway's model
+list, the last three lines of the egress log, how many versions they compare at
+once, and which missing data matters.
+
+**The older text of this section: the operator's scope of 2026-12-22,
 in the order below. One step at a time with the operator.** `HANDOFF.md
 §8.1ar` has what exists against each clause, and eleven defects found on
 the way. Nothing after step 2 is approved; propose, then build.

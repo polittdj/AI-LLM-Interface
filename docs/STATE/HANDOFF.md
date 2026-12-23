@@ -20,9 +20,9 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: cfd9d14
-git rev-list --count origin/main          # expect: 177
-ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md
+git rev-parse origin/main                 # expect: e74934d
+git rev-list --count origin/main          # expect: 178
+ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md, designs
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
 ls app/reconcile/                         # expect: engine, model, products, totals, tolerance
@@ -5344,3 +5344,35 @@ until the operator clicked, up to nine minutes. A rule in
 `.claude/settings.json` allows those lookups; it did not stop the prompts in the
 session that added it, and whether it does in a new one has not been seen. The
 session itself looks things up, or an agent works from pages already read.
+
+**The fourth and fifth units on the workstation, 2026-12-23**, each commit twice:
+every count agreed with Project's own, no value was refused, nothing had to be
+asked again, every task carried the row number it was fetched at, and the row
+withheld on purpose was refused with both figures. The one walk took 114 s both
+times, the two walks 124 and 133 s. Merged as #137 without a bot review, Codex
+being out of quota.
+
+**It showed one thing**: 11 resource assignments answer `Units` with something
+that is not a number, and the note says it "is shown as 1". Nothing shows it, so
+the note is wrong. They are probably assignments of cost resources, which have no
+units (a blank there was silently 1 before; not checked). To do: do not ask
+`Units` of a cost resource, as `Work` already is not, and leave no note for a
+blank.
+
+#### The first real question on a real file, 2026-12-23
+
+**The gateway took the whole file and the model answered it.** The question was
+which five unfinished tasks finish last. The answer gave six, because of two ties,
+and said so; it said where its figures came from and which calendars were not
+read. The row that `check --compare` also prints agreed in every value. The other
+five rows are the operator's to check in Project. The model's name and window are
+still to be recorded. It wrote a table, which the page shows as plain text.
+
+**What the operator asked for that day, in their words**: *"I want the Analyst AI
+tool to show some type of indicator that shows that it is thinking when it is
+working so that I don't think its doing nothing or stuck. I also want it to have
+the same setup as Claude does where I can pick the model and enter responses where
+it holds them in memory until its finished or I can send then by hitting a button
+and the other features as well. Use your discretion."* Today the page shows
+nothing between the question and the model's first words, which on a file of this
+size is long.
