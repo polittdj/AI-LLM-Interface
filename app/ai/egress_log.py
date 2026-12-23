@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
+import sys
 import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field
@@ -257,6 +257,24 @@ class EgressContext:
     extra: dict[str, str] = field(default_factory=dict)
 
 
+def _default_directory() -> Path:
+    """A folder of this user's that is still there tomorrow.
+
+    On Windows ``%LOCALAPPDATA%``: it stays on this computer (it is not
+    part of a roaming profile, and OneDrive's folder backup takes the
+    Desktop, Documents and Pictures). Elsewhere the XDG state folder. A
+    value that is no absolute path is passed over, or the trail would land
+    in whatever folder the tool was started from, which is the repository.
+    """
+    if sys.platform == "win32":
+        variable, fallback = "LOCALAPPDATA", ("AppData", "Local")
+    else:
+        variable, fallback = "XDG_STATE_HOME", (".local", "state")
+    configured = Path(os.environ.get(variable, ""))
+    base = configured if configured.is_absolute() else Path.home().joinpath(*fallback)
+    return base / "AnalystAI-Log"
+
+
 def egress_log_path() -> Path:
     """Where the JSON Lines audit trail is written.
 
@@ -265,18 +283,22 @@ def egress_log_path() -> Path:
     import — the same reasoning as
     :func:`app.projects.store.project_root`.
 
-    ``EGRESS_LOG_PATH`` unset resolves under the system temporary
-    directory. That is deliberate and it mirrors ``PROJECT_ROOT``:
-    nothing durable lands anywhere by accident, and the operator
-    chooses the location. Per ``CLAUDE.md §1`` that location must be
-    outside OneDrive — the records hold no content, but a synced trail
-    still replicates evidence of CUI activity to cloud storage — and
-    outside the repository, so it cannot be committed.
+    ``EGRESS_LOG_PATH`` names the file. Unset, the trail goes to
+    ``AnalystAI-Log`` in a folder of this user's (``_default_directory``).
+    Until 2026-12-23 it went to the temporary directory, which on a remote
+    desktop is one folder per session (``Temp\\3``) and can go with it.
+    ``PROJECT_ROOT`` still does that on purpose, because it holds content.
+    This holds none, and it is the control that replaced the ATO halt, so
+    it has to survive a sign-out.
+
+    Per ``CLAUDE.md §1`` a location the operator chooses must be outside
+    OneDrive — a synced trail replicates evidence of CUI activity to cloud
+    storage — and outside the repository, so it cannot be committed.
     """
     configured = os.environ.get("EGRESS_LOG_PATH")
     if configured:
         return Path(configured)
-    return Path(tempfile.gettempdir()) / "asas_egress" / "ai-transactions.jsonl"
+    return _default_directory() / "ai-transactions.jsonl"
 
 
 _DEFAULT_LOG: EgressLog | None = None
@@ -300,7 +322,8 @@ def default_log() -> EgressLog:
         log = EgressLog()
         try:
             log.attach_sink(egress_log_path())
-        except OSError:
+        except (OSError, RuntimeError):
+            # RuntimeError is Path.home() for a user without one.
             # An unwritable location must not prevent the tool from
             # starting, and must not silently look like a working
             # trail either: the in-memory log still records, and

@@ -22,7 +22,7 @@ That creates two Desktop icons: **Analyst AI** to start it, and
 **Analyst AI - Stop** to stop it. Double-click the first. First run
 builds a `.venv` and takes a minute.
 
-The Stop icon confirms before acting — stopping discards open
+The Stop icon asks before acting, and Enter means yes — stopping discards open
 conversations, which are held in memory and never written to disk — and
 refuses to touch a process this repository did not start.
 

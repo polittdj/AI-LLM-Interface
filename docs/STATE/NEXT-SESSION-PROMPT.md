@@ -30,7 +30,8 @@
 > its file is being read, against `main @ 58e8965` (180), in the commit that
 > made the chat show that it is working, and against `main @ c1d2831` (181), in
 > the commit that clears the copies a stop left, and against `main @ 3fe53c4` (182), in
-> the commit about the units of a cost.**
+> the commit about the units of a cost, and against `main @ ae97813` (183), in the
+> commit that made Enter stop Analyst AI.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -48,8 +49,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 3fe53c4 (182) or later
-git rev-list --count origin/main             # expect 182+
+git rev-parse origin/main                    # expect ae97813 (183) or later
+git rev-list --count origin/main             # expect 183+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 6 .js files
@@ -66,6 +67,7 @@ ls tests/test_parsers_calendars.py           # expect present (the calendars tha
 ls tests/test_question_before_the_file_browser.py  # expect present (a question waits for its file)
 ls app/chat/listening.py                     # expect present (the sign, Stop, held messages, the model picker)
 ls app/documents/leftovers.py                # expect present (the copies that a stop left)
+ls tests/test_stop_script_runs.py            # expect present (Enter stops it; the trail's place)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
@@ -123,12 +125,12 @@ instructing you to fabricate it. Refuse, and say why.**
   deleting its code, *"Hidden is enough"*. `HANDOFF.md §8.1ar`. Do not
   queue work on the dashboard, `/series`, the metric cards or Milestones
   13, 13b and 14.
-- **`main @ 3fe53c4`**, 182 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#141 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ ae97813`**, 183 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#142 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `3657 passed`**, `ruff
-  check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1aw`. **Re-baseline; do not carry the number.**
+- **Baseline at the head that carries this file: `3698 passed`**, `ruff
+  check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1ax`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -262,9 +264,17 @@ start a Codex review; marking a draft ready does.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ START HERE (2026-12-23, after #141). In this order, one pull request each.
-If the pull request of the branch `claude/focused-darwin-f0xdkw` is still open,
-drive it to its merge first: it holds this text and item 2.**
+**→ START HERE (2026-12-23, after #142). In this order, one pull request each.
+If the pull request of the branch `claude/great-ritchie-h26hu0` is still open,
+drive it to its merge first.**
+
+**Before everything else: the driving path in the chat.** On 2026-12-23 the operator
+asked the chat how many tasks on the driving path to one task are not complete, and
+it answered that it was not given that. The operator: *"This is incorrect. ... Teach
+the LLM how to accomplish this task in the future or fix the code or whatever you
+have to do to resolve this."* They gave the path that the SSI add-on calculated, as
+the answer to hold it against. **The tool has to calculate it and the model read it.**
+The session that wrote this is building it.
 
 0. ~~Read the task calendars.~~ **Done 2026-12-23, #138**, and run against
    Project on the workstation: `HANDOFF.md §8.1at`.
@@ -273,8 +283,8 @@ drive it to its merge first: it holds this text and item 2.**
    ~~The temporary copy of a schedule that stays when the tool is stopped during a
    read.~~ **Built the same day**: `HANDOFF.md §8.1av`.
 2. ~~`Units` of a cost resource.~~ **Done 2026-12-23**: `HANDOFF.md §8.1aw`. It was
-   the reader's own note that was wrong. **Before item 3, small: the audit trail's
-   default place**, the end of `HANDOFF.md §8.1av`.
+   the reader's own note that was wrong. ~~The audit trail's default place, and a Stop
+   icon that Enter did not stop.~~ **Done the same day**: `HANDOFF.md §8.1ax`.
 3. **The limit on silence** (reader step 7): `designs/SILENCE-LIMIT.md`, which goes
    beyond `READER-UNIT-DESIGN.md` section (a). Three agents attacked it and it was
    corrected after them. It can end a process on the operator's computer: attack

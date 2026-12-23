@@ -365,7 +365,7 @@ def test_the_stopper_knows_its_server_by_command_line_as_well_as_by_path() -> No
     line ``"<repository>\\.venv\\Scripts\\python.exe" -m app.main``.
     """
     text = _code(STOPPER)
-    assert "$ownerPath -eq $venvPython" in text
+    assert "$Path -eq $venvPython" in text
     assert "CommandLine" in text
     assert '"`"$venvPython`" -m app.main"' in text
     # What the launcher starts has to be what the stopper looks for.
@@ -378,6 +378,16 @@ def test_the_stopper_never_closes_before_it_can_be_read() -> None:
     text = _code(STOPPER)
     assert text.count("exit ") == 1, "an exit that skips Close-Script"
     assert 'Read-Host "Press Enter to close"' in text
+
+
+@pytest.mark.parametrize("path", BOTH, ids=lambda p: p.name)
+def test_what_the_scripts_run_is_plain_ascii(path: pathlib.Path) -> None:
+    """Windows PowerShell 5.1 reads a file without a byte order mark as ANSI.
+
+    A long dash in UTF-8 then ends in a curly quote, which PowerShell takes
+    for a quote: in a comment nothing happens, in a string the string ends.
+    """
+    assert _code(path).isascii()
 
 
 def test_the_stopper_warns_that_conversations_are_lost() -> None:
@@ -397,7 +407,7 @@ def test_the_stopper_verifies_the_port_actually_freed() -> None:
     """Reporting success while the port is still held is the failure."""
     text = _code(STOPPER)
     assert "$stopped" in text
-    assert "still held" in text
+    assert "still holds port" in text
 
 
 def test_a_missing_server_is_not_an_error() -> None:

@@ -5,7 +5,7 @@ Puts **two** icons on your Desktop:
 | Icon | What it does |
 |---|---|
 | **Analyst AI** | Starts the tool and opens the chat interface in your browser. |
-| **Analyst AI - Stop** | Stops the server, after asking you to confirm. |
+| **Analyst AI - Stop** | Stops the server. It asks first, and Enter means yes. |
 
 Two icons rather than one that toggles, deliberately: a toggle cannot
 show its own state, so an analyst unsure whether the tool is running
@@ -87,10 +87,16 @@ open conversation**. Conversations are held in memory and never written
 to disk, so they cannot be recovered. Project workspaces live on disk
 and are unaffected.
 
+**Enter stops it; N and Enter leaves it running.** The last thing the
+window says is what happened: **STOPPED**, **NOT STOPPED** with the reason,
+or **NOT CONFIRMED** if something went wrong on the way. It stays open until
+you press Enter again. The page in the browser stays open too, but no longer
+works.
+
 It also refuses to stop anything this repository did not start. It finds
-whatever is listening on the port, compares that process's executable
-against this repository's own `.venv`, and exits without touching it if
-they differ — so it cannot take down an unrelated Python process that
+whatever is listening on the port, looks whether that process was started
+with this repository's own `.venv`, and does not touch it if it was not or
+if Windows does not say — so it cannot take down an unrelated Python process that
 happens to hold port 5000.
 
 ## Remove
@@ -108,6 +114,20 @@ if you installed one before the tool was renamed.
 powershell -ExecutionPolicy Bypass -File scripts\Start-AnalystAI.ps1
 powershell -ExecutionPolicy Bypass -File scripts\Stop-AnalystAI.ps1
 ```
+
+## The record of what left this computer
+
+Every question that goes to the gateway, and every one that was refused, is
+one line in a file: when, to which gateway, which model, how many bytes. No
+question, no answer and nothing from a file is in it. The file is
+
+`%LOCALAPPDATA%\AnalystAI-Log\ai-transactions.jsonl`
+
+unless the variable `EGRESS_LOG_PATH` names another one. That folder stays
+when you sign out and is not in OneDrive. Before 2026-12-23 the default was
+the temporary folder, which on a remote desktop can go with the session. If
+you name a place of your own, keep it outside OneDrive and outside this
+repository.
 
 ## What it does and does not change
 

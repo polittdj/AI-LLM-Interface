@@ -43,6 +43,23 @@ def _reset_real_provider() -> Iterator[None]:
     _provider_module._real_provider = None
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _the_suite_has_an_audit_trail_of_its_own(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[None]:
+    """No test writes into the trail of whoever runs the suite.
+
+    Tests are refused by the gateway's gate on purpose, and each refusal is
+    a line in the audit trail. Its default place is a real folder of the
+    user's, and on the operator's computer ``EGRESS_LOG_PATH`` names the
+    real one.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        trail = tmp_path_factory.mktemp("egress") / "ai-transactions.jsonl"
+        patch.setenv("EGRESS_LOG_PATH", str(trail))
+        yield
+
+
 # ---------------------------------------------------------------------------
 # The legacy schedule pages are off unless a test asks for them
 # ---------------------------------------------------------------------------
