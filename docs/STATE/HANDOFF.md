@@ -866,9 +866,9 @@ Downgrading the ATO halt without wiring this would have removed a hard
 control and replaced it with a module that does not run. The log was
 therefore wired **first**, and the gate loosened second:
 
-* `egress_log_path()` resolves `EGRESS_LOG_PATH`, defaulting under the
-  system temp directory — the same opt-in-persistence posture as
-  `PROJECT_ROOT`, and never inside the repository so the trail cannot
+* `egress_log_path()` resolves `EGRESS_LOG_PATH`, defaulting to a folder of
+  the user's (`§8.1ax`; under the system temp directory until 2026-12-23),
+  and never inside the repository so the trail cannot
   be committed. Per `CLAUDE.md §1` the operator's chosen path must be
   outside OneDrive: the records hold no content, but a synced trail
   still replicates evidence of CUI activity to cloud storage.
@@ -5670,6 +5670,14 @@ the script ended there and its window closed with it, so nothing was said at all
 And the process is asked for again after the question, which can stand for hours,
 because Windows gives a process number out again.
 
+**The reviewing agent found what twenty deliberate breakages had not.** "Nobody
+listens" and "the query failed" are both an error to `Get-NetTCPConnection`, and
+silencing them made a failed query a green STOPPED. The first stand-in for it threw
+where the cmdlet does not, and took any argument, so neither that nor a wrong
+argument could show. **A stand-in for Windows has to refuse a wrong call.** It also
+says now when Analyst AI runs on another port, and ends ours when something else
+listens on the same one.
+
 `tests/test_stop_script_runs.py` **runs** the script in PowerShell, with the port and
 the processes made up. The tests before it looked for words in its text and were all
 green while it did the wrong thing. They skip where there is no PowerShell, as in the
@@ -5692,5 +5700,5 @@ now (`conftest.py`).
 **Left as it is**: `PROJECT_ROOT` still defaults to the temporary folder, on purpose
 (`app/projects/store.py`), because it holds content. The operator has it set.
 
-Suite: **`3692 passed`**, `ruff` clean. Twenty deliberate
-breakages, all caught, each by a test of what was broken.
+Suite: **`3698 passed`**, `ruff` clean. Thirty-three deliberate breakages of the code as it is
+now, all caught.

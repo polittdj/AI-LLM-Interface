@@ -365,7 +365,7 @@ def test_the_stopper_knows_its_server_by_command_line_as_well_as_by_path() -> No
     line ``"<repository>\\.venv\\Scripts\\python.exe" -m app.main``.
     """
     text = _code(STOPPER)
-    assert "$ownerPath -eq $venvPython" in text
+    assert "$Path -eq $venvPython" in text
     assert "CommandLine" in text
     assert '"`"$venvPython`" -m app.main"' in text
     # What the launcher starts has to be what the stopper looks for.
@@ -407,7 +407,7 @@ def test_the_stopper_verifies_the_port_actually_freed() -> None:
     """Reporting success while the port is still held is the failure."""
     text = _code(STOPPER)
     assert "$stopped" in text
-    assert "still held" in text
+    assert "still holds port" in text
 
 
 def test_a_missing_server_is_not_an_error() -> None:

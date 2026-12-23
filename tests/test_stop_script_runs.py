@@ -28,44 +28,87 @@ SCRIPT = ROOT / "scripts" / "Stop-AnalystAI.ps1"
 HARNESS = r"""
 param([string]$Script, [string]$Answers, [string]$Case, [switch]$Force)
 
-$global:made    = $Case
-$global:held    = $Case -ne 'nothing listens'
-$global:holder  = 4242
-$global:ended   = @()
-$global:replies = [System.Collections.Queue]::new()
+$global:made     = $Case
+$global:asked    = 0
+$global:holders  = switch ($Case) {
+    'nothing listens'      { @() }
+    'on another port'      { @() }
+    'another one as well'  { @(77, 4242) }
+    'not ours'             { @(77) }
+    default                { @(4242) }
+}
+$global:ended    = @()
+$global:slept    = 0
+$global:replies  = [System.Collections.Queue]::new()
 foreach ($one in $Answers.Split('|')) { $global:replies.Enqueue($one) }
 $root = Split-Path -Parent (Split-Path -Parent $Script)
-$global:python = Join-Path $root '.venv\Scripts\python.exe'
+$global:ours = "`"$(Join-Path $root '.venv\Scripts\python.exe')`" -m app.main"
 
+# A wrong argument has to be as wrong here as it is on Windows.
+function Expect($What, $Given, $Wanted) {
+    if ("$Given" -ne "$Wanted") { Write-Host "WRONG CALL: $What is '$Given'"; exit 99 }
+}
 function Get-NetTCPConnection {
     [CmdletBinding()] param($LocalPort, $State)
-    if ($global:made -eq 'the check breaks' ) { throw 'made-up fault' }
-    if ($global:held) { [pscustomobject]@{ OwningProcess = $global:holder } }
+    Expect 'LocalPort' $LocalPort 5000
+    Expect 'State' $State 'Listen'
+    $global:asked += 1
+    $late = $global:made -eq 'the second check breaks' -and $global:asked -eq 2
+    if ($late -or $global:made -eq 'the check breaks') {
+        Write-Error 'made-up fault' -Category NotSpecified
+        return
+    }
+    if (-not $global:holders) {
+        # What the cmdlet does when there is none: an error, and no answer.
+        Write-Error 'No MSFT_NetTCPConnection objects found' -Category ObjectNotFound
+        return
+    }
+    foreach ($one in $global:holders) { [pscustomobject]@{ OwningProcess = $one } }
 }
 function Get-Process {
     [CmdletBinding()] param($Id)
-    if ($global:made -eq 'unreadable') { return }
+    if ($global:made -eq 'unreadable') {
+        Write-Error 'Cannot find a process' -Category ObjectNotFound
+        return
+    }
     [pscustomobject]@{ Id = $Id; ProcessName = 'python'; Path = 'installed-python' }
 }
 function Get-CimInstance {
-    [CmdletBinding()] param($ClassName, $Filter)
-    $line = "`"$($global:python)`" -m app.main"
-    if ($global:made -eq 'not ours') { $line = 'python notebook.py' }
-    [pscustomobject]@{ CommandLine = $line }
+    [CmdletBinding()] param([Parameter(Position = 0)]$ClassName, $Filter)
+    Expect 'ClassName' $ClassName 'Win32_Process'
+    if ($global:made -eq 'unreadable') { Write-Error 'Access denied'; return }
+    switch ($Filter) {
+        'ProcessId=4242' { [pscustomobject]@{ CommandLine = $global:ours } }
+        'ProcessId=77'   { [pscustomobject]@{ CommandLine = 'python notebook.py' } }
+        "Name LIKE 'python%'" {
+            [pscustomobject]@{ CommandLine = $null }
+            [pscustomobject]@{ CommandLine = 'python notebook.py' }
+            if ($global:made -eq 'on another port') {
+                [pscustomobject]@{ CommandLine = "$($global:ours)" }
+            }
+        }
+        default { Expect 'Filter' $Filter 'one that is known here' }
+    }
 }
 function Stop-Process {
     [CmdletBinding()] param($Id)
     $global:ended += $Id
-    if ($global:made -eq 'refused') { throw 'Access is denied' }
-    if ($global:made -ne 'will not die') { $global:held = $false }
+    if ($global:made -eq 'refused') { Write-Error 'Access is denied'; return }
+    if ($global:made -notin 'will not die', 'dies slowly') {
+        $global:holders = @($global:holders | Where-Object { $_ -ne $Id })
+    }
 }
-function Start-Sleep { [CmdletBinding()] param($Milliseconds) }
+function Start-Sleep {
+    [CmdletBinding()] param($Milliseconds)
+    $global:slept += $Milliseconds
+    if ($global:made -eq 'dies slowly' -and $global:slept -ge 4000) { $global:holders = @() }
+}
 function Read-Host {
     param($Prompt)
     Write-Host "ASKED: $Prompt"
     if ($Prompt -like '*close*') { return '' }
-    if ($global:made -eq 'ends by itself') { $global:held = $false }
-    if ($global:made -eq 'another took the port') { $global:holder = 77 }
+    if ($global:made -eq 'ends by itself') { $global:holders = @() }
+    if ($global:made -eq 'another took the port') { $global:holders = @(77) }
     $global:replies.Dequeue()
 }
 
@@ -157,6 +200,7 @@ def test_the_question_says_what_enter_does(stop) -> None:
         ("refused", "4242"),
         ("will not die", "4242"),
         ("another took the port", ""),
+        ("on another port", ""),
     ],
 )
 def test_whatever_did_not_stop_ends_in_not_stopped(stop, case: str, ended: str) -> None:
@@ -171,17 +215,35 @@ def test_the_reason_windows_gave_is_shown(stop) -> None:
     assert "Access is denied" in stop("", "refused").verdict
 
 
-@pytest.mark.parametrize("case", ["nothing listens", "ends by itself"])
-def test_one_that_is_not_running_ends_in_stopped(stop, case: str) -> None:
-    run = stop("", case)
+@pytest.mark.parametrize(
+    ("answer", "case"), [("", "nothing listens"), ("", "ends by itself"), ("n", "ends by itself")]
+)
+def test_one_that_is_not_running_ends_in_stopped(stop, answer: str, case: str) -> None:
+    run = stop(answer, case)
     assert run.ended == ""
     assert run.verdict.startswith("STOPPED.")
     assert run.code == 0
 
 
-def test_a_fault_of_the_script_is_told_and_waits_to_be_read(stop) -> None:
-    """The window closes with the script: a fault was a flash of red."""
-    run = stop("", "the check breaks")
+@pytest.mark.parametrize("case", ["another one as well", "dies slowly"])
+def test_ours_is_ended_and_no_other(stop, case: str) -> None:
+    run = stop("", case)
+    assert run.ended == "4242"
+    assert run.verdict.startswith("STOPPED.")
+
+
+def test_a_process_that_cannot_be_read_is_not_called_somebody_elses(stop) -> None:
+    assert "cannot be told" in stop("", "unreadable").verdict
+
+
+@pytest.mark.parametrize("case", ["the check breaks", "the second check breaks"])
+def test_a_check_that_failed_is_not_taken_for_a_free_port(stop, case: str) -> None:
+    """Nobody listening and a query that failed are both an error to Windows.
+
+    And the window closes with the script: a fault was a flash of red.
+    """
+    run = stop("", case)
+    assert run.ended == ""
     assert run.verdict.startswith("NOT CONFIRMED.")
     assert "made-up fault" in run.verdict
     assert run.code == 1

@@ -94,9 +94,9 @@ you press Enter again. The page in the browser stays open too, but no longer
 works.
 
 It also refuses to stop anything this repository did not start. It finds
-whatever is listening on the port, compares that process's executable
-against this repository's own `.venv`, and exits without touching it if
-they differ — so it cannot take down an unrelated Python process that
+whatever is listening on the port, looks whether that process was started
+with this repository's own `.venv`, and does not touch it if it was not or
+if Windows does not say — so it cannot take down an unrelated Python process that
 happens to hold port 5000.
 
 ## Remove

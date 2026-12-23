@@ -27,7 +27,6 @@ from __future__ import annotations
 import json
 import pathlib
 import sys
-import tempfile
 
 import pytest
 
@@ -200,14 +199,10 @@ def test_the_default_place_elsewhere_is_the_users_state_folder(
     assert path.parent == tmp_path / "state" / "AnalystAI-Log"
 
 
-def test_the_sink_path_defaults_outside_the_repository_and_the_temporary_folder(
-    monkeypatch: pytest.MonkeyPatch,
-):
+def test_the_sink_path_defaults_outside_the_repository(monkeypatch: pytest.MonkeyPatch):
     """A trail inside the tree could be committed. It must not be."""
     path = _default_path(monkeypatch, sys.platform).resolve()
-    repo_root = pathlib.Path(__file__).resolve().parent.parent
-    assert repo_root not in path.parents
-    assert pathlib.Path(tempfile.gettempdir()).resolve() not in path.parents
+    assert pathlib.Path(__file__).resolve().parent.parent not in path.parents
 
 
 def test_a_user_without_a_home_folder_still_gets_an_answer(
@@ -227,6 +222,7 @@ def test_a_user_without_a_home_folder_still_gets_an_answer(
 
 
 def test_the_suite_does_not_write_into_the_users_own_trail(
+    tmp_path_factory: pytest.TempPathFactory,
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Tests are refused on purpose, and a real trail must not say so.
@@ -235,7 +231,7 @@ def test_the_suite_does_not_write_into_the_users_own_trail(
     is, a test's records go to a folder of the test run (``conftest.py``).
     """
     in_force = egress_log_path().resolve()
-    assert pathlib.Path(tempfile.gettempdir()).resolve() in in_force.parents
+    assert tmp_path_factory.getbasetemp().resolve() in in_force.parents
     assert in_force != _default_path(monkeypatch, sys.platform).resolve()
 
 
