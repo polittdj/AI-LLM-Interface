@@ -353,7 +353,9 @@ not modify them.
   had not waited for it, which is why the gate above has clause (4).
   (#124 was marked ready at `21:50:09Z`, 22 seconds before the merge, all
   from the API. It is not an incident: a session merged it under the
-  ruling.) Read what Codex did on the pull request in hand; the entry
+  ruling.) **It ran out again on 2026-12-23**, on #133, eleven seconds
+  after the ready mark: the session asked, and the operator had it merged
+  without. Read what Codex did on the pull request in hand; the entry
   below is the record of when it could not run, not a prediction.
 - **Until then its quota was exhausted every time.** Fifteen for fifteen across #95, #96, #100, #101,
   #103, #114, #115, #116, #117, #118, #119, #120, #121, #122 and #123. A report that #119 had no

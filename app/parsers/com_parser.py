@@ -172,6 +172,18 @@ _UNREADABLE = object()
 
 _CALENDAR_NOT_READ = "Task calendar"
 
+_COUNTED = {
+    "Tasks": "rows in its task table",
+    "Resources": "rows in its resource table",
+    "BaseCalendars": "base calendars",
+    "Assignments": "resource assignments",
+}
+"""What each collection holds, in the words of a refusal.
+
+A closed set, because the words reach the screen and the log: a phrase
+passed in by the caller could one day carry something from the file.
+"""
+
 _SCHEDULED_BY_PROJECT = frozenset(
     {"EarlyStart", "EarlyFinish", "LateStart", "LateFinish", "TotalSlack", "FreeSlack"}
 )
@@ -741,14 +753,6 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             working_days_per_week=working_days_per_week,
         )
 
-        # Build a name→hours_per_day lookup from the project's BaseCalendars
-        # collection so per-task calendar overrides can be resolved during
-        # the first pass without a second COM walk. Populated lazily; an
-        # empty dict means "no calendars iterable available".
-        task_calendar_hours: dict[str, float] = self._build_calendar_hours_map(
-            project
-        )
-
         # ------------------------------------------------------------
         # Pass 1 — tasks (by index per P15)
         # ------------------------------------------------------------
@@ -776,7 +780,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 continue
 
             try:
-                task = self._build_task(raw_task, task_calendar_hours)
+                task = self._build_task(raw_task)
             except ValueError as exc:
                 raise CorruptScheduleError(
                     f"Task UniqueID={unique_id} failed model validation: {exc}",
@@ -957,20 +961,12 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         Parser gotcha P15: materializing the whole COM ``Tasks``
         collection into a Python list doubles the COM round-trips
         and hits a wall on schedules with tens of thousands of
-        tasks. Iterating by index keeps traffic O(N). Falls back to
-        direct iteration when ``Count`` is unavailable (tests using
-        a plain Python list of :class:`FakeTask` doubles).
+        tasks. Iterating by index keeps traffic O(N).
         """
         raw = safe_get(project, "Tasks")
         if raw is None:
             return
-        count = safe_get(raw, "Count")
-        if count is None:
-            # Fixture path — raw is a plain Python iterable.
-            yield from raw
-            return
-        # Real COM path — 1-based indexing, ``Item`` accessor.
-        for i in range(1, int(count) + 1):
+        for i in range(1, self._count(raw, "Tasks") + 1):
             try:
                 item = when_free(partial(raw.Item, i))
             except ProjectBusyError:
@@ -984,19 +980,20 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
 
     # -- task building ---------------------------------------------------
 
-    def _build_task(
-        self, raw: Any, calendar_hours: dict[str, float] | None = None
-    ) -> Task:
+    def _build_task(self, raw: Any) -> Task:
         """Construct a validated :class:`Task` from a COM task row.
 
         Each field below cites the COM property and the skill
         section establishing the mapping (AC A6).
 
-        ``calendar_hours`` is the project-level name→hours_per_day map
-        used to resolve a task-specific calendar override into a
-        ``calendar_hours_per_day`` value. ``None`` or an empty map
-        forces every task's ``calendar_hours_per_day`` to ``None``
-        (meaning "inherit the project default").
+        Four model fields are left at their defaults, because Project
+        documents nothing to fill them from. ``is_loe``,
+        ``is_rolling_wave`` and ``is_schedule_margin`` have no property on
+        ``Task``. ``calendar_hours_per_day`` would need a calendar's
+        hours, and ``Calendar`` gives those only through ``WeekDays`` and
+        ``WorkWeeks``, which nothing here reads. Until 2026-12-23 the
+        first three were asked for by invented names, and the fourth
+        through a ``Calendar.HoursPerDay`` that does not exist.
         """
         # Identification
         unique_id = int(safe_get(raw, "UniqueID"))  # Task.UniqueID (skill §5)
@@ -1089,55 +1086,33 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         is_critical = bool(self._read(raw, unique_id, "Critical", False))
         # Inactive tasks (parser gotcha P13): flag preserved, still parsed.
         is_active = bool(self._read(raw, unique_id, "Active", True))
-        # ``is_loe`` / ``is_rolling_wave`` / ``is_schedule_margin`` are
-        # custom MSP fields with no uniform COM surface. Default False.
-        is_loe = bool(safe_get(raw, "IsLevelOfEffort", False))
-        is_rolling_wave = bool(safe_get(raw, "IsRollingWave", False))
-        is_schedule_margin = bool(safe_get(raw, "IsScheduleMargin", False))
         if safe_get(raw, "ExternalTask") is True:
             self._defaulted[
                 "The row stands for a task in another project's file and is "
                 "listed and counted here as if it were this file's own"
             ].append(unique_id)
 
-        # Task-specific calendar override. ``Task.Calendar`` is the
-        # calendar's name as a string, and the text "None" when the task
-        # inherits the project default, in which case
-        # calendar_hours_per_day stays None.
-        task_calendar_hours_per_day: float | None = None
-        task_calendar_name: str | None = None
-        cal_obj = self._read(raw, unique_id, "Calendar")
-        if cal_obj is not None:
-            # An object with a Name is accepted as well as the string.
-            if isinstance(cal_obj, str):
-                task_calendar_name = cal_obj or None
-            else:
-                task_calendar_name = safe_get(cal_obj, "Name")
-        if task_calendar_name and task_calendar_name != _NO_TASK_CALENDAR:
-            hours = (calendar_hours or {}).get(task_calendar_name)
-            if hours is None:
-                self._defaulted[
-                    f"{_CALENDAR_NOT_READ} {task_calendar_name!r} was not read. "
-                    f"Microsoft Project's dates and slack follow its working "
-                    f"hours and holidays; anything this tool calculates itself "
-                    f"does not"
-                ].append(unique_id)
-            else:
-                task_calendar_hours_per_day = hours
+        # A calendar of the task's own. ``Task.Calendar`` is the calendar's
+        # name as a string, and the text "None" when the task inherits the
+        # project's. An object with a Name is accepted as well.
+        calendar = self._read(raw, unique_id, "Calendar")
+        if calendar is not None and not isinstance(calendar, str):
+            calendar = safe_get(calendar, "Name")
+        if calendar and calendar != _NO_TASK_CALENDAR:
+            self._defaulted[
+                f"{_CALENDAR_NOT_READ} {calendar!r} was not read. "
+                f"Microsoft Project's dates and slack follow its working "
+                f"hours and holidays; anything this tool calculates itself "
+                f"does not"
+            ].append(unique_id)
 
-        # Resource count — len(Task.Assignments). COM exposes Count.
+        # Resource count — Task.Assignments.Count.
         assignments = self._read(raw, unique_id, "Assignments")
-        if assignments is None:
-            resource_count = 0
-        else:
-            count = safe_get(assignments, "Count")
-            if count is None:
-                try:
-                    resource_count = sum(1 for _ in assignments)
-                except TypeError:
-                    resource_count = 0
-            else:
-                resource_count = int(count)
+        resource_count = (
+            0
+            if assignments is None
+            else self._count(assignments, "Assignments", unique_id)
+        )
 
         return Task(
             unique_id=unique_id,
@@ -1170,11 +1145,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             is_summary=is_summary,
             is_critical_from_msp=is_critical,
             is_active=is_active,
-            is_loe=is_loe,
-            is_rolling_wave=is_rolling_wave,
-            is_schedule_margin=is_schedule_margin,
             resource_count=resource_count,
-            calendar_hours_per_day=task_calendar_hours_per_day,
         )
 
     # -- resources + assignments -----------------------------------------
@@ -1192,7 +1163,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         resources: list[Resource] = []
         raw_resources = safe_get(project, "Resources")
         if raw_resources is not None:
-            for raw in self._iter_collection(raw_resources, "resource"):
+            for raw in self._iter_collection(raw_resources, "Resources", counted_as="resource"):
                 if raw is None:
                     continue
                 rid = safe_get(raw, "UniqueID")
@@ -1226,7 +1197,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
         assignments: list[ResourceAssignment] = []
         raw_tasks = safe_get(project, "Tasks")
         if raw_tasks is not None:
-            for raw_task in self._iter_collection(raw_tasks):
+            for raw_task in self._iter_collection(raw_tasks, "Tasks"):
                 if raw_task is None:
                     continue
                 tuid = safe_get(raw_task, "UniqueID")
@@ -1235,7 +1206,9 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                 raw_assigns = safe_get(raw_task, "Assignments")
                 if raw_assigns is None:
                     continue
-                for raw_a in self._iter_collection(raw_assigns, "resource assignment"):
+                for raw_a in self._iter_collection(
+                    raw_assigns, "Assignments", tuid, counted_as="resource assignment"
+                ):
                     if raw_a is None:
                         continue
                     ruid = safe_get(raw_a, "ResourceUniqueID")
@@ -1264,46 +1237,6 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
                         ) from exc
 
         return resources, assignments
-
-    # -- calendar hours map (task-level override lookup) -----------------
-
-    def _build_calendar_hours_map(self, project: Any) -> dict[str, float]:
-        """Return a name→hours_per_day map from ``project.BaseCalendars``.
-
-        **Empty on a real file.** Project's ``Calendar`` object documents
-        no ``HoursPerDay``; its hours are only in ``WeekDays`` and
-        ``WorkWeeks``, which nothing here reads yet. The lookup stays so
-        that a reader able to supply the figure has somewhere to put it,
-        and a task whose calendar does not resolve is recorded in
-        ``reader_notes``.
-
-        Used by :meth:`_build_task` to resolve a task-specific calendar
-        assignment into a concrete ``calendar_hours_per_day`` value
-        without a second COM walk. Calendars that do not expose a
-        parseable ``HoursPerDay`` are omitted; the task-level resolver
-        treats omission as "override unresolved" and falls back to the
-        project default per Block 2 §4.2(3).
-        """
-        out: dict[str, float] = {}
-        raw_calendars = safe_get(project, "BaseCalendars")
-        if raw_calendars is None:
-            return out
-        for raw in self._iter_collection(raw_calendars):
-            if raw is None:
-                continue
-            cal_name = safe_get(raw, "Name")
-            if not cal_name:
-                continue
-            hpd_raw = safe_get(raw, "HoursPerDay")
-            if hpd_raw is None:
-                continue
-            try:
-                hpd = float(hpd_raw)
-            except (TypeError, ValueError):
-                continue
-            if hpd > 0:
-                out[cal_name] = hpd
-        return out
 
     # -- calendars --------------------------------------------------------
 
@@ -1339,7 +1272,7 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             )
             return calendars
 
-        for raw in self._iter_collection(raw_calendars):
+        for raw in self._iter_collection(raw_calendars, "BaseCalendars"):
             if raw is None:
                 continue
             try:
@@ -1367,20 +1300,49 @@ class MPProjectParser(AbstractContextManager["MPProjectParser"]):
             )
         return calendars
 
-    # -- generic COM iterator --------------------------------------------
+    # -- collections ------------------------------------------------------
 
-    def _iter_collection(self, raw: Any, counted_as: str | None = None) -> Any:
-        """Iterate a COM collection by index when ``Count`` exists.
+    def _count(self, raw: Any, which: str, unique_id: int | None = None) -> int:
+        """``raw.Count``, or no schedule at all.
 
-        Falls back to plain Python iteration for fixture paths. An item
-        that raises is yielded as ``None``, and counted under
+        How many there are is the one thing that shows a collection was
+        read to its end. The operator decided on 2026-12-23 that a value
+        Project will not give refuses the file
+        (``docs/STATE/READER-UNIT-DESIGN.md``, decision 2). Walking the
+        collection without its count, as this did where ``Count`` failed,
+        could end early and look whole.
+
+        ``which`` is a key of ``_COUNTED``; ``unique_id`` is the task's,
+        for a collection that belongs to one. The error's number is kept,
+        because a Project that has gone away fails here as well, and only
+        the number tells that from a refusal.
+        """
+        try:
+            return int(when_free(partial(getattr, raw, "Count")))
+        except ProjectBusyError:
+            raise
+        except Exception as exc:
+            raise CorruptScheduleError(
+                f"MS Project would not give {which}.Count (UniqueID={unique_id}): {exc}",
+                reason=f"Microsoft Project would not give the number of {_COUNTED[which]}"
+                + (f" on UID {unique_id}" if unique_id is not None else "")
+                + f" ({failure_code(exc)})",
+            ) from exc
+
+    def _iter_collection(
+        self,
+        raw: Any,
+        which: str,
+        unique_id: int | None = None,
+        *,
+        counted_as: str | None = None,
+    ) -> Any:
+        """Every item of a COM collection, by its one-based index.
+
+        An item that raises is yielded as ``None``, and counted under
         ``counted_as`` when the caller has not already counted it.
         """
-        count = safe_get(raw, "Count")
-        if count is None:
-            yield from raw
-            return
-        for i in range(1, int(count) + 1):
+        for i in range(1, self._count(raw, which, unique_id) + 1):
             try:
                 item = when_free(partial(raw.Item, i))
             except ProjectBusyError:

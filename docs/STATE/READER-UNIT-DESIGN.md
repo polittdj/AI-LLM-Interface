@@ -29,8 +29,18 @@ Nothing here ran against Microsoft Project: I read the code at 53edc35, re-ran t
 
 ## Three decisions that are the operator's
 
-Put to the operator on 2026-12-22. **Record the answers here, in their words,
-before building.**
+**Answered 2026-12-23.** Each was put as a question with two written answers,
+the recommendation marked as such, and the operator picked. The words below are
+those of the answer picked, written by the session; the operator added none.
+
+1. A link the tool cannot follow: **"Read it, name the link"**. The file is
+   read, the link is quoted word for word and counted, and the read is never
+   called plainly "read in full".
+2. A value Project will not give after three tries: **"Refuse the file"**. The
+   message names every value refused and for how many tasks.
+3. A backstop on every read: **"Keep 60 minutes"**.
+
+The questions as this design first worded them:
 
 1. A link Microsoft Project lists and this tool read but cannot follow (a predecessor in another project's file, a lag written as a percentage, a unit it does not know, a row that is not in the file). Today the chat reads the file, leaves that link out of the links and quotes it whole in the text. Is that a skip in your sense? Your test file has none ('0 tasks with a link left out'), so either answer reads it the same. Recommendation: keep reading such a file, and never call that read plainly 'read in full': the line then says 'READ IN FULL for tasks, resources and resource assignments. K link(s) are written in a form this tool does not follow; they are quoted in the text and not followed.' on every surface. The alternative is to refuse, which makes any schedule with one link into another file unreadable in the chat.
 
@@ -380,7 +390,7 @@ RISKS AND GUARDS FOR (d)
 ## Build order
 
 1. Each step is a whole unit: its new tests are seen red first, the suite and ruff are green, it is pushed whole and merged under the gate of .claude/CLAUDE.md before the next begins. If the work stops after any step, what is merged is complete in itself and nothing is half done. No workstation figure goes into the repository in any step.
-2. The fake takes Project's shape (tests/fixtures/__init__.py and the tests that build it): Count-and-Item collections, blank rows, the two project counts, ExternalTask, Stop and Resume as NA, Resource.Assignments, the failure markers, the switch that makes the app raise once its process is ended; the calendar loses HoursPerDay. In the same step the reader loses its list fallbacks, the three unlisted task names and the calendar HoursPerDay ask, and the names test is added. Assertions stay as they are except where the list path or an invented name was the thing asserted. No behaviour changes on a real file.
+2. **Built 2026-12-23** (`HANDOFF.md §8.1as`), except the switch that makes the app raise once its process is ended, which goes in with step 4, its first use. The fake takes Project's shape (tests/fixtures/__init__.py and the tests that build it): Count-and-Item collections, blank rows, the two project counts, ExternalTask, Stop and Resume as NA, Resource.Assignments, the failure markers, the switch that makes the app raise once its process is ended; the calendar loses HoursPerDay. In the same step the reader loses its list fallbacks, the three unlisted task names and the calendar HoursPerDay ask, and the names test is added. Assertions stay as they are except where the list path or an invented name was the thing asserted. No behaviour changes on a real file.
 3. (d) Stop and Resume: the two model fields, the two reads, the two columns and the sentence, NOT_READ, the two --compare lines and the count line in the check.
 4. (c) Clean-up after a failed launch, on today's five-minute clock: the rule, the guard for an abandoned worker at both places, ProjectStartError with number, seconds and what the process table showed, the two 'not registered' numbers, the quiet period, the check stopping with the sentence.
 5. (b) part one, the proof, on today's two walks: the one counted read with its bounds and the liveness question; resources read first; no drop rules; the gates of B3; Schedule.read_check; IncompleteReadError; every substitution noted and counted; the block in the check, the sentence in the text, the line under the file. The second walk still runs and is held to each task's Count. Decision 1 is needed for the wording and decision 2 for the one switch before this step is finished. The operator can run acceptance steps 2 to 5 after this step: the read check must already say READ IN FULL with two walks.

@@ -51,6 +51,7 @@ from tests.fixtures import (
     FakeProject,
     FakeResource,
     FakeTask,
+    RowThatRaises,
     make_minimal_project,
 )
 
@@ -698,49 +699,31 @@ class TestCalendarHoursPerDayPropagation:
             schedule = _parse_with(parser, project)
         assert all(t.calendar_hours_per_day is None for t in schedule.tasks)
 
-    def test_parser_task_with_task_calendar_populates_hours(self) -> None:
-        """Task with a 24h/day elapsed-time calendar → 24.0."""
-        elapsed = FakeCalendar(name="Elapsed", hours_per_day=24.0)
-        standard = FakeCalendar(name="Standard", hours_per_day=8.0)
-        t = FakeTask(
-            unique_id=1,
-            task_id=1,
-            name="elapsed-task",
-            calendar="Elapsed",
-        )
-        project = FakeProject(
-            tasks=[t],
-            calendars=[standard, elapsed],
-        )
-        app = FakeMSProjectApp(project)
-        with _parser_with(app) as parser:
-            schedule = _parse_with(parser, project)
-        assert schedule.tasks[0].calendar_hours_per_day == 24.0
+    @pytest.mark.parametrize("given", ["its name", "an object with a name"])
+    def test_a_task_calendars_hours_are_not_known_and_are_named_as_not_read(
+        self, given: str
+    ) -> None:
+        """Also when the calendar is in the project's own list.
 
-    def test_parser_task_calendar_com_object_resolves(self) -> None:
-        """An object with a Name is accepted as well as the documented string."""
-        elapsed = FakeCalendar(name="Elapsed", hours_per_day=24.0)
-        standard = FakeCalendar(name="Standard", hours_per_day=8.0)
-        t = FakeTask(
-            unique_id=1,
-            task_id=1,
-            name="elapsed-task",
-            calendar=elapsed,
+        Two tests here had 24 hours a day come back, from a
+        ``Calendar.HoursPerDay`` that only the double had.
+        """
+        nights = FakeCalendar(name="Nights")
+        task = FakeTask(
+            unique_id=1, task_id=1, calendar="Nights" if given == "its name" else nights
         )
-        project = FakeProject(
-            tasks=[t],
-            calendars=[standard, elapsed],
-        )
-        app = FakeMSProjectApp(project)
-        with _parser_with(app) as parser:
+        project = FakeProject(tasks=[task], calendars=[FakeCalendar(), nights])
+        with _parser_with(FakeMSProjectApp(project)) as parser:
             schedule = _parse_with(parser, project)
-        assert schedule.tasks[0].calendar_hours_per_day == 24.0
+        assert schedule.tasks[0].calendar_hours_per_day is None
+        assert len(schedule.reader_notes) == 1
+        assert schedule.reader_notes[0].startswith("Task calendar 'Nights' was not read")
 
     def test_parser_task_with_unresolvable_calendar_name_falls_back_to_none(
         self, caplog
     ) -> None:
         """Unresolvable task calendar name → None + warning log."""
-        standard = FakeCalendar(name="Standard", hours_per_day=8.0)
+        standard = FakeCalendar(name="Standard")
         t = FakeTask(
             unique_id=1,
             task_id=1,
@@ -858,25 +841,78 @@ class TestLargeSchedule:
         # Mocked fixture is in-process; 30s is a loose upper bound.
         assert elapsed < 30.0
 
-    def test_indexed_iteration_when_count_available(self, tmp_path) -> None:
-        """Parser uses ``Count`` + ``Item(i)`` when available (real COM path)."""
+    @pytest.mark.parametrize(
+        ("which", "of_what"),
+        [
+            ("Tasks", "rows in its task table"),
+            ("Resources", "rows in its resource table"),
+            ("BaseCalendars", "base calendars"),
+            ("Assignments", "resource assignments on UID 7"),
+        ],
+    )
+    @pytest.mark.parametrize("strict", [True, False])
+    def test_a_collection_that_will_not_give_its_count_gives_no_schedule(
+        self, which: str, of_what: str, strict: bool
+    ) -> None:
+        """It was walked without one, and whatever came was taken for all of it."""
 
-        class IndexedTasks:
-            def __init__(self, items: list[FakeTask]) -> None:
-                self._items = items
-                self.Count = len(items)
+        class Countless:
+            def __iter__(self) -> Any:
+                return iter([FakeTask(unique_id=7, task_id=1)])
 
-            def Item(self, i: int) -> FakeTask:
-                return self._items[i - 1]
+            def Item(self, _i: int) -> Any:
+                return FakeTask(unique_id=7, task_id=1)
 
-        tasks = [FakeTask(unique_id=i, task_id=i, name=f"T{i}") for i in (1, 2, 3)]
-        project = FakeProject(tasks=tasks)
-        project.Tasks = IndexedTasks(tasks)  # type: ignore[assignment]
+        task = FakeTask(unique_id=7, task_id=1)
+        project = FakeProject(tasks=[task])
+        with _parser_with(FakeMSProjectApp(project)) as parser:
+            parser._strict_links = strict
+            assert len(_parse_with(parser, project).tasks) == 1
 
-        app = FakeMSProjectApp(project)
-        with _parser_with(app) as parser:
-            schedule = _parse_with(parser, project)
-        assert [t.unique_id for t in schedule.tasks] == [1, 2, 3]
+        setattr(task if which == "Assignments" else project, which, Countless())
+        with _parser_with(FakeMSProjectApp(project)) as parser:
+            parser._strict_links = strict
+            with pytest.raises(CorruptScheduleError) as exc:
+                _parse_with(parser, project)
+        assert exc.value.reason == (
+            f"Microsoft Project would not give the number of {of_what} (AttributeError)"
+        )
+
+    @pytest.mark.parametrize("which", ["Tasks", "Assignments"])
+    def test_a_count_refused_the_second_time_gives_no_schedule_either(self, which: str) -> None:
+        """Both are counted twice, and the assignments are read the second time.
+
+        They would be missing from a schedule that said nothing about it.
+        """
+
+        class CountedOnce:
+            def __init__(self, item: object) -> None:
+                self._item, self._asked = item, 0
+
+            @property
+            def Count(self) -> int:
+                self._asked += 1
+                if self._asked > 1:
+                    raise FakeComError(-2147023174, "The RPC server is unavailable.")
+                return 1
+
+            def Item(self, _i: int) -> object:
+                return self._item
+
+        assignment = FakeAssignment(resource_unique_id=1, task_unique_id=7)
+        task = FakeTask(unique_id=7, task_id=1, assignments=[assignment])
+        project = FakeProject(tasks=[task], resources=[FakeResource(unique_id=1)])
+        if which == "Tasks":
+            project.Tasks = CountedOnce(task)
+        else:
+            task.Assignments = CountedOnce(assignment)
+        with _parser_with(FakeMSProjectApp(project)) as parser:
+            with pytest.raises(CorruptScheduleError) as exc:
+                _parse_with(parser, project)
+        what = "rows in its task table" if which == "Tasks" else "resource assignments on UID 7"
+        assert what in exc.value.reason
+        # A Project that has gone away is told by its number and nothing else.
+        assert "0x800706BA" in exc.value.reason
 
 
 # ---------------------------------------------------------------------------
@@ -1204,16 +1240,7 @@ class TestReaderNotes:
         assert notes[0].endswith("UID 50")
 
     def test_a_row_that_raises_is_counted(self) -> None:
-        class Rows:
-            Count = 2
-
-            def Item(self, i: int) -> FakeTask:
-                if i == 2:
-                    raise OSError("RPC")
-                return FakeTask(unique_id=1, task_id=1)
-
-        project = FakeProject()
-        project.Tasks = Rows()
+        project = FakeProject(tasks=[FakeTask(unique_id=1, task_id=1), RowThatRaises()])
         schedule = self._tolerant(project)
         assert len(schedule.tasks) == 1
         assert schedule.reader_notes[0].startswith("1 row(s) of the task table")
@@ -1357,7 +1384,7 @@ class TestUnattendedOpen:
         assert {"set Visible", "set DisplayAlerts", "set AutomationSecurity"} <= refused
         assert app.closed and app.quit_called
 
-    @pytest.mark.parametrize("what", ["set", "open", "row", "Finish", "resource"])
+    @pytest.mark.parametrize("what", ["set", "open", "count", "row", "Finish", "resource"])
     def test_a_project_that_stays_busy_gives_no_schedule(self, monkeypatch, what: str) -> None:
         """It recovers before the last question, so only the wait itself can tell."""
         monkeypatch.setattr(_com_helpers, "BUSY_SECONDS", 0.0)
@@ -1375,10 +1402,13 @@ class TestUnattendedOpen:
                 return super().__getattribute__(name)
 
         class Items:
-            Count = 1
-
             def __init__(self, name: str, item: object) -> None:
                 self.name, self.item = name, item
+
+            @property
+            def Count(self) -> int:
+                busy("count")
+                return 1
 
             def Item(self, _i: int) -> object:
                 busy(self.name)
@@ -1506,10 +1536,10 @@ class TestUnattendedOpen:
                 @property
                 def Count(self) -> int:
                     app.ActiveProject = theirs
-                    return len(real)
+                    return real.Count
 
                 def Item(self, i: int) -> FakeTask:
-                    return real[i - 1]
+                    return real.Item(i)
 
             app._project.Tasks = Rows()
         with _parser_with(app) as parser:

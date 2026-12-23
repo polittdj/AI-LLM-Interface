@@ -12,6 +12,7 @@ synthetic numbers per
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -33,6 +34,94 @@ class _ComObject:
             setattr(self, k, v)
 
 
+class RowThatRaises:
+    """An entry of a :class:`FakeCollection` whose ``Item`` raises.
+
+    ``times`` tries raise and the next one answers ``then``; without
+    ``times`` every try raises. ``blank`` says whether Project's own count
+    (``NumberOfTasks``, ``NumberOfResources``) leaves the entry out, as it
+    does for a blank row. What ``Tasks.Item`` answers for a blank row over
+    automation is not documented and had not been seen when this was
+    written; Microsoft's VBA samples test such a row for ``Nothing``.
+    ``None`` in a collection stands for that answer, this for an error.
+    """
+
+    def __init__(self, then: Any = None, *, times: int | None = None, blank: bool = False) -> None:
+        assert (then is None) == (times is None), "what does it answer once it stops raising?"
+        self.then = then
+        self.blank = blank
+        self._left = times
+
+    def answer(self) -> Any:
+        if self._left == 0:
+            return self.then
+        if self._left is not None:
+            self._left -= 1
+        raise FakeComError(-2147352567, "Exception occurred.")
+
+
+class FakeCollection:
+    """``Count`` and a one-based ``Item``, and no other way in.
+
+    The doubles held plain Python lists until 2026-12-23, so the parser
+    kept a second path for them, and nearly every test took the path that
+    Microsoft Project never does. This cannot be iterated, measured with
+    ``len`` or indexed from zero.
+    """
+
+    def __init__(self, items: Sequence[Any] = ()) -> None:
+        self._items = list(items)
+
+    @property
+    def Count(self) -> int:
+        return len(self._items)
+
+    def Item(self, index: int, /) -> Any:
+        if not 1 <= index <= len(self._items):
+            raise FakeComError(-2147352567, "Exception occurred.")
+        item = self._items[index - 1]
+        return item.answer() if isinstance(item, RowThatRaises) else item
+
+    def _not_blank(self) -> list[Any]:
+        """What Project counts: every entry that is not a blank row.
+
+        ``None`` here is an entry that is there and never answers.
+        """
+        return [
+            item.then if isinstance(item, RowThatRaises) else item
+            for item in self._items
+            if item is not None and not (isinstance(item, RowThatRaises) and item.blank)
+        ]
+
+
+class _CollectionProperty:
+    """A property that holds a list as a :class:`FakeCollection`.
+
+    ``None`` and any other object are kept as they are, so a test can still
+    take a collection away or put one of its own in.
+    """
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self._name = name
+
+    def __get__(self, holder: Any, owner: type | None = None) -> Any:
+        if holder is None:
+            return self
+        try:
+            return vars(holder)[self._name]
+        except KeyError:
+            raise AttributeError(self._name) from None
+
+    def __set__(self, holder: Any, value: Any) -> None:
+        if isinstance(value, (list, tuple)):
+            value = FakeCollection(value)
+        if isinstance(value, FakeCollection):
+            for item in value._not_blank():
+                if isinstance(item, FakeResource):
+                    item._project = holder
+        vars(holder)[self._name] = value
+
+
 class FakeTask(_ComObject):
     """Stand-in for an MS Project ``Task`` COM object.
 
@@ -40,7 +129,14 @@ class FakeTask(_ComObject):
     attributes. Defaults mirror MS Project's defaults for a freshly-
     inserted task (FixedUnits, ASAP, no constraint date, not a
     summary, not a milestone, active).
+
+    ``Stop`` and ``Resume`` are the text ``"NA"`` until progress is
+    entered: Microsoft's property page says so of ``Resume``, and its field
+    page of both. The default is that and nothing cleverer, so a test with
+    progress on a task gives both itself.
     """
+
+    Assignments = _CollectionProperty()
 
     def __init__(
         self,
@@ -76,8 +172,11 @@ class FakeTask(_ComObject):
         critical: bool = False,
         active: bool = True,
         predecessors: str = "",
-        assignments: list[FakeAssignment] | None = None,
+        assignments: Sequence[Any] | FakeCollection | None = None,
         calendar: Any = "None",
+        external: bool = False,
+        stop: Any = "NA",
+        resume: Any = "NA",
     ) -> None:
         super().__init__(
             UniqueID=unique_id,
@@ -112,8 +211,11 @@ class FakeTask(_ComObject):
             Critical=critical,
             Active=active,
             Predecessors=predecessors,
-            Assignments=assignments or [],
+            Assignments=[] if assignments is None else assignments,
             Calendar=calendar,
+            ExternalTask=external,
+            Stop=stop,
+            Resume=resume,
         )
 
 
@@ -137,7 +239,13 @@ class FakeAssignment(_ComObject):
 
 
 class FakeResource(_ComObject):
-    """Stand-in for an MS Project ``Resource`` COM object."""
+    """Stand-in for an MS Project ``Resource`` COM object.
+
+    ``Assignments`` is every assignment to it that the tasks of its project
+    hold, the same objects, unless a test sets it. One that raises on the
+    task's side is in it when it has an answer to give, and a task whose
+    assignments a test took away or replaced adds none.
+    """
 
     def __init__(
         self,
@@ -159,18 +267,40 @@ class FakeResource(_ComObject):
             Group=group,
             MaxUnits=max_units,
         )
+        self._project: FakeProject | None = None
+        self._assignments: FakeCollection | None = None
+
+    @property
+    def Assignments(self) -> FakeCollection:
+        if self._assignments is not None:
+            return self._assignments
+        rows = self._project.Tasks if self._project is not None else None
+        tasks = rows._not_blank() if isinstance(rows, FakeCollection) else []
+        held = [getattr(task, "Assignments", None) for task in tasks]
+        return FakeCollection(
+            [
+                assignment
+                for collection in held
+                if isinstance(collection, FakeCollection)
+                for assignment in collection._not_blank()
+                if assignment is not None and assignment.ResourceUniqueID == self.UniqueID
+            ]
+        )
+
+    @Assignments.setter
+    def Assignments(self, value: Sequence[FakeAssignment]) -> None:
+        self._assignments = FakeCollection(value)
 
 
 class FakeCalendar(_ComObject):
-    """Stand-in for an MS Project ``Calendar`` COM object."""
+    """Stand-in for an MS Project ``Calendar`` COM object.
 
-    def __init__(
-        self,
-        *,
-        name: str = "Standard",
-        hours_per_day: float = 8.0,
-    ) -> None:
-        super().__init__(Name=name, HoursPerDay=hours_per_day)
+    It has no ``HoursPerDay``, because Project's has none. This double had
+    one until 2026-12-23, and two tests passed on it.
+    """
+
+    def __init__(self, *, name: str = "Standard") -> None:
+        super().__init__(Name=name)
 
 
 class FakeProject(_ComObject):
@@ -181,7 +311,17 @@ class FakeProject(_ComObject):
     double used to supply ``MinutesPerWeek``, ``DefaultCalendarName`` and
     ``Calendars``, none of which exists, so the parser read invented
     values in every test and a default in every real file.
+
+    ``NumberOfTasks`` and ``NumberOfResources`` are counted from the rows
+    held here, "not including blank entries" as Microsoft words both.
+    Whether Project's count includes a row that stands for another
+    project's task is not documented: ``counts_external_tasks`` is either
+    answer. A test sets either count only to make it wrong.
     """
+
+    Tasks = _CollectionProperty()
+    Resources = _CollectionProperty()
+    BaseCalendars = _CollectionProperty()
 
     def __init__(
         self,
@@ -190,26 +330,57 @@ class FakeProject(_ComObject):
         status_date: Any = None,
         project_start: datetime | None = None,
         project_finish: datetime | None = None,
-        tasks: list[FakeTask] | None = None,
-        resources: list[FakeResource] | None = None,
-        calendars: list[FakeCalendar] | None = None,
+        tasks: Sequence[FakeTask | RowThatRaises | None] | FakeCollection = (),
+        resources: Sequence[FakeResource | RowThatRaises | None] | FakeCollection = (),
+        calendars: Sequence[FakeCalendar] | FakeCollection | None = None,
         hours_per_day: float = 8.0,
         hours_per_week: float = 40.0,
         default_calendar_name: str = "Standard",
+        counts_external_tasks: bool = True,
     ) -> None:
+        self._counts_external_tasks = counts_external_tasks
+        self._number_of_tasks: int | None = None
+        self._number_of_resources: int | None = None
         super().__init__(
             Name=name,
             StatusDate=status_date,
             ProjectStart=project_start,
             ProjectFinish=project_finish,
-            Tasks=tasks or [],
-            Resources=resources or [],
+            Tasks=tasks,
+            Resources=resources,
             BaseCalendars=calendars
             or [FakeCalendar(name=default_calendar_name)],
             Calendar=FakeCalendar(name=default_calendar_name),
             HoursPerDay=hours_per_day,
             HoursPerWeek=hours_per_week,
         )
+
+    @property
+    def NumberOfTasks(self) -> int:
+        if self._number_of_tasks is not None:
+            return self._number_of_tasks
+        if not isinstance(self.Tasks, FakeCollection):
+            return self.Tasks.Count  # a test's own, taken to hold no blank row
+        return sum(
+            task is None or self._counts_external_tasks or not task.ExternalTask
+            for task in self.Tasks._not_blank()
+        )
+
+    @NumberOfTasks.setter
+    def NumberOfTasks(self, value: int) -> None:
+        self._number_of_tasks = value
+
+    @property
+    def NumberOfResources(self) -> int:
+        if self._number_of_resources is not None:
+            return self._number_of_resources
+        if not isinstance(self.Resources, FakeCollection):
+            return self.Resources.Count
+        return len(self.Resources._not_blank())
+
+    @NumberOfResources.setter
+    def NumberOfResources(self, value: int) -> None:
+        self._number_of_resources = value
 
 
 class FakeComError(Exception):
@@ -335,6 +506,9 @@ def make_minimal_project(
         remaining_duration=0,
         actual_duration=2400,
         percent_complete=100.0,
+        # An inference: Microsoft's pages do not say what a completed task
+        # gives (docs/STATE/READER-UNIT-DESIGN.md, D1).
+        stop=datetime(2025, 1, 8, 17, 0, 0),
     )
     t2 = FakeTask(
         unique_id=20,
@@ -358,10 +532,12 @@ def make_minimal_project(
 __all__ = [
     "FakeAssignment",
     "FakeCalendar",
+    "FakeCollection",
     "FakeComError",
     "FakeMSProjectApp",
     "FakeProject",
     "FakeResource",
     "FakeTask",
+    "RowThatRaises",
     "make_minimal_project",
 ]

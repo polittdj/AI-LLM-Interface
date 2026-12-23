@@ -158,7 +158,9 @@ class Task(BaseModel):
     but is out of the plan: Microsoft Project does not schedule it."""
 
     is_loe: bool = False
-    """Level-of-Effort flag (typically a custom MS Project field).
+    """Level-of-Effort flag (typically a custom MS Project field). The
+    COM parser never sets this one or the two below: Microsoft documents
+    no property on ``Task`` for any of them.
     Excluded from ``Total Tasks`` per DCMA §3."""
 
     is_rolling_wave: bool = False
@@ -184,11 +186,12 @@ class Task(BaseModel):
         default=None,
         description=(
             "Hours-per-day factor from this task's assigned task "
-            "calendar, if the task has a task-specific calendar. "
-            "None means the task uses the project's default calendar "
-            "(see Schedule.project_calendar_hours_per_day). Populated "
-            "at parse time by the COM parser by resolving the task's "
-            "calendar_name against the project's Calendar collection. "
+            "calendar, if the task has a task-specific calendar and its "
+            "hours are known. None means the project's default is used "
+            "(see Schedule.project_calendar_hours_per_day). The COM "
+            "parser never sets it: Microsoft Project's Calendar object "
+            "documents no hours per day, and a task with a calendar of "
+            "its own is named in Schedule.reader_notes instead. "
             "Forensic audit trail for downstream days-denominated "
             "contract output."
         ),
