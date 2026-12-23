@@ -17,7 +17,7 @@ Parser gotcha coverage map
 * P9  — ASAP/ALAP with a stray constraint date          → TestConstraintNullOut
 * P10 — summary tasks parsed, flag preserved            → TestTaskFlags
 * P11 — milestone tasks parsed (zero duration legal)    → TestTaskFlags
-* P12 — deleted / null tasks skipped                    → TestNullTasks
+* P12 — blank rows skipped, and nothing else           → TestNullTasks
 * P13 — inactive tasks parsed, flag preserved           → TestTaskFlags
 * P14 — Quit called on error (no orphaned process)      → TestCleanup
 * P15 — indexed iteration on large schedules            → TestLargeSchedule
@@ -38,6 +38,7 @@ from app.parsers.com_parser import MPProjectParser, parse_mpp
 from app.parsers.exceptions import (
     COMUnavailableError,
     CorruptScheduleError,
+    IncompleteReadError,
     MacroSecurityError,
     MPOpenError,
     ProjectBusyError,
@@ -51,7 +52,6 @@ from tests.fixtures import (
     FakeProject,
     FakeResource,
     FakeTask,
-    RowThatRaises,
     make_minimal_project,
 )
 
@@ -69,6 +69,7 @@ def _dispatch_factory(app: FakeMSProjectApp):
 @pytest.fixture(autouse=True)
 def _no_waiting_for_an_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(com_parser, "_OWNER_SECONDS", 0.0)
+    monkeypatch.setattr(com_parser, "_AGAIN_SECONDS", 0.0)
 
 
 def _parser_with(app: FakeMSProjectApp) -> MPProjectParser:
@@ -516,37 +517,6 @@ class TestNullTasks:
             schedule = _parse_with(parser, project)
         assert [t.unique_id for t in schedule.tasks] == [1, 2]
 
-    def test_null_unique_id_skipped(self, tmp_path) -> None:
-        """P12: a row with null UniqueID is a deleted ghost — skip."""
-        ghost = FakeTask(
-            unique_id=None,  # type: ignore[arg-type]
-            task_id=99,
-            name=None,
-        )
-        good = FakeTask(unique_id=1, task_id=1, name="Real")
-        project = FakeProject(tasks=[ghost, good])
-        app = FakeMSProjectApp(project)
-        with _parser_with(app) as parser:
-            schedule = _parse_with(parser, project)
-        assert [t.unique_id for t in schedule.tasks] == [1]
-
-    def test_null_name_and_duration_skipped(self, tmp_path) -> None:
-        """P12 heuristic: UniqueID present but Name and Duration both
-        null → ghost row, skip.
-        """
-        ghost = FakeTask(
-            unique_id=1,
-            task_id=1,
-            name=None,
-            duration=None,  # type: ignore[arg-type]
-        )
-        good = FakeTask(unique_id=2, task_id=2, name="Real")
-        project = FakeProject(tasks=[ghost, good])
-        app = FakeMSProjectApp(project)
-        with _parser_with(app) as parser:
-            schedule = _parse_with(parser, project)
-        assert [t.unique_id for t in schedule.tasks] == [2]
-
 
 # ---------------------------------------------------------------------------
 # Relations — predecessor-string parsing with Task ID → UniqueID translation
@@ -903,6 +873,7 @@ class TestLargeSchedule:
         task = FakeTask(unique_id=7, task_id=1, assignments=[assignment])
         project = FakeProject(tasks=[task], resources=[FakeResource(unique_id=1)])
         if which == "Tasks":
+            project.NumberOfTasks = 1
             project.Tasks = CountedOnce(task)
         else:
             task.Assignments = CountedOnce(assignment)
@@ -950,15 +921,6 @@ _UNUSED = (ConstraintType, MagicMock)
 
 
 class TestRareBranches:
-    def test_project_with_no_tasks_collection(self, tmp_path) -> None:
-        """Defensive: project.Tasks is None → empty schedule."""
-        project = FakeProject()
-        project.Tasks = None  # type: ignore[assignment]
-        app = FakeMSProjectApp(project)
-        with _parser_with(app) as parser:
-            schedule = _parse_with(parser, project)
-        assert schedule.tasks == []
-
     def test_project_with_no_calendars_synthesizes_default(self, tmp_path) -> None:
         """Defensive: project.BaseCalendars is None → synthesized default."""
         project = make_minimal_project()
@@ -989,15 +951,6 @@ class TestRareBranches:
         # FIXED_UNITS is the MSP default; we do not crash on bad input.
         assert schedule.tasks[0].task_type.value == 0
 
-    def test_task_with_no_assignments_collection(self, tmp_path) -> None:
-        t = FakeTask(unique_id=1, task_id=1, name="T")
-        t.Assignments = None  # type: ignore[attr-defined]
-        project = FakeProject(tasks=[t])
-        app = FakeMSProjectApp(project)
-        with _parser_with(app) as parser:
-            schedule = _parse_with(parser, project)
-        assert schedule.tasks[0].resource_count == 0
-
     def test_assignment_with_null_resource_uid_skipped(self, tmp_path) -> None:
         """Unassigned placeholders (ResourceUniqueID null) are skipped."""
         t = FakeTask(
@@ -1013,16 +966,6 @@ class TestRareBranches:
         # Assignment with resource_uid == 0 is treated as a placeholder
         # and does NOT land in schedule.assignments.
         assert schedule.assignments == []
-
-    def test_resource_with_null_unique_id_skipped(self, tmp_path) -> None:
-        r = FakeResource(unique_id=0, resource_id=1, name="ghost")
-        r.UniqueID = None  # type: ignore[attr-defined]
-        project = make_minimal_project()
-        project.Resources = [r]  # type: ignore[assignment]
-        app = FakeMSProjectApp(project)
-        with _parser_with(app) as parser:
-            schedule = _parse_with(parser, project)
-        assert schedule.resources == []
 
 
 # ---------------------------------------------------------------------------
@@ -1081,11 +1024,13 @@ class TestStopAndResume:
         delattr(task, prop)
         project = FakeProject(tasks=[task])
         with _parser_with(FakeMSProjectApp(project)) as parser:
-            schedule = _parse_with(parser, project)
-        assert schedule.reader_notes == [
-            f"{prop} could not be read and is shown as blank or zero, for 1 task(s): UID 9"
-        ]
-        # Neither decides whether slack is Project's own.
+            with pytest.raises(IncompleteReadError) as exc:
+                _parse_with(parser, project)
+        assert f"{prop} for 1 task(s)" in exc.value.reason
+
+    def test_neither_decides_whether_slack_is_projects_own(self) -> None:
+        schedule = self._read(percent_complete=40.0, stop="Thu 3/5/26", resume="Fri 3/6/26")
+        assert len(schedule.reader_notes) == 2
         assert schedule.slack_is_from_project
 
 
@@ -1181,38 +1126,14 @@ class TestReaderNotes:
 
     def test_a_substituted_zero_and_a_dropped_constraint_are_recorded(self) -> None:
         slackless = FakeTask(unique_id=7, task_id=1)
-        del slackless.TotalSlack
+        slackless.TotalSlack = "#ERROR"
         undated = FakeTask(unique_id=8, task_id=2, constraint_type=2)
         schedule = self._tolerant(FakeProject(tasks=[slackless, undated]))
         notes = " / ".join(schedule.reader_notes)
-        assert "TotalSlack could not be read and is shown as blank or zero" in notes
+        assert "TotalSlack is not a number and is shown as 0" in notes
         assert "for 1 task(s): UID 7" in notes
-        assert "must start on had no readable date" in notes
+        assert "Constraint must start on had no readable date" in notes
         assert "UID 8" in notes
-
-    @pytest.mark.parametrize(
-        "prop",
-        ["Predecessors", "Critical", "PercentComplete", "ConstraintType", "BaselineStart"],
-    )
-    def test_a_field_project_refuses_to_give_is_not_stated_as_empty(self, prop: str) -> None:
-        """``0 % complete`` and ``no predecessor`` are claims about the file."""
-        task = FakeTask(unique_id=5, task_id=1)
-        delattr(task, prop)
-        schedule = self._tolerant(FakeProject(tasks=[task]), strict_links=False)
-        assert schedule.reader_notes == [
-            f"{prop} could not be read and is shown as blank or zero, for 1 task(s): UID 5"
-        ]
-
-    def test_a_predecessor_list_that_cannot_be_read_is_not_an_empty_one(self) -> None:
-        """The dashboard would compute a critical path with the links missing."""
-        task = FakeTask(unique_id=20, task_id=2, predecessors="1")
-        del task.Predecessors
-        project = FakeProject(tasks=[FakeTask(unique_id=10, task_id=1), task])
-        with pytest.raises(CorruptScheduleError, match="predecessor list of UniqueID=20"):
-            self._tolerant(project)
-        schedule = self._tolerant(project, strict_links=False)
-        assert schedule.tasks_with_unread_links == [20]
-        assert schedule.relations == []
 
     @pytest.mark.parametrize("empty", [None, "", " "])
     def test_a_predecessor_list_that_is_empty_is_still_read_as_one(self, empty) -> None:
@@ -1260,14 +1181,11 @@ class TestReaderNotes:
         def project(**broken: Any) -> FakeProject:
             tasks = [FakeTask(unique_id=i, task_id=i) for i in (1, 2)]
             for prop, value in broken.items():
-                if value is None:
-                    delattr(tasks[1], prop)
-                else:
-                    setattr(tasks[1], prop, value)
+                setattr(tasks[1], prop, value)
             return FakeProject(tasks=tasks)
 
         assert self._tolerant(project()).slack_is_from_project
-        assert self._tolerant(project(BaselineStart=None)).slack_is_from_project
+        assert self._tolerant(project(BaselineStart="#ERROR")).slack_is_from_project
         for prop in (
             "TotalSlack",
             "FreeSlack",
@@ -1276,8 +1194,7 @@ class TestReaderNotes:
             "LateStart",
             "LateFinish",
         ):
-            assert not self._tolerant(project(**{prop: None})).slack_is_from_project, prop
-        assert not self._tolerant(project(TotalSlack="#ERROR")).slack_is_from_project
+            assert not self._tolerant(project(**{prop: "#ERROR"})).slack_is_from_project, prop
 
     def test_where_the_time_went_is_kept(self) -> None:
         project = FakeProject(tasks=[FakeTask(unique_id=i, task_id=i) for i in range(1, 4)])
@@ -1298,12 +1215,6 @@ class TestReaderNotes:
         assert "another project's file" in notes[0]
         assert notes[0].endswith("UID 50")
 
-    def test_a_row_that_raises_is_counted(self) -> None:
-        project = FakeProject(tasks=[FakeTask(unique_id=1, task_id=1), RowThatRaises()])
-        schedule = self._tolerant(project)
-        assert len(schedule.tasks) == 1
-        assert schedule.reader_notes[0].startswith("1 row(s) of the task table")
-
     def test_notes_do_not_carry_over_to_the_next_file(self) -> None:
         bad = FakeProject(tasks=[FakeTask(unique_id=8, task_id=1, constraint_type=2)])
         app = FakeMSProjectApp(bad)
@@ -1314,7 +1225,7 @@ class TestReaderNotes:
 
     def test_slack_missing_from_one_file_is_not_missing_from_the_next(self) -> None:
         good, bad = (FakeTask(unique_id=1, task_id=1) for _ in "ab")
-        del bad.TotalSlack
+        bad.TotalSlack = "#ERROR"
         app = FakeMSProjectApp(FakeProject(tasks=[bad]))
         with _parser_with(app) as parser:
             assert not _parse_with(parser, app._project).slack_is_from_project
@@ -1522,14 +1433,14 @@ class TestUnattendedOpen:
         parser = _parser_with(app)
         parser._strict_links = strict
         if rows_given == 100:
-            # Dies after the last task, before the dates and the resources.
-            real = parser._extract_resources
+            # Dies after the last task, and everything left to ask answers.
+            real = parser._extract_calendars
 
-            def dies(project: Any) -> Any:
+            def dies(*args: Any) -> Any:
                 app.dead = True
-                return real(project)
+                return real(*args)
 
-            parser._extract_resources = dies  # type: ignore[method-assign]
+            parser._extract_calendars = dies  # type: ignore[method-assign]
         with parser, pytest.raises(CorruptScheduleError) as exc:
             parser.parse("x.mpp")
         assert exc.value.reason == "Project stopped answering part way through the read"

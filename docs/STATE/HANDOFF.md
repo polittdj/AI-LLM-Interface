@@ -5246,3 +5246,63 @@ closed: a drill that called a real failed launch a success; a window list
 Windows could not finish, taken for "no window", which is older than this
 unit; a launch error lost when time ran out during the clean-up; two
 sentences that could be untrue; and lines no test held.
+
+**On the workstation, 2026-12-23**, at `badb3b0`: every count as before, and
+the drill ended as expected. One hidden Project after the start, started for a
+program, no window, ended by its process id, none left, no administrator
+rights. The operator then opened Project by hand and it showed nothing
+unusual, so that one forced end left no recovery pane and no question about
+safe mode. They had set Project's leveling to Manual themselves on
+2026-12-22. Their file has as many rows as tasks, so it has no blank row and
+says nothing about what Project answers for one.
+
+#### Fourth unit: a read is whole or refused, and shows which (build-order step 5)
+
+- **Every question to the open project goes through one place**
+  (`MPProjectParser._asked`): up to three tries, a quarter of a second apart,
+  and none for an error that says Project is gone. The first three holders of
+  a value that is refused get all three, and the first ten rows; later ones
+  get one. After each failure Project is asked one cheap question, so a dead
+  one ends the read there.
+- **What is still refused refuses the file**, at the end, naming every value
+  and for how many (`IncompleteReadError`). Until now a value of a resource,
+  of an assignment or of the project was replaced and nothing said so.
+- **The rows are held against Project's own counts**, `NumberOfTasks` and
+  `NumberOfResources`, in both directions, wherever a row was blank or would
+  not answer (`app/parsers/read_check.py`). Where every row of a table gave a
+  task nothing can be missing from it, so a count that differs is shown and
+  refuses nothing: Microsoft does not say whether it takes in the project's own
+  summary task or inactive tasks. Each task's assignments are held against
+  their own count.
+- **Two rules that dropped a row are gone.** A row with no Unique ID refuses
+  the file; one with neither a name nor a duration is a task with no name.
+- **An answer the model cannot hold as given is noted and counted**: text
+  where a date or a number belongs, a negative duration, an unknown type. A
+  zero in Units or MaxUnits stays a zero.
+- **Each read shows it.** `Schedule.read_check` holds the figures. The check
+  prints nine lines and a verdict, the model's text has one paragraph, and one
+  line stands under the file in the chat. A link the tool cannot follow is
+  quoted and counted, and such a read is never called plainly "read in full".
+
+**One agent reviewed it before the push and found ten things**; what is real is
+fixed here, each with a test seen failing first. The two that mattered: the
+file would have been refused with every row read, if Project's count takes in
+more than rows; and pywin32 hands back a method, not an error, for five of
+Project's error numbers, which was noted as "not a number" and handed over as
+0. Also: a busy Project that has lost its number is waited for; a refusal
+names the values refused before it; a link to an ID that two tasks gave is
+followed to neither; a path with commas in it is one link and quoted whole (it
+was cut, and a piece of digits became a link to that row, which is older than
+this unit); projects inserted in the file are named as not read; Work is asked
+of people only.
+
+Where it differs from the design: there is no switch for decision 2, because
+the operator has made it. A status date that is given and cannot be read
+refuses the file, because the text would otherwise say that none is set.
+`Resource.Assignments` is only a printed cross-check, so a refusal of it costs
+the figure and not the file.
+
+**What it cannot show**: that a value is right; anything about links, for which
+Project gives no count; and a row lost on a file that also has rows standing for
+other projects' tasks, if Project answers it with nothing and leaves exactly as
+many of those out of its count.

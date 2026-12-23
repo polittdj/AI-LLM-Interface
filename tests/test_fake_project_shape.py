@@ -31,7 +31,7 @@ DOCUMENTED = {
     "Project": {
         "BaseCalendars", "Calendar", "FullName", "HoursPerDay", "HoursPerWeek", "Name",
         "NumberOfResources", "NumberOfTasks", "ProjectFinish", "ProjectStart", "Resources",
-        "StatusDate", "Tasks",
+        "StatusDate", "Subprojects", "Tasks",
     },
     "Task": {
         "Active", "ActualDuration", "ActualFinish", "ActualStart", "Assignments",
@@ -120,7 +120,8 @@ def test_the_reader_asks_only_for_names_project_has() -> None:
     assert not any(invented.values()), invented
     # So that a name the note-taking missed does not pass for one not asked.
     assert len(asked["Task"]) == 37
-    assert len(asked["Resource"]) == 7
+    assert len(asked["Resource"]) == 8
+    assert {"NumberOfTasks", "NumberOfResources"} <= asked["Project"]
     assert asked["Assignment"] == {"ResourceUniqueID", "Units", "Work"}
 
 

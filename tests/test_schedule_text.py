@@ -22,6 +22,7 @@ from app.documents.schedule_text import (
 from app.knowledge.corpus import DEFAULT_MAX_CHUNK_CHARS, chunk_plain_text
 from app.models import (
     ConstraintType,
+    ReadCheck,
     Relation,
     RelationType,
     Resource,
@@ -539,3 +540,57 @@ def test_the_renderers_own_words_are_not_cost_elements() -> None:
     )
     coverage = assess(load_catalog(), {"s.mpp": _text(schedule)})
     assert coverage.mentions == ()
+
+
+# ---------------------------------------------------------------------------
+# What the reader was held to
+# ---------------------------------------------------------------------------
+
+
+def _held(**figures: int) -> ReadCheck:
+    whole = {
+        "rows_before": 4, "rows_after": 4, "tasks": 3, "rows_blank": 1, "tasks_counted": 3,
+        "resource_rows_before": 2, "resource_rows_after": 2, "resources": 2,
+        "resources_counted": 2, "assignments_listed": 5, "assignments_read": 5,
+        "assignments_on_resources": 5, "predecessor_lists": 3, "links_followed": 2,
+        "links_not_followed": 0,
+    }
+    return ReadCheck(**{**whole, **figures})
+
+
+def test_the_model_is_told_what_the_read_was_held_to() -> None:
+    schedule = _schedule([_task(1)], read_check=_held())
+    summary = schedule_sections(schedule, reader="A Reader")[0].text
+    (line,) = [line for line in summary.splitlines() if line.startswith("Read check: ")]
+    assert line == (
+        "Read check: the task table has 4 rows; 3 are tasks and 1 are blank. Microsoft "
+        "Project counts 3 tasks and 2 resources, and this reader read 3 and 2. The tasks "
+        "list 5 resource assignments and all 5 were read. Every value this tool asks "
+        "Microsoft Project for was given. This check does not cover links, nor what this "
+        "tool does not ask for, which is listed above."
+    )
+    # A reader with no counts to be held to must not seem to have passed.
+    assert "Read check" not in _text(_schedule([_task(1)]))
+
+
+@pytest.mark.parametrize(
+    ("figures", "said"),
+    [
+        ({"rows_unanswered": 2, "rows_before": 6}, "1 are blank, and 2 more would not answer "
+         "and are blank by Microsoft Project's own count."),
+        ({"external_tasks": 1, "tasks_counted": 2}, "read 3 and 2. Its count of tasks leaves "
+         "out the 1 row(s) that stand for tasks in other projects."),
+        ({"tasks_counted": 4, "rows_blank": 0}, "read 3 and 2. Every row of both tables was "
+         "read, so nothing in them is missing here;"),
+        ({"assignments_without_resource": 2}, "all 5 were read; 2 of them name no resource."),
+        ({"values_shown_another_way": 7}, "was given; 7 of the answers could not be shown as "
+         "given, and the notes below say which."),
+        ({"links_not_followed": 3}, "This check does not cover links, 3 of which are not "
+         "followed and are quoted below,"),
+    ],
+)
+def test_what_is_out_of_the_ordinary_in_a_read_is_in_the_sentence(
+    figures: dict[str, int], said: str
+) -> None:
+    assert said not in _text(_schedule([_task(1)], read_check=_held()))
+    assert said in _text(_schedule([_task(1)], read_check=_held(**figures)))

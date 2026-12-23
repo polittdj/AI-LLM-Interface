@@ -491,3 +491,25 @@ def test_the_reason_says_which_link_and_never_quotes_it(token: str, kind: str) -
     assert exc.value.reason.startswith("UID 205 has a predecessor")
     assert kind in exc.value.reason
     assert "Secret" not in exc.value.reason
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        r"C:\Blocks 1,2,3\IMS.mpp\14",
+        r"C:\Blocks 1;2\IMS.mpp\14SS",
+        r"\\server\plans, final\IMS.MPP\14FS+1,5 days",
+        r"D:\2024\IMS.mpp\14FS-2 days",
+    ],
+)
+def test_a_path_with_commas_is_one_link_and_quoted_whole(link: str) -> None:
+    """It was cut at its commas, and a piece of digits became a link to that row."""
+    unread: list[str] = []
+    relations = parse_predecessor_string(
+        f"3,{link},2SS+1 day",
+        successor_unique_id=30,
+        id_map={1: 10, 2: 20, 3: 40},
+        on_unreadable=unread.append,
+    )
+    assert [r.predecessor_unique_id for r in relations] == [40, 20]
+    assert unread == [link]

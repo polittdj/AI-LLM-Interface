@@ -17,7 +17,15 @@ from app.documents import scratch
 from app.parsers import check, com_parser, msproject_session
 from app.parsers.com_parser import OPEN_OPTIONS
 from app.parsers.msproject_session import run_exclusively
-from tests.fixtures import FakeComError, FakeMSProjectApp, FakeProject, FakeTask
+from tests.fixtures import (
+    FakeAssignment,
+    FakeComError,
+    FakeMSProjectApp,
+    FakeProject,
+    FakeResource,
+    FakeTask,
+    RowThatRaises,
+)
 
 FEWEST = {"ReadOnly": True, "openPool": 4}
 
@@ -186,6 +194,152 @@ def test_the_ten_tasks_come_after_the_warning_and_only_when_asked_for(
     assert "Start:                  Mon 2026-03-02 08:00" in for_the_screen
     assert for_the_screen.count("UNIQUE ID ") == 2
     assert _names_nothing(out)
+
+
+def test_the_read_is_shown_against_projects_own_counts(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    project = app._project
+    first, second = (project.Tasks.Item(i) for i in (1, 2))
+    second.Predecessors = "1"
+    first.Assignments = [
+        FakeAssignment(resource_unique_id=uid, task_unique_id=1) for uid in (5, 0)
+    ]
+    second.ID, first.Deadline = 3, "TBD"
+    project.Tasks = [first, None, RowThatRaises(blank=True), second]
+    project.Resources = [FakeResource(unique_id=5), None, None]
+    assert _run(app, file, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert out[out.index("Read check") : out.index("Critical path")].splitlines() == [
+        "Read check, against Microsoft Project's own counts:",
+        "  task rows: 4 in the table before the read and 4 after; 2 gave a task, 1 were "
+        "blank, 1 would not answer and are blank by Microsoft Project's count",
+        "  tasks: 2 read; Microsoft Project counts 2",
+        "  resource rows: 3 in the table before the read and 3 after; 1 gave a resource, "
+        "2 were blank, 0 would not answer",
+        "  resources: 1 read; Microsoft Project counts 1",
+        "  resource assignments: the tasks that were read list 2; 2 were read, 1 of them "
+        "name no resource; the resources list 1",
+        "  values: 0 that Microsoft Project would not give; 2 asked again after a refusal; "
+        "1 answered and shown another way",
+        "  links: 2 predecessor lists read; 1 links followed; 0 written in a form this "
+        "tool does not follow",
+        "  row numbers: 1 of 2 tasks carry the row number they were fetched at",
+        "READ IN FULL for tasks, resources and resource assignments. 1 row(s) would not "
+        "answer and are blank by Microsoft Project's own count.",
+    ]
+    assert _names_nothing(out)
+
+
+def test_a_link_left_out_is_never_called_read_in_full(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    """The operator's words, 2026-12-23: never called plainly "read in full"."""
+    app = _App()
+    assert _run(app, file, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "1 written in a form this tool does not follow" in out
+    assert (
+        "READ IN FULL for tasks, resources and resource assignments. 1 link(s) are written "
+        "in a form this tool does not follow; they are quoted in the text and not followed."
+    ) in out
+    assert "READ IN FULL:" not in out
+    app._project.Tasks.Item(2).Predecessors = "1"
+    assert _run(app, file, monkeypatch) == 0
+    assert "READ IN FULL:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("what", "said"),
+    [
+        ("one more in Project's count", "Every row of both tables was read, and Microsoft "
+         "Project's own count is 3 tasks and 1 resources, which this tool cannot account for."),
+        ("one more on the resources", "The resources list 1 assignment(s) more than the tasks do."),
+        ("a project inserted", "2 project(s) are inserted in this file, and their own tasks are "
+         "not read."),
+    ],
+)
+def test_what_a_whole_read_does_not_settle_is_said_with_it(
+    file: pathlib.Path, monkeypatch, capsys, what: str, said: str
+) -> None:
+    app = _App()
+    project = app._project
+    project.Tasks.Item(2).Predecessors = "1"
+    resource = FakeResource(unique_id=5)
+    project.Resources = [resource]
+    assert _run(app, file, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "READ IN FULL: every task row" in out and said not in out
+    if what == "one more in Project's count":
+        project.NumberOfTasks = 3
+    elif what == "one more on the resources":
+        resource.Assignments = [FakeAssignment(resource_unique_id=5, task_unique_id=9)]
+    else:
+        project.Subprojects = [object(), object()]
+    assert _run(app, file, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert f"READ IN FULL for tasks, resources and resource assignments. {said}\n" in out
+    assert "READ IN FULL: every" not in out
+
+
+def test_rows_for_other_projects_tasks_are_named_when_the_count_leaves_them_out(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    app._project.Tasks.Item(2).ExternalTask = True
+    said = ", which leaves out the 1 row(s) that stand for tasks in other projects"
+    assert _run(app, file, monkeypatch) == 0
+    assert "Microsoft Project counts 2\n" in capsys.readouterr().out
+    app._project.NumberOfTasks = 1
+    assert _run(app, file, monkeypatch) == 0
+    assert f"tasks: 2 read; Microsoft Project counts 1{said}\n" in capsys.readouterr().out
+
+
+def test_a_read_that_is_not_whole_shows_the_figures_and_stops(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    app._project.Tasks = [None, *(app._project.Tasks.Item(i) for i in (1, 2))]
+    app._project.NumberOfTasks = 3
+    assert _run(app, file, monkeypatch) == 1
+    shown = capsys.readouterr()
+    why = (
+        "Microsoft Project counts 3 tasks and 2 were read; 1 row(s) were blank and 0 would "
+        "not answer"
+    )
+    assert "  tasks: 2 read; Microsoft Project counts 3\n" in shown.out
+    assert "  links: 0 predecessor lists read; not reached links followed" in shown.out
+    assert [line for line in shown.out.splitlines() if line][-2:] == [
+        f"NOT READ IN FULL: {why}",
+        f"STOPPED (IncompleteReadError): {why}",
+    ]
+    assert "READ in" not in shown.out and "\nREAD IN FULL" not in shown.out
+
+
+def test_a_resources_side_that_was_not_given_is_said_so(
+    file: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    resource = FakeResource(unique_id=5)
+    app._project.Resources = [resource]
+    assert _run(app, file, monkeypatch) == 0
+    assert "name no resource; the resources list 0\n" in capsys.readouterr().out
+    resource._assignments = object()
+    assert _run(app, file, monkeypatch) == 0
+    assert "; the resources did not all give theirs\n" in capsys.readouterr().out
+
+
+def test_a_read_that_is_not_whole_leaves_nothing_behind(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, capsys
+) -> None:
+    app = _App()
+    app._project.Tasks = [None, *(app._project.Tasks.Item(i) for i in (1, 2))]
+    app._project.NumberOfTasks = 3
+    assert _run(app, file, monkeypatch) == 1
+    shown = capsys.readouterr()
+    assert _names_nothing(shown.out + shown.err)
+    assert _nothing_left(tmp_path)
 
 
 def test_the_whole_read_is_given_longer_than_the_tool_allows(

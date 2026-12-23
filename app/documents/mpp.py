@@ -84,7 +84,7 @@ class MppExtractor(DocumentExtractor):
         _require_ole_container(path)
         schedule = self._read(path)
 
-        warnings: list[str] = []
+        warnings = [f"{name}: {said}" for said in _read_in_full(schedule)]
         if not schedule.tasks:
             warnings.append(f"{name} opened, and contains no tasks.")
         if schedule.status_date is None:
@@ -147,6 +147,27 @@ class MppExtractor(DocumentExtractor):
                 f"{_because(exc)} ({type(exc).__name__}), so nothing from it "
                 f"is shown."
             ) from exc
+
+
+def _read_in_full(schedule: Schedule) -> list[str]:
+    """The line under the file, or none for a reader held to no counts.
+
+    What the read does not settle stands with it (``ReadCheck.not_settled``).
+    """
+    check = schedule.read_check
+    if check is None:
+        return []
+    figures = (
+        f"{check.tasks:,} tasks, {check.resources:,} resources and "
+        f"{check.assignments_read:,} resource assignments, held against Microsoft "
+        f"Project's own counts."
+    )
+    if check.not_settled:
+        return [
+            f"tasks, resources and resource assignments were read in full: {figures} "
+            + " ".join(check.not_settled)
+        ]
+    return [f"read in full: {figures}"]
 
 
 def _because(exc: Exception) -> str:

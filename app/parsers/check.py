@@ -57,6 +57,7 @@ from app.parsers._com_helpers import failure_code, safe_get
 from app.parsers.com_parser import OPEN_OPTIONS, MPProjectParser, parse_mpp
 from app.parsers.compare_rows import rows
 from app.parsers.exceptions import (
+    IncompleteReadError,
     MPOpenError,
     ParserError,
     ProjectStartError,
@@ -74,6 +75,7 @@ from app.parsers.msproject_session import (
     started_by_automation,
     wait_until_gone,
 )
+from app.parsers.read_check import block, verdict
 
 # openPool stays: without it Project may ask about a resource pool on a
 # window nobody can see.
@@ -146,13 +148,24 @@ def _agreement(schedule: Schedule) -> str:
     )
 
 
+def _show(lines: list[str]) -> None:
+    print("\n".join(lines))
+
+
 def _reads(copy: Path, *, compare: bool = False) -> None:
     print("Reading all of it. This can take many minutes. Ctrl+C stops it.", flush=True)
     began = time.monotonic()
     timings: dict[str, float] = {}
-    schedule = parse_mpp(
-        copy, strict_links=False, timeout=_WHOLE_READ_SECONDS, timings=timings
-    )
+    try:
+        schedule = parse_mpp(
+            copy, strict_links=False, timeout=_WHOLE_READ_SECONDS, timings=timings
+        )
+    except IncompleteReadError as exc:
+        # As far as the read got. The sentence alone says that something is
+        # missing; these say where to look.
+        _show(block(exc.read_check))
+        print(f"NOT READ IN FULL: {exc.reason}")
+        raise
     took = time.monotonic() - began
     print(
         f"READ in {took:.0f} s: {len(schedule.tasks)} tasks, "
@@ -170,6 +183,8 @@ def _reads(copy: Path, *, compare: bool = False) -> None:
         f"  tasks with a Stop date: {sum(task.stop is not None for task in schedule.tasks)}; "
         f"with a Resume date: {sum(task.resume is not None for task in schedule.tasks)}"
     )
+    if schedule.read_check is not None:
+        _show([*block(schedule.read_check), verdict(schedule.read_check)])
     print(_agreement(schedule))
     if took > PARSE_TIMEOUT_SECONDS:
         print(f"The tool itself gives up after {PARSE_TIMEOUT_SECONDS:.0f} s.")

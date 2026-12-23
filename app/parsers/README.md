@@ -29,6 +29,11 @@ read, and records it in `Schedule.reader_notes`, instead of refusing the
 file. Only a caller that shows the schedule may use it: a critical path
 computed with a link missing is wrong.
 
+A read is whole or refused. What Project will not give after three tries,
+and a count that does not agree with Project's own, raise
+`IncompleteReadError`. `Schedule.read_check` holds the figures the read was
+held to (`read_check.py` has the rule).
+
 Errors are all `ParserError` subclasses so callers can catch broadly.
 
 ### Errors
@@ -38,6 +43,7 @@ Errors are all `ParserError` subclasses so callers can catch broadly.
 | `COMUnavailableError` | `win32com` absent or MS Project not registered (parser gotcha P1) |
 | `MPOpenError` | Project did not open the file (P2). `reason` says which of four things happened |
 | `CorruptScheduleError` | MS Project opened the file but extraction failed (P3, P7, model validation failures) |
+| `IncompleteReadError` | A row, a resource, an assignment or a value that Project lists was not read. A `CorruptScheduleError` that carries the figures |
 | `UnsupportedVersionError` | File vintage pre-dates the supported COM surface |
 | `ProjectBusyError` | Microsoft Project is open, or another read holds it. The text is for the analyst |
 | `ProjectStartError` | Windows could not start Project. Says what became of a process the attempt left. The text is for the analyst |
@@ -58,9 +64,10 @@ On the workstation, from the repository folder, with Project closed:
 ```
 
 It opens a copy as the reader does, and if that works reads all of it and
-prints the counts and the time. If not, it tries the original file and the
-fewest options, and then lets Project show its own message. The output is
-fixed sentences, numbers and exception class names, so it can be pasted.
+prints the counts, how they compare with Project's own, and the time. If
+not, it tries the original file and the fewest options, and then lets
+Project show its own message. The output is fixed sentences, numbers and
+exception class names, so it can be pasted.
 
 `--drill` reads no file. It starts a hidden Project of the tool's own, acts
 as if the start had failed, and shows what the clean-up does.
@@ -99,7 +106,7 @@ as if the start had failed, and shows what the clean-up does.
 | Gotcha | Chosen behavior | Rationale |
 |---|---|---|
 | **P7** — predecessor references a non-existent Task ID | **Raise** `CorruptScheduleError` (unless `strict_links=False`) | Silently dropping a logic link would corrupt the CPM result and hide a manipulation signal. Fail-fast matches "no analysis before parser validated" (skill §4). |
-| **P12** — deleted / ghost task rows | Skip when `UniqueID is None` OR (`Name is None` AND `Duration is None`) | Tolerates the two field-vintage combinations observed in the wild while still rejecting a row with a present UniqueID and otherwise-null fields. |
+| **P12** — blank task rows | Skip a row that Project answers with nothing, and count it. A row that raises is blank only if Project's own count of tasks says so | Until 2026-12-23 a row with no Unique ID, or with neither a name nor a duration, was dropped too, and nothing said so. |
 | **P15** — schedules with 10k+ tasks | Iterate by `Count` + `Item(i)` rather than materializing `Tasks` | Real-COM target is <5 min on 10k tasks (unmockable in CI). The mocked fixture asserts the parse completes in <30 s. |
 
 ## CUI Discipline
