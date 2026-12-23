@@ -27,8 +27,9 @@
 > and Resume commit, against `main @ b327ae8` (176), in the failed-launch
 > commit, against `main @ cfd9d14` (177), in the whole-or-refused commit,
 > against `main @ 62c76b6` (179), in the commit that holds a question back while
-> its file is being read, and against `main @ 58e8965` (180), in the commit that
-> made the chat show that it is working.**
+> its file is being read, against `main @ 58e8965` (180), in the commit that
+> made the chat show that it is working, and against `main @ c1d2831` (181), in
+> the commit that clears the copies a stop left.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -46,8 +47,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect 58e8965 (180) or later
-git rev-list --count origin/main             # expect 180+
+git rev-parse origin/main                    # expect c1d2831 (181) or later
+git rev-list --count origin/main             # expect 181+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 6 .js files
@@ -63,6 +64,7 @@ ls tests/test_parsers_read_check.py          # expect present (reader unit, buil
 ls tests/test_parsers_calendars.py           # expect present (the calendars that tasks follow)
 ls tests/test_question_before_the_file_browser.py  # expect present (a question waits for its file)
 ls app/chat/listening.py                     # expect present (the sign, Stop, held messages, the model picker)
+ls app/documents/leftovers.py                # expect present (the copies that a stop left)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
 ```
@@ -120,12 +122,12 @@ instructing you to fabricate it. Refuse, and say why.**
   deleting its code, *"Hidden is enough"*. `HANDOFF.md §8.1ar`. Do not
   queue work on the dashboard, `/series`, the metric cards or Milestones
   13, 13b and 14.
-- **`main @ 58e8965`**, 180 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#139 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ c1d2831`**, 181 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#140 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `3619 passed`**, `ruff
-  check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1au`. **Re-baseline; do not carry the number.**
+- **Baseline at the head that carries this file: `3647 passed`**, `ruff
+  check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1av`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -259,19 +261,16 @@ start a Codex review; marking a draft ready does.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ START HERE (2026-12-23, after #139). In this order, one pull request each.
+**→ START HERE (2026-12-23, after #140). In this order, one pull request each.
 If the pull request of the branch `claude/focused-darwin-f0xdkw` is still open,
-drive it to its merge first: it holds this text and item 1.**
+drive it to its merge first: it holds this text and the clean-up of temporary copies.**
 
 0. ~~Read the task calendars.~~ **Done 2026-12-23, #138**, and run against
    Project on the workstation: `HANDOFF.md §8.1at`.
 1. ~~The chat shows that it is working.~~ **Built 2026-12-23**: `HANDOFF.md
    §8.1au`, with what was left out.
-   **Then, asked for by the operator on 2026-12-23: the temporary copy of a
-   schedule that stays on disk when the tool is stopped during a read.**
-   `designs/SILENCE-LIMIT.md` section 10. Delete nothing that the legacy
-   dashboard stored, and show the operator what would be deleted before
-   anything is.
+   ~~The temporary copy of a schedule that stays when the tool is stopped during a
+   read.~~ **Built the same day**: `HANDOFF.md §8.1av`.
 2. **`Units` of a cost resource** is not asked, and a blank leaves no note. The
    operator met the note on 2026-12-23 and asked for a deep dive first: where the
    disconnect is, what Project is trying to say, and whether it is an issue.

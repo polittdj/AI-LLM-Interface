@@ -7,17 +7,31 @@ each extractor closed its own handle. Microsoft Project is another
 process, and Windows refuses to delete a file it still holds. A
 ``PermissionError`` raised inside the ``finally`` then replaced the
 sentence explaining the failure with a bare 500, and the copy stayed.
+
+**A copy also stays when the tool is stopped while it reads**, because the
+server is then ended at once and nothing here runs. So every copy is made in
+one place, ``being_read`` in the uploads folder, in a directory of the process
+that made it. That process holds a lock there for as long as it runs. The next
+start deletes what it finds without one (:func:`clear_abandoned`), and leaves
+alone what another running copy of the tool is reading. The legacy dashboard
+keeps its files beside that place and never in it.
 """
 
 from __future__ import annotations
 
 import atexit
+import contextlib
+import os
+import re
 import threading
 import time
+import uuid
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import IO
 
+from app.config import Config
 from app.documents.base import DocumentError, ExtractedDocument
 
 _ATTEMPTS = 5
@@ -25,6 +39,130 @@ _PAUSE_SECONDS = 0.2
 
 _LEFT_BEHIND: set[Path] = set()
 _LOCK = threading.Lock()
+
+BEING_READ = "being_read"
+"""No session of the legacy dashboard can be called this: theirs are 32 hex
+digits."""
+_OWNER = "owner.lock"
+HEX_32 = re.compile(r"[0-9a-f]{32}")
+
+_areas: dict[Path, tuple[Path, IO[bytes]]] = {}
+"""This process's own directory in each uploads folder, and its lock."""
+
+
+def _locked(handle: IO[bytes]) -> bool:
+    """Take the lock, unless a running process has it. Windows and POSIX both
+    let go of it when the process ends, however it ends."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def is_link(path: Path) -> bool:
+    """What is behind it is somewhere else, and not the tool's."""
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def is_copy(path: Path) -> bool:
+    """A file with the kind of name that a copy gets."""
+    return not is_link(path) and path.is_file() and bool(HEX_32.fullmatch(path.stem))
+
+
+def new_copy(suffix: str, uploads: Path | None = None) -> Path:
+    """Where to write a file so that it can be read. Nothing is there yet."""
+    root = Path(uploads or Config.UPLOAD_ROOT)
+    with _LOCK:
+        area, _ = _areas.get(root, (None, None))
+        if area is None or not area.is_dir():
+            area = _new_area(root)
+        return area / f"{uuid.uuid4().hex}{suffix.lower()}"
+
+
+def _new_area(root: Path) -> Path:
+    # Again where a start of the tool in this very moment took the directory
+    # for abandoned. Not for ever: some network drives refuse every lock. The
+    # copies are then made without one, and no start of the tool deletes them,
+    # because it is refused the lock as well.
+    for _ in range(5):
+        area = root / BEING_READ / uuid.uuid4().hex
+        area.mkdir(parents=True)
+        handle = (area / _OWNER).open("a+b")
+        if _locked(handle) and (area / _OWNER).exists():
+            break
+    _areas[root] = (area, handle)
+    return area
+
+
+@dataclass(frozen=True, slots=True)
+class Cleared:
+    """What a start of the tool found of runs that had been stopped."""
+
+    copies: int = 0
+    size: int = 0
+    kept: int = 0
+    """Copies that could not be deleted."""
+
+
+def clear_abandoned(uploads: Path | None = None) -> Cleared:
+    """Delete the copies of processes that are gone. Never raises: a copy that
+    stays is no reason for the tool not to start."""
+    found = Cleared()
+    for area in (Path(uploads or Config.UPLOAD_ROOT) / BEING_READ).glob("*"):
+        with contextlib.suppress(OSError):
+            if HEX_32.fullmatch(area.name) and not is_link(area):
+                found = _clear(area, found)
+    return found
+
+
+def _clear(area: Path, found: Cleared) -> Cleared:
+    try:
+        handle = (area / _OWNER).open("r+b")
+    except OSError:
+        return found  # being made in this moment, or not ours
+    with handle:
+        if not _locked(handle):
+            return found
+        for copy in [path for path in area.iterdir() if is_copy(path)]:
+            try:
+                size = copy.stat().st_size
+                copy.unlink()
+            except OSError:
+                found = replace(found, kept=found.kept + 1)
+            else:
+                found = replace(found, copies=found.copies + 1, size=found.size + size)
+        empty = [path.name for path in area.iterdir()] == [_OWNER]
+        if empty and os.name != "nt":
+            _remove_area(area)  # under the lock, or its next owner could lose it
+    if empty and os.name == "nt":
+        _remove_area(area)  # Windows does not delete an open file
+    return found
+
+
+def _remove_area(area: Path) -> None:
+    """The lock and the directory, which are nobody's file. No matter if not."""
+    with contextlib.suppress(OSError):
+        (area / _OWNER).unlink(missing_ok=True)
+        area.rmdir()
+
+
+@atexit.register
+def _leave() -> None:
+    with _LOCK:
+        for area, handle in _areas.values():
+            handle.close()
+            if area.is_dir() and [path.name for path in area.iterdir()] == [_OWNER]:
+                _remove_area(area)
+        _areas.clear()
 
 
 def discard(path: Path | str) -> bool:
@@ -102,4 +240,15 @@ def _with_sentence(exc: DocumentError, sentence: str) -> DocumentError | None:
         return None
 
 
-__all__ = ["discard", "read_and_discard", "retry_left_behind"]
+__all__ = [
+    "BEING_READ",
+    "HEX_32",
+    "Cleared",
+    "clear_abandoned",
+    "discard",
+    "is_copy",
+    "is_link",
+    "new_copy",
+    "read_and_discard",
+    "retry_left_behind",
+]

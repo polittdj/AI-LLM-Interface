@@ -54,7 +54,7 @@ from app.documents.base import (
     UnsupportedDocumentError,
 )
 from app.documents.registry import default_registry
-from app.documents.scratch import read_and_discard
+from app.documents.scratch import new_copy, read_and_discard
 from app.export import (
     SUPPORTED_FORMATS,
     ConversationExport,
@@ -340,7 +340,7 @@ def _display_name(upload: FileStorage) -> str:
     return Path(upload.filename or "upload").name or "upload"
 
 
-def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment, None]:
+def _extract_upload(upload: FileStorage, uploads: Path) -> tuple[Attachment, None]:
     """Write, extract, then delete. Returns the attachment.
 
     The temporary file is removed whether or not extraction works, so a
@@ -348,8 +348,7 @@ def _extract_upload(upload: FileStorage, scratch_dir: Path) -> tuple[Attachment,
     """
     payload = upload.read()
     filename = _display_name(upload)
-    scratch_dir.mkdir(parents=True, exist_ok=True)
-    scratch = scratch_dir / f"{uuid.uuid4().hex}{Path(filename).suffix.lower()}"
+    scratch = new_copy(Path(filename).suffix, uploads)
 
     def read() -> ExtractedDocument:
         scratch.write_bytes(payload)
@@ -396,12 +395,12 @@ def add_attachment(conversation_id: str) -> tuple[Response, int]:
             413,
         )
 
-    scratch_dir = Path(current_app.config["UPLOAD_ROOT"]) / _session_id()
+    uploads = Path(current_app.config["UPLOAD_ROOT"])
 
     try:
         # Read and attached in one block: see Conversation.reading_file.
         with conversation.reading_file(_display_name(upload)) as attachment_id:
-            attachment, _ = _extract_upload(upload, scratch_dir)
+            attachment, _ = _extract_upload(upload, uploads)
             attachment = replace(attachment, attachment_id=attachment_id)
             conversation.attach(attachment)
     except UnsupportedDocumentError as exc:
