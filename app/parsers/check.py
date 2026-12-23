@@ -36,20 +36,17 @@ import getpass
 import logging
 import os
 import platform
-import shutil
 import subprocess
 import sys
 import time
-import uuid
 from collections.abc import Callable, Iterable
 from contextlib import suppress
 from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-from app.config import Config
 from app.documents.schedule_text import schedule_sections
-from app.documents.scratch import discard
+from app.documents.scratch import discard, new_copy
 from app.engine import compute_cpm
 from app.engine.project_result import (
     compare_critical,
@@ -304,7 +301,6 @@ def _remove(copy: Path) -> None:
     with suppress(EOFError, KeyboardInterrupt):
         for _ in range(5):
             if discard(copy):
-                shutil.rmtree(copy.parent, ignore_errors=True)
                 return
             input("Close Microsoft Project, then press Enter here: ")
     # Named without its path, which has the user name in it.
@@ -448,7 +444,7 @@ def main(argv: list[str] | None = None) -> int:
     asked = {name for name in ("--compare", "--drill", "--withhold-a-row") if name in given}
     given = [argument for argument in given if argument not in asked]
     # The same kind of name in the same folder the reader is given.
-    copy = Path(Config.UPLOAD_ROOT) / uuid.uuid4().hex / f"{uuid.uuid4().hex}.mpp"
+    copy: Path | None = None
     try:
         if "--drill" in asked:
             print(_versions())
@@ -464,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         payload = original.read_bytes()
         print(f"{_versions()}, file of {len(payload):,} bytes")
-        copy.parent.mkdir(parents=True)
+        copy = new_copy(".mpp")
         copy.write_bytes(payload)
         good = _check(
             copy,
@@ -480,7 +476,8 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 — a traceback would print the path
         print(f"\nFAILED ({failure_code(exc)}).")
     finally:
-        _remove(copy)
+        if copy is not None:
+            _remove(copy)
     return 1
 
 

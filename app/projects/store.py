@@ -57,7 +57,7 @@ from typing import Any
 
 from app.documents.base import DocumentSection, ExtractedDocument
 from app.documents.registry import extract_document
-from app.documents.scratch import read_and_discard
+from app.documents.scratch import new_copy, read_and_discard
 from app.documents.zip_archive import ZipExtractor
 from app.knowledge.corpus import DEFAULT_MAX_CHUNK_CHARS
 
@@ -352,11 +352,10 @@ class ProjectStore:
         safe_name = _validate_name(filename)
         suffix = pathlib.Path(safe_name).suffix
 
-        handle, temp_path = tempfile.mkstemp(suffix=suffix)
+        temp_path = new_copy(suffix)
 
         def read() -> ExtractedDocument:
-            with os.fdopen(handle, "wb") as raw:
-                raw.write(payload)
+            temp_path.write_bytes(payload)
             return extract_document(temp_path, display_name=safe_name)
 
         extracted = read_and_discard(temp_path, safe_name, read)

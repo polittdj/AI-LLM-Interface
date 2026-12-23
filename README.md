@@ -225,7 +225,13 @@ The defaults assume your documents are sensitive.
 
 - The server binds `127.0.0.1`. Nothing is reachable from the network.
 - Uploaded bytes are extracted and deleted within the same request. Only
-  extracted text is retained, and conversations live in memory.
+  extracted text is retained, and conversations live in memory. If the
+  tool is stopped while it reads a file, the copy it was reading stays in
+  the `being_read` folder of the uploads folder until the tool starts
+  again: it deletes such copies first, and says how many. Copies that a
+  version before 2026-12-23 left are not deleted by themselves.
+  `.\.venv\Scripts\python.exe -m app.documents.leftovers` lists them, and
+  deletes the ones you choose.
 - A session carries a data marking. A project workspace carries its own.
   When a conversation draws on a workspace, the **more restrictive of the
   two** governs where it may be sent — because selecting a workspace

@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: 58e8965
-git rev-list --count origin/main          # expect: 180
+git rev-parse origin/main                 # expect: c1d2831
+git rev-list --count origin/main          # expect: 181
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md, designs
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -5573,3 +5573,55 @@ nine went unnoticed until a test was added or sharpened, one changed nothing and
 code was taken out, and all are caught now. The new tests were run against the code
 before this unit: 41 of the first 42 in the browser failed there, and the one that
 did not was sharpened.
+
+### 8.1av Session of 2026-12-23, the third, second unit: the copy that a stop left
+
+The operator: *"stopping Analyst AI while a file is being read leaves the temporary
+copy of my schedule on disk, and nothing clears it at the next start"*, to be fixed
+*"without deleting anything the old dashboard stored"*, and *"show me what it would
+delete before it deletes anything"*. `designs/SILENCE-LIMIT.md` section 10 named
+the uploads folder. **There were two more places**: a document added to a project
+was copied to a `tmp…` file straight in `%TEMP%`, and the files of a zip to an
+`asas_zip_…` folder there.
+
+- **Every copy is made in one place now**, `being_read` in the uploads folder, in a
+  directory of the process that makes it (`new_copy` in `app/documents/scratch.py`).
+  The process holds a lock there while it runs, which Windows and POSIX let go of
+  however it ends. The next start (`app/main.py`) deletes the copies in directories
+  without one and says how many. A second copy of the tool that is reading at that
+  moment keeps its file. The dashboard never writes there: its folders are 32 hex
+  digits.
+- **What earlier versions left is shown and not deleted by itself**, because nothing
+  on disk says for certain whose it was: `python -m app.documents.leftovers` lists it
+  with sizes and dates, and deletes only the numbers that are typed. Schedules are a
+  list of their own, because a dashboard file whose record is missing cannot be told
+  from a copy, and the list says so. A folder of
+  the uploads folder with a dashboard record in it, or with anything else the chat
+  never wrote, is passed over whole and counted.
+- **The hidden Project that such a stop leaves is another matter**, and is still
+  there: `SILENCE-LIMIT.md`. While it has the copy open, the copy cannot be deleted,
+  and the start says so.
+
+One agent reviewed it before the push and found eleven things, all fixed: a disk that
+refuses locks made it create directories for ever; an error in the clean-up kept the
+tool from starting; the list could only be deleted whole; and it now deletes nothing
+but files with a made-up name in folders with one, and follows no link.
+
+Suite: **`3654 passed`**, `ruff` clean. Nineteen deliberate breakages of the code as
+it is now, all caught.
+
+**On the workstation, 2026-12-23**, at `c6b431c`: the lock test on a made-up file was
+good (kept while it was read, deleted after its process was ended, no folder left),
+and nothing was listed. **That output showed what nobody had thought of**: the
+temporary folder there is `Temp\3`, one for each remote desktop session, and after
+the next sign-in it has another number. A copy left in one would not have been found
+from the next. The clean-up and the list now look through the user's `Temp` and every
+numbered folder in it, unless `UPLOAD_ROOT` names a place. The lock works between
+sessions as it does between processes.
+
+**The same number reaches further, and is not looked into yet**: with their variables
+unset, the audit trail (`EGRESS_LOG_PATH`) and the project workspaces
+(`PROJECT_ROOT`) are in that temporary folder too. Workspaces would then be missing
+after the next sign-in, and the trail would be in pieces, or gone where Windows
+empties the folder of a session that ends. To do: ask the workstation which of the
+variables are set and what is in `Temp` and its numbered folders.

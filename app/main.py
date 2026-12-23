@@ -13,6 +13,7 @@ development and test.
 import os
 
 from app import create_app
+from app.documents.scratch import clear_abandoned
 
 DEFAULT_PORT = 5000
 
@@ -42,6 +43,20 @@ def main() -> None:
     """Create the Flask app and run the development server."""
     port = resolve_port()
     app = create_app()
+    cleared = clear_abandoned()
+    # Counted and not named: a copy has no name but a made-up one.
+    if cleared.copies:
+        print(
+            f"Deleted {cleared.copies} temporary copies ({cleared.size:,} bytes) of "
+            "files that were being read when Analyst AI was last stopped."
+        )
+    if cleared.kept:
+        print(
+            f"{cleared.kept} temporary copies from an earlier run could not be "
+            "deleted, probably because Microsoft Project still has them open. It can "
+            "be running without a window. After a restart of Windows, the next start "
+            "of Analyst AI deletes them."
+        )
     app.run(host="127.0.0.1", port=port, debug=False)
 
 

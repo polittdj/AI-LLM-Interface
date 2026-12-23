@@ -77,8 +77,9 @@ def _attempts(app: FakeMSProjectApp) -> list[tuple[bool, dict[str, object]]]:
 
 
 def _nothing_left(tmp_path: pathlib.Path) -> bool:
-    uploads = tmp_path / "uploads"
-    return not uploads.exists() or list(uploads.iterdir()) == []
+    """The lock of the process that reads is no file of the analyst's."""
+    held = (tmp_path / "uploads").rglob("*")
+    return {path.name for path in held if path.is_file()} <= {"owner.lock"}
 
 
 def _names_nothing(shown: str) -> bool:
@@ -787,3 +788,15 @@ def test_the_drill_leaves_an_open_project_alone(monkeypatch, capsys) -> None:
     assert check.main(["--drill"]) == 1
     assert "STOPPED (ProjectBusyError): Microsoft Project is open" in capsys.readouterr().out
     assert started == []
+
+
+def test_a_disk_error_names_no_folder(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, capsys
+) -> None:
+    """What is printed gets pasted, and a path has the user's name in it."""
+    (tmp_path / "Secret").write_text("")
+    monkeypatch.setattr(Config, "UPLOAD_ROOT", tmp_path / "Secret" / "uploads")
+    assert _run(_App(), file, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "FAILED (NotADirectoryError" in out
+    assert _names_nothing(out)
