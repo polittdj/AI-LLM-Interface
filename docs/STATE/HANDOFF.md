@@ -20,9 +20,9 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: cfd9d14
-git rev-list --count origin/main          # expect: 177
-ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md
+git rev-parse origin/main                 # expect: 62c76b6
+git rev-list --count origin/main          # expect: 179
+ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md, designs
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
 ls app/reconcile/                         # expect: engine, model, products, totals, tolerance
@@ -34,6 +34,8 @@ ls app/engine/project_result.py           # expect: present; absent means the Pr
 ls tests/test_legacy_dashboard_switch.py  # expect: present; absent means the hidden-dashboard commit has not merged
 ls tests/test_fake_project_shape.py       # expect: present; absent means the stand-in-for-Project commit has not merged
 ls tests/test_parsers_read_check.py       # expect: present; absent means the whole-or-refused commit has not merged
+ls tests/test_parsers_calendars.py        # expect: present; absent means the calendars commit has not merged
+ls tests/test_question_before_the_file_browser.py  # expect: present; absent means the commit that holds a question back during a read has not merged
 ```
 
 ### Two outcomes, and they are not the same — corrected 2026-09-22
@@ -5344,6 +5346,86 @@ until the operator clicked, up to nine minutes. A rule in
 `.claude/settings.json` allows those lookups; it did not stop the prompts in the
 session that added it, and whether it does in a new one has not been seen. The
 session itself looks things up, or an agent works from pages already read.
+
+**The fourth and fifth units on the workstation, 2026-12-23**, each commit twice:
+every count agreed with Project's own, no value was refused, nothing had to be
+asked again, every task carried the row number it was fetched at, and the row
+withheld on purpose was refused with both figures. The one walk took 114 s both
+times, the two walks 124 and 133 s. Merged as #137 without a bot review, Codex
+being out of quota.
+
+**It showed one thing**: 11 resource assignments answer `Units` with something
+that is not a number, and the note says it "is shown as 1". Nothing shows it, so
+the note is wrong. They are probably assignments of cost resources, which have no
+units (a blank there was silently 1 before; not checked). To do: do not ask
+`Units` of a cost resource, as `Work` already is not, and leave no note for a
+blank.
+
+#### The first real question on a real file, 2026-12-23
+
+**The gateway took the whole file and the model answered it.** The question was
+which five unfinished tasks finish last. The answer gave six, because of two ties,
+and said so; it said where its figures came from and which calendars were not
+read. The row that `check --compare` also prints agreed in every value. The other
+five rows are the operator's to check in Project. It wrote a table, which the page
+shows as plain text. The egress log has 612,536 bytes sent, 93,752 back and 35.6 s
+for it, and for a second question in the same conversation 614,646, 9,299 and
+6.3 s. Which model it was, and the gateway's list of models, are in the operator's
+prompt to the next session and stay out of this repository. No window size is known.
+
+**What the operator asked for that day, in their words**: *"I want the Analyst AI
+tool to show some type of indicator that shows that it is thinking when it is
+working so that I don't think its doing nothing or stuck. I also want it to have
+the same setup as Claude does where I can pick the model and enter responses where
+it holds them in memory until its finished or I can send then by hitting a button
+and the other features as well. Use your discretion."* Today the page shows
+nothing between the question and the model's first words, which on a file of this
+size is long.
+
+#### The chat: a question waits for the file that is still being read (C1)
+
+- **The defect.** The message box can be used while a file is being read, which for
+  the operator's file takes about two minutes. A question sent in that time was
+  answered without the file, and nothing said so.
+- **The server refuses it**: 409 `still_reading`, with the names of the files.
+  `Conversation.reading` has each file from the moment the server holds it until it
+  is attached, under the id it will have as an attachment. Nothing of the question
+  is kept, sent or logged. There is one register of what is being read, this one:
+  the live count of the reader design's step 8 should use it.
+- **The page refuses it first**, and for the whole drop, because the server learns
+  of a file only when its turn comes. The question stays in the box as it was typed.
+- **A drop, an answer and an error stay with the conversation they are for.** The
+  refusal sends the analyst to a new chat, and an answer used to be drawn into
+  whichever conversation was open when its first word came.
+- **A page that did not send the file**, because it was reloaded or is a second tab,
+  asks the server every two seconds how the read ended, and says so if the file did
+  not arrive.
+- **A question refused for its size leaves the conversation again.** It used to stay,
+  and went out a second time with the next one.
+- **An answer whose connection is lost says so.** It looked like a whole one.
+
+Suite: **`3503 passed`** with #138 merged in, `ruff` clean. **No model and no real
+schedule took part**: the reads are held back by a stand-in, in a real browser. An agent built it, two attacked
+it and a fourth repaired it. The two findings that mattered most were an answer drawn
+into the wrong conversation, and a question that vanished from the screen while a
+project's documents were searched for it. The session then read the code, ran the
+suite, ran the new browser tests twelve times under load and broke the code in nineteen
+ways of its own. One went unnoticed, a page that never stops asking about a file whose
+conversation is gone, and has a test now. By the last agent's account its own 78
+breakages are each caught.
+
+**Not covered, and left for item 1 of `NEXT-SESSION-PROMPT.md §2` or later:**
+
+- A document on its way into a project workspace holds no question back.
+- A page that is reloaded during a drop forgets the files whose turn had not come.
+  If a read fails before such a page opens the conversation, nothing says so.
+- An answer that was cut off is stored without a mark, and looks whole when its
+  conversation is opened again.
+- "Could not change the project for this conversation." is wiped as soon as it is
+  said, because `selectProject` opens the conversation again right after it.
+- Two questions sent in the moment the first conversation is being made both go out,
+  as they did before this unit (tried on both): `send` notes that it is sending only
+  after that moment.
 
 ### 8.1at Session of 2026-12-23, the second: the calendars that tasks follow
 

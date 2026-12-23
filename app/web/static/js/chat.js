@@ -92,6 +92,38 @@
   let currentId = null;
   let sending = false;
 
+  /* The conversation on screen. Behind `currentId` while one is fetched. */
+  let drawn = null;
+
+  /* The conversation an empty page is getting, while it is being made. */
+  let making = null;
+
+  /* Files handed to a conversation and not attached to it yet, each as
+   * { file, conversation }. The composer looks here before it sends: the
+   * server knows the file it is reading, and only this page knows the
+   * rest of the drop. */
+  const waiting = new Set();
+
+  /* The conversations whose files are being sent. See `sendFiles`. */
+  const sendingTo = new Set();
+
+  /* Files being read for a conversation that this page did not send, by
+   * conversation. See `follow`. */
+  const elsewhere = new Map();
+
+  /* Files on their way to a project. No conversation waits for them. */
+  const adding = new Set();
+
+  /* The question being answered, with its turns. The server has the answer
+   * only once it has ended, so `open` puts them back from here. */
+  let running = null;
+
+  /* Errors about a conversation that was not open, until it is. */
+  const untold = new Map();
+
+  /* What the rail calls each conversation. */
+  const titles = new Map();
+
   /* The classification the page was served with. The badge is
    * repainted from the server's effective classification, so the
    * session's own value has to be remembered separately — otherwise
@@ -150,8 +182,10 @@
     }
     const conversations = (body && body.conversations) || [];
     el.rail.textContent = "";
+    titles.clear();
 
     for (const conversation of conversations) {
+      titles.set(conversation.conversation_id, conversation.title);
       const li = document.createElement("li");
       if (conversation.conversation_id === currentId) li.className = "active";
 
@@ -170,13 +204,19 @@
         (files ? ` · ${files} file${files === 1 ? "" : "s"}` : "");
       button.appendChild(meta);
 
-      button.addEventListener("click", () => open(conversation.conversation_id));
+      // Once for a double-click: drawn again, it is without what was only
+      // said once.
+      button.addEventListener("click", (event) => {
+        if (event.detail < 2) open(conversation.conversation_id);
+      });
       li.appendChild(button);
       el.rail.appendChild(li);
     }
   }
 
-  function turn(role, text, extraClass) {
+  /* With `run`, a turn of the running question: on screen only while its own
+   * conversation is, and kept for when that is opened again. */
+  function turn(role, text, extraClass, run) {
     const wrapper = document.createElement("div");
     wrapper.className = `turn ${role}${extraClass ? " " + extraClass : ""}`;
 
@@ -189,29 +229,83 @@
     body.textContent = text;
 
     wrapper.append(label, body);
-    el.transcript.appendChild(wrapper);
-    el.transcript.scrollTop = el.transcript.scrollHeight;
+    if (run) run.turns.push(wrapper);
+    if (!run || run.conversation === drawn) {
+      el.transcript.appendChild(wrapper);
+      el.transcript.scrollTop = el.transcript.scrollHeight;
+    }
     return body;
   }
 
-  async function open(conversationId) {
+  /* An error about one conversation. On another one's screen it would be
+   * taken for that one's, so it waits. Nor is it put under the same words:
+   * Enter held down for a second added thirty copies. */
+  function tell(conversationId, message) {
+    if (conversationId && conversationId !== drawn) {
+      untold.set(conversationId, [...(untold.get(conversationId) || []), message]);
+      return;
+    }
+    const last = el.transcript.lastElementChild;
+    if (last && last.matches(".turn.error") && last.lastChild.textContent === message) {
+      last.remove();
+    }
+    turn("error", message);
+  }
+
+  /* How many of the server's turns come before the running question: all of
+   * them while it has not arrived. An earlier question can have had the same
+   * words, so those that were on screen before it do not count. */
+  function turnsBefore(run, messages) {
+    let asked = 0;
+    const at = messages.findIndex((message) => {
+      if (message.role !== "user") return false;
+      asked += 1;
+      return asked > run.earlier && message.content === run.text;
+    });
+    return at === -1 ? messages.length : at;
+  }
+
+  async function open(conversationId, first = false) {
     currentId = conversationId;
-    const { ok, body } = await api("GET", `/chat/conversations/${conversationId}`);
+    // Made for what is on the empty page, so that page is already its own.
+    if (first) drawn = conversationId;
+    const before = running;
+    const { ok, status, body } = await api("GET", `/chat/conversations/${conversationId}`);
+    // Another one was opened while this one was fetched.
+    if (conversationId !== currentId) return;
     if (!ok) {
-      currentId = null;
+      // The one on screen stays in use, unless it is the one that is gone.
+      // With none, the next question would go to a new one, without the files.
+      currentId = status === 404 && conversationId === drawn ? null : drawn;
+      paintHint();
       await refreshRail();
       return;
     }
 
+    drawn = conversationId;
     el.title.textContent = body.title;
-    el.transcript.textContent = "";
-    for (const message of body.messages) turn(message.role, message.content);
+    const kept = first ? el.transcript.querySelectorAll(".turn.error") : [];
+    el.transcript.replaceChildren(...kept);
+    // `before` too: the answer may have ended since the server wrote this.
+    const run = [running, before].find((each) => each && each.conversation === conversationId);
+    const upTo = run ? turnsBefore(run, body.messages) : body.messages.length;
+    for (const message of body.messages.slice(0, upTo)) turn(message.role, message.content);
+    if (run) el.transcript.append(...run.turns);
+    const told = untold.get(conversationId) || [];
+    untold.delete(conversationId);
+    for (const message of told) tell(conversationId, message);
+    el.transcript.scrollTop = el.transcript.scrollHeight;
     renderAttachments(body.attachments);
+    paintHint();
+    follow(conversationId, body.reading);
     await applyProjectState(body);
     await refreshRail();
   }
 
-  async function createConversation() {
+  /* `first` when it is made because none was open. The files dropped on
+   * the empty page are then for it, and what was said there stays: a
+   * question refused in the meantime keeps its reason. */
+  async function createConversation(first = false) {
     const { ok, body, reached } = await api("POST", "/chat/conversations");
     if (!ok || !body) {
       turn(
@@ -222,7 +316,25 @@
       );
       return;
     }
-    await open(body.conversation_id);
+    if (first) {
+      // Before it is opened: from then on a question is held against its id.
+      for (const item of waiting) {
+        if (!item.conversation) item.conversation = body.conversation_id;
+      }
+    }
+    await open(body.conversation_id, first);
+  }
+
+  /* For whatever needs a conversation and finds none open. All share the
+   * one being made: two would part a file from its question. */
+  async function ensureConversation() {
+    if (currentId) return;
+    making = making || createConversation(true);
+    try {
+      await making;
+    } finally {
+      making = null;
+    }
   }
 
   // ── attachments ────────────────────────────────────────────
@@ -252,7 +364,7 @@
           "DELETE",
           `/chat/conversations/${currentId}/attachments/${attachment.attachment_id}`
         );
-        await open(currentId);
+        await refreshTray(currentId);
       });
 
       li.append(name, kind, drop);
@@ -267,39 +379,175 @@
     }
   }
 
-  async function upload(file) {
-    if (!currentId) await createConversation();
-    el.hint.textContent = `Extracting ${file.name}…`;
+  /* Beside Send: the file being read for the open conversation, and none that
+   * is for another. */
+  function paintHint() {
+    const own = [...waiting].filter((item) => item.conversation === currentId);
+    const names = [
+      ...own.map((item) => item.file.name),
+      ...(elsewhere.get(currentId) || []).map((file) => file.filename),
+      ...[...adding].map((file) => file.name),
+    ];
+    el.hint.textContent = "";
+    if (names.length) el.hint.textContent = `Extracting ${names[0]}…`;
+  }
 
+  /* Said in the conversation the file was for. If another one is open, it is
+   * said there as well, with the name of the one that lacks the file. */
+  function notUploaded({ file, conversation }, reason) {
+    const failed = (where) => `Could not upload ${file.name}${where}: ${reason}`;
+    // Not every reason names its file, and a drop can hold several.
+    const message = reason.includes(file.name) ? reason : failed("");
+    const title = titles.get(conversation);
+    if (conversation === currentId || title) tell(conversation, message);
+    if (conversation !== currentId) tell(currentId, title ? failed(` to "${title}"`) : message);
+  }
+
+  /* The tray and the rail, and not `open`: that draws the transcript again,
+   * and a refusal would go with it. */
+  async function refreshTray(conversationId) {
+    const { ok, body } = await api("GET", `/chat/conversations/${conversationId}`);
+    if (ok) {
+      // Another conversation may have been opened while the file was read.
+      if (conversationId === currentId) renderAttachments(body.attachments);
+      follow(conversationId, body.reading);
+    }
+    await refreshRail();
+  }
+
+  /* A file can be on its way to a conversation and not from this page: it was
+   * reloaded, it lost the connection, or another tab sent the file. Nothing
+   * else tells this page how that ends, and the next question would go
+   * without the file and without a word. */
+  async function follow(conversationId, reading) {
+    const has = (files, { attachment_id: id }) => files.some((file) => file.attachment_id === id);
+    const fromElsewhere = (files) => {
+      const own = [...waiting].filter((item) => item.conversation === conversationId);
+      return files.filter((file) => !own.some((item) => item.file.name === file.filename));
+    };
+
+    let left = fromElsewhere(reading);
+    if (!left.length || elsewhere.has(conversationId)) return;
+    try {
+      while (left.length) {
+        elsewhere.set(conversationId, left);
+        paintHint();
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const { ok, body } = await api("GET", `/chat/conversations/${conversationId}`);
+        if (!ok) return;
+        const ended = left.filter((file) => !has(body.reading, file));
+        if (ended.length && conversationId === currentId) renderAttachments(body.attachments);
+        for (const file of ended) {
+          if (has(body.attachments, file)) continue;
+          tell(
+            conversationId,
+            `${file.filename} is no longer being read and is not attached. ` +
+              "Attach it again to see the reason."
+          );
+        }
+        left = fromElsewhere(body.reading);
+      }
+    } finally {
+      elsewhere.delete(conversationId);
+      paintHint();
+    }
+    await refreshRail();
+  }
+
+  /* Sends one file. True when it is attached; otherwise it has said why. */
+  async function upload(item) {
     const form = new FormData();
-    form.append("file", file);
+    form.append("file", item.file);
     let response;
     try {
-      response = await fetch(`/chat/conversations/${currentId}/attachments`, {
+      response = await fetch(`/chat/conversations/${item.conversation}/attachments`, {
         method: "POST",
         body: form,
       });
     } catch (error) {
-      // Without this the hint reads "Extracting …" forever.
-      el.hint.textContent = "";
-      turn("error", `Could not upload ${file.name} — the server was not reached.`);
+      // Not "the server was not reached": a file moved away while it waited
+      // ends here too, and a read goes on when the connection is lost.
+      notUploaded(
+        item,
+        "the file may have been moved, or the connection was lost. If the server " +
+          "has received it, it is listed under Attached once it has been read."
+      );
       reportFailure("chatUpload", false, error);
-      return;
+      return false;
     }
+    if (response.ok) return true;
 
-    if (!response.ok) {
-      let message = `Upload failed (HTTP ${response.status}).`;
+    let reason = `the server gave no reason (HTTP ${response.status}).`;
+    try {
+      const payload = await response.json();
+      if (payload && payload.message) reason = payload.message;
+    } catch { /* keep the status-only message */ }
+    notUploaded(item, reason);
+    return false;
+  }
+
+  async function attachOne(item) {
+    let attached = false;
+    try {
       try {
-        const payload = await response.json();
-        if (payload && payload.message) message = payload.message;
-      } catch { /* keep the status-only message */ }
-      el.hint.textContent = "";
-      turn("error", message);
+        attached = await upload(item);
+      } finally {
+        // Whatever went wrong, or no question would be taken here any more.
+        // Before the tray lists it: a file under Attached holds nothing back.
+        waiting.delete(item);
+        paintHint();
+      }
+      await refreshTray(item.conversation);
+    } catch (error) {
+      // Said and passed over, or the rest of the drop is lost with it.
+      tell(
+        item.conversation,
+        `This page could not finish adding ${item.file.name}. ` +
+          "Open the conversation again to see whether it is attached."
+      );
+      reportFailure("chatAttach", attached, error);
+    }
+  }
+
+  /* One file after another, also when they were picked one by one. The
+   * browser keeps a handful of requests going at a time: side by side, the
+   * files would take them all and leave none for a new chat. */
+  async function sendFiles(conversationId) {
+    if (sendingTo.has(conversationId)) return;
+    sendingTo.add(conversationId);
+    try {
+      // A file handed over meanwhile joins at the end, and is sent here too.
+      for (const item of waiting) {
+        if (item.conversation === conversationId) await attachOne(item);
+      }
+    } finally {
+      sendingTo.delete(conversationId);
+    }
+  }
+
+  /* All of a drop goes to the conversation it was made in, whatever is open
+   * by the time a file has its turn. */
+  async function attachAll(files) {
+    if (!files.length) return;
+    // Listed before the first await, so that no question slips past.
+    const drop = files.map((file) => ({ file, conversation: currentId }));
+    for (const item of drop) waiting.add(item);
+    paintHint();
+
+    try {
+      await ensureConversation();
+    } catch (error) {
+      // It was made and could not be drawn, so the files can go to it.
+      reportFailure("chatAttach", true, error);
+    }
+    const { conversation } = drop[0];
+    if (conversation) {
+      await sendFiles(conversation);
       return;
     }
-
-    el.hint.textContent = "";
-    await open(currentId);
+    for (const item of drop) waiting.delete(item);
+    paintHint();
+    for (const item of drop) notUploaded(item, "no conversation could be started for it.");
   }
 
   // ── project workspace ──────────────────────────────────────
@@ -420,7 +668,7 @@
   }
 
   async function selectProject(projectId) {
-    if (!currentId) await createConversation();
+    await ensureConversation();
     if (!currentId) return;
 
     const { ok, body, reached } = await api(
@@ -465,11 +713,11 @@
     await selectProject(body.project_id);
   }
 
-  async function addDocument(file) {
-    const projectId = el.projectSelect.value;
+  async function addDocument(file, projectId) {
     if (!projectId) return;
 
-    el.hint.textContent = `Extracting ${file.name}…`;
+    adding.add(file);
+    paintHint();
     const form = new FormData();
     form.append("file", file);
 
@@ -480,10 +728,12 @@
         body: form,
       });
     } catch (error) {
-      el.hint.textContent = "";
       turn("error", `Could not add ${file.name} — the server was not reached.`);
       reportFailure("projectAddDocument", false, error);
       return;
+    } finally {
+      adding.delete(file);
+      paintHint();
     }
 
     if (!response.ok) {
@@ -492,13 +742,12 @@
         const payload = await response.json();
         if (payload && payload.message) message = payload.message;
       } catch { /* keep the status-only message */ }
-      el.hint.textContent = "";
       turn("error", message);
       return;
     }
 
-    el.hint.textContent = "";
-    await refreshProjects(projectId);
+    // Not `projectId`: a conversation on another project may be open by now.
+    await refreshProjects(el.projectSelect.value);
     if (currentId) await reloadProjectPanel();
   }
 
@@ -606,28 +855,26 @@
       event.preventDefault();
       clear();
 
-      const files = Array.from(event.dataTransfer.files || []);
-      // Sequentially: each upload mutates server-side state, and firing
-      // them together races the conversation the first one creates.
-      for (const file of files) await onFiles(file);
+      await onFiles(Array.from(event.dataTransfer.files || []));
     });
   }
 
-  wireDropZone(el.pane, upload, {
+  wireDropZone(el.pane, attachAll, {
     onEnter: () => {
       el.hint.textContent = "Drop to attach to this conversation";
     },
     onLeave: () => {
-      if (el.hint.textContent === "Drop to attach to this conversation") {
-        el.hint.textContent = "";
-      }
+      if (el.hint.textContent === "Drop to attach to this conversation") paintHint();
     },
   });
 
   wireDropZone(
     el.projectBar,
-    async (file) => {
-      if (!el.projectSelect.value) {
+    async (files) => {
+      // Once, for the whole drop: by the time a file has its turn, another
+      // conversation can be open, on another project or on none.
+      const projectId = el.projectSelect.value;
+      if (!projectId) {
         // Silently doing nothing here would read as a broken drop zone.
         turn(
           "error",
@@ -635,7 +882,7 @@
         );
         return;
       }
-      await addDocument(file);
+      for (const file of files) await addDocument(file, projectId);
     },
     { stopPropagation: true }
   );
@@ -669,29 +916,84 @@
     return rest;
   }
 
-  async function send(text) {
-    if (!currentId) await createConversation();
+  /* The server's own sentence (`_refuse_while_reading`), for the files it
+   * has not been sent yet. */
+  function stillReading(names) {
+    const one = names.length === 1;
+    // Three and a count: a long drop would fill the screen each time.
+    const named = names.slice(0, 3);
+    const more = names.length - named.length;
+    if (more) named.push(`${more} more file${more === 1 ? "" : "s"}`);
+    const listed = one
+      ? names[0]
+      : `${named.slice(0, -1).join(", ")} and ${named[named.length - 1]}`;
+    return (
+      `Not sent: ${listed} ${one ? "is" : "are"} still being read, and the ` +
+      `answer would have been given without ${one ? "it" : "them"}. Send the ` +
+      `question again when the ${one ? "file is" : "files are"} listed under ` +
+      "Attached, or ask in a new chat."
+    );
+  }
 
+  /* A question that was not taken does not stay on screen as if it had
+   * been. It goes back into the box as it was typed. Where the next one is
+   * already being typed there, or another conversation has been opened, the
+   * message carries it instead. */
+  function giveBack(run, message) {
+    for (const wrapper of run.turns.splice(0)) wrapper.remove();
+    const free = !el.input.value && (!run.conversation || run.conversation === currentId);
+    tell(run.conversation, free ? message : `${message}\n\nThe question was:\n${run.text}`);
+    if (!free) return;
+    el.input.value = run.typed;
+    el.input.dispatchEvent(new Event("input")); // the box fits its height to this
+  }
+
+  const CONNECTION_LOST =
+    "The connection was lost before the answer was complete. The question is in " +
+    "the conversation. Open it again to see how much of the answer was kept.";
+
+  async function send(typed) {
+    await ensureConversation();
+
+    // Whatever comes of the question belongs to this conversation, also when
+    // another one is open by then.
+    const run = {
+      conversation: currentId,
+      typed,
+      text: typed.trim(),
+      earlier: el.transcript.querySelectorAll(".turn.user").length,
+      turns: [],
+    };
+    running = run;
     sending = true;
     el.send.disabled = true;
-    turn("user", text);
+    turn("user", run.text, "", run);
 
     let response;
     try {
-      response = await fetch(`/chat/conversations/${currentId}/messages`, {
+      response = await fetch(`/chat/conversations/${run.conversation}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: text }),
+        body: JSON.stringify({ content: run.text }),
       });
     } catch (error) {
       // `sending` and the disabled send button were set above, and the
       // try/finally further down guards only the read loop — which is
       // never entered when the fetch itself rejects. Without this
       // branch the composer stays dead until the analyst reloads.
-      turn("error", "Message not sent — the server was not reached.");
+      reportFailure("chatSend", false, error);
+      // The connection can also be lost after the question has arrived. Given
+      // back then, it would go to the model twice.
+      const { ok, body } = await api("GET", `/chat/conversations/${run.conversation}`);
+      if (ok && turnsBefore(run, body.messages) < body.messages.length) {
+        tell(run.conversation, CONNECTION_LOST);
+      } else {
+        giveBack(run, "Message not sent — the server was not reached.");
+      }
+      running = null;
       sending = false;
       el.send.disabled = false;
-      reportFailure("chatSend", false, error);
+      await refreshRail();
       return;
     }
 
@@ -704,18 +1006,25 @@
         const payload = await response.json();
         if (payload && payload.message) message = payload.message;
       } catch { /* keep the status-only message */ }
-      turn("error", message);
+      giveBack(run, message);
+      running = null;
       sending = false;
       el.send.disabled = false;
-      await refreshRail();
+      // The tray as well: the reason can be a file this page does not know of.
+      await refreshTray(run.conversation);
       return;
     }
 
-    const body = turn("assistant", "", "streaming");
+    const body = turn("assistant", "", "streaming", run);
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
+    const scroll = () => {
+      if (run.conversation !== drawn) return;
+      el.transcript.scrollTop = el.transcript.scrollHeight;
+    };
     let buffer = "";
     let thinking = false;
+    let complete = false;
 
     try {
       for (;;) {
@@ -726,7 +1035,7 @@
           if (name === "delta") {
             if (thinking) { body.textContent = ""; thinking = false; }
             body.textContent += payload.content;
-            el.transcript.scrollTop = el.transcript.scrollHeight;
+            scroll();
           } else if (name === "thinking") {
             /* A reasoning model emits nothing readable for minutes.
              * Showing the deliberation's size — not its text, which is
@@ -736,16 +1045,19 @@
             if (!body.textContent || thinking) {
               thinking = true;
               body.textContent = `Thinking… (${payload.characters.toLocaleString()} characters)`;
-              el.transcript.scrollTop = el.transcript.scrollHeight;
+              scroll();
             }
           } else if (name === "error") {
             if (thinking) { body.textContent = ""; thinking = false; }
-            turn("error", payload.message);
+            tell(run.conversation, payload.message);
           } else if (name === "done") {
-            el.title.textContent = payload.title;
+            complete = true;
+            if (run.conversation === drawn) el.title.textContent = payload.title;
           }
         });
       }
+    } catch (error) {
+      reportFailure("chatStream", true, error);
     } finally {
       /* Release the composer before anything that can throw.
        * Hardening, and claimed as nothing more: the theory that this
@@ -755,12 +1067,15 @@
        * the old first line never threw. It is still the wrong order to
        * write, because the flag that decides whether the analyst can
        * type again must not depend on a cosmetic class surviving. */
+      running = null;
       sending = false;
       el.send.disabled = false;
       try {
         if (body.parentElement) body.parentElement.classList.remove("streaming");
       } catch { /* a detached node must not strand the composer */ }
       if (!body.textContent) body.textContent = "(no answer returned)";
+      // Or an answer cut short would be read as a whole one.
+      if (!complete) tell(run.conversation, CONNECTION_LOST);
       await refreshRail();
     }
   }
@@ -965,14 +1280,17 @@
 
   // ── wiring ─────────────────────────────────────────────────
 
-  el.newChat.addEventListener("click", createConversation);
+  el.newChat.addEventListener("click", () => createConversation());
 
   el.clearAll.addEventListener("click", async () => {
     await api("POST", "/chat/conversations/clear");
     currentId = null;
     el.transcript.textContent = "";
     el.title.textContent = "New conversation";
+    drawn = null;
+    untold.clear();
     renderAttachments([]);
+    paintHint();
     await refreshRail();
   });
 
@@ -1028,18 +1346,27 @@
 
   el.composer.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const text = el.input.value.trim();
-    if (!text) return;
+    const typed = el.input.value;
+    if (!typed.trim()) return;
     if (sending) {
       /* Never silent. A bare `return` here is indistinguishable from a
        * broken key, a dead server and a tool that has decided to ignore
        * you — and when `sending` was stuck, it was all the analyst got. */
-      turn("error", "Still waiting on the previous reply. Reload the page if it never arrives.");
+      tell(currentId, "Still waiting on the previous reply. Reload the page if it never arrives.");
+      return;
+    }
+    // A file whose conversation is still being made holds every question
+    // back, because it may turn out to be for this one.
+    const unread = [...waiting].filter(
+      (item) => !item.conversation || item.conversation === currentId
+    );
+    if (unread.length) {
+      tell(currentId, stillReading(unread.map((item) => item.file.name)));
       return;
     }
     el.input.value = "";
     el.input.style.height = "auto";
-    await send(text);
+    await send(typed);
   });
 
   // Enter sends, Shift+Enter inserts a newline — the convention an
@@ -1057,9 +1384,10 @@
   });
 
   el.file.addEventListener("change", async () => {
-    const file = el.file.files && el.file.files[0];
-    if (file) await upload(file);
+    const files = Array.from(el.file.files || []);
+    // Before the await, as for the project's picker below.
     el.file.value = "";
+    await attachAll(files);
   });
 
   el.openSettings.addEventListener("click", () => toggleSettings(true));
@@ -1092,7 +1420,7 @@
     // Cleared before the await so re-adding the same file fires change
     // again; a file input does not when the value is unchanged.
     el.projectFile.value = "";
-    if (file) await addDocument(file);
+    if (file) await addDocument(file, el.projectSelect.value);
   });
 
   loadSettings();

@@ -17,10 +17,15 @@ from __future__ import annotations
 
 import io
 import json
+from dataclasses import replace
 
 import pytest
+from flask import Flask
 from flask.testing import FlaskClient
+from werkzeug.test import TestResponse
 
+import app.routes.chat as chat_route
+from app.ai.egress_log import EgressLog
 from app.chat.conversation import (
     Attachment,
     Conversation,
@@ -30,7 +35,12 @@ from app.chat.conversation import (
     default_store,
     digest_bytes,
 )
-from app.documents.base import DocumentSection, ExtractedDocument
+from app.documents.base import (
+    DocumentSection,
+    ExtractedDocument,
+    MalformedDocumentError,
+    UnsupportedDocumentError,
+)
 from tests._utils import StubAIClient
 
 XER = (
@@ -581,3 +591,561 @@ def test_attachments_reach_the_model_as_cited_context(client: FlaskClient, monke
     assert "export.xer" in combined
     assert "Excavate" in combined
     assert wire[0]["role"] == "system"
+
+
+# ---------------------------------------------------------------------------
+# A question while a file is being read
+# ---------------------------------------------------------------------------
+#
+# A question sent during a read used to be answered without the file, and
+# nothing said so. Here the reader is stood in for by a function that asks
+# the question itself, from inside the read, so no thread is needed and
+# nothing is left to timing.
+
+QUESTION = "Which tasks slipped?"
+WAIT_FOR_REV_B = (
+    "Not sent: Rev B.xer is still being read, and the answer would have been "
+    "given without it. Send the question again when the file is listed under "
+    "Attached, or ask in a new chat."
+)
+
+
+@pytest.fixture()
+def asker(app: Flask) -> FlaskClient:
+    """A client that can post one request from inside another.
+
+    The shared ``client`` sits in a ``with`` block, which keeps the context
+    of every request it makes, and Flask cannot nest those.
+    """
+    return app.test_client()
+
+
+class _Recorder(StubAIClient):
+    """Answers every question and keeps what it was handed."""
+
+    def __init__(self) -> None:
+        self.built = 0
+        self.wires: list[str] = []
+
+    def chat(self, messages):
+        self.wires.append("\n".join(message["content"] for message in messages))
+        yield "an answer"
+
+
+@pytest.fixture()
+def model(monkeypatch) -> _Recorder:
+    recorder = _Recorder()
+
+    def select(*args, **kwargs) -> _Recorder:
+        recorder.built += 1
+        return recorder
+
+    monkeypatch.setattr(chat_route, "select_client", select)
+    return recorder
+
+
+def _attach(client: FlaskClient, cid: str, name: str = "Rev B.xer") -> TestResponse:
+    return client.post(
+        f"/chat/conversations/{cid}/attachments",
+        data={"file": (io.BytesIO(XER.encode()), name)},
+        content_type="multipart/form-data",
+    )
+
+
+def _ask(client: FlaskClient, cid: str, content: str = QUESTION) -> TestResponse:
+    response = client.post(
+        f"/chat/conversations/{cid}/messages", json={"content": content}
+    )
+    response.get_data()  # the reply is recorded when the stream has run out
+    return response
+
+
+def _contents(client: FlaskClient, cid: str) -> list[str]:
+    body = client.get(f"/chat/conversations/{cid}").get_json()
+    return [message["content"] for message in body["messages"]]
+
+
+def _while_reading(monkeypatch, *acts) -> None:
+    """The nth file from here on runs ``acts[n]`` during its read."""
+    real = chat_route._extract_upload
+    pending = iter(acts)
+
+    def read(upload, scratch_dir):
+        next(pending, lambda: None)()
+        return real(upload, scratch_dir)
+
+    monkeypatch.setattr(chat_route, "_extract_upload", read)
+
+
+def test_a_question_during_a_read_is_refused_and_nothing_of_it_is_kept(
+    asker: FlaskClient, model: _Recorder, monkeypatch
+):
+    cid = _create(asker)
+    during: list[TestResponse] = []
+    _while_reading(monkeypatch, lambda: during.append(_ask(asker, cid)))
+    assert _attach(asker, cid).status_code == 201
+
+    [refused] = during
+    assert refused.status_code == 409, "answered without the file being read"
+    assert refused.get_json() == {
+        "error": "still_reading",
+        "files": ["Rev B.xer"],
+        "message": WAIT_FOR_REV_B,
+    }
+    assert model.built == 0
+    after = asker.get(f"/chat/conversations/{cid}").get_json()
+    assert after["messages"] == []
+    assert after["title"] == "New conversation"
+
+    # The same question, sent again, has the file with it and comes after it.
+    assert _ask(asker, cid).status_code == 200
+    assert "Excavate" in model.wires[-1]
+    assert model.wires[-1].count(QUESTION) == 1
+    assert model.wires[-1].endswith(QUESTION)
+
+    # And after the turns there were before it.
+    assert _ask(asker, cid, "And since May?").status_code == 200
+    assert "an answer" in model.wires[-1]
+    assert model.wires[-1].endswith("And since May?")
+
+
+def test_an_empty_question_during_a_read_is_told_that_it_is_empty(
+    asker: FlaskClient, model: _Recorder, monkeypatch
+):
+    """Sending it again when the file is attached would not help it."""
+    cid = _create(asker)
+    during: list[TestResponse] = []
+
+    def ask() -> None:
+        during.extend(_ask(asker, cid, content) for content in (" ", QUESTION))
+
+    _while_reading(monkeypatch, ask)
+    _attach(asker, cid)
+
+    assert [response.status_code for response in during] == [400, 409]
+    assert during[0].get_json()["error"] == "empty_message"
+
+
+def test_a_question_refused_for_a_read_leaves_no_line_in_the_audit_trail(
+    asker: FlaskClient, monkeypatch
+):
+    """The gate writes one for each refusal. This question stops short of it."""
+    trail = EgressLog()
+    monkeypatch.setattr(chat_route, "default_log", lambda: trail)
+    cid = _create(asker)
+    asker.post("/ai-settings", json={"gateway_id": "nasa-fast-luna"})
+    asker.post(
+        "/ai-settings", json={"api_key": "sk-live-abc", "operator_attested": True}
+    )
+    refusals: list[tuple[str, int]] = []
+
+    def ask() -> None:
+        refusals.append((_ask(asker, cid).get_json()["error"], len(trail)))
+
+    _while_reading(monkeypatch, ask)
+    _attach(asker, cid)
+    ask()
+
+    assert refusals == [("still_reading", 0), ("gate_refused", 1)]
+
+
+def test_a_file_is_never_neither_being_read_nor_attached(
+    asker: FlaskClient, model: _Recorder, monkeypatch
+):
+    """Asked after the read and before the file is attached, the last gap."""
+    cid = _create(asker)
+    in_between: list[int] = []
+    attach = Conversation.attach
+
+    def ask_then_attach(self: Conversation, attachment: Attachment) -> Attachment:
+        in_between.append(_ask(asker, cid).status_code)
+        return attach(self, attachment)
+
+    monkeypatch.setattr(Conversation, "attach", ask_then_attach)
+    _attach(asker, cid)
+
+    assert in_between == [409]
+    assert _ask(asker, cid).status_code == 200
+    assert "Excavate" in model.wires[-1]
+
+
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [
+        (UnsupportedDocumentError("No reader for this file."), 415),
+        (MalformedDocumentError("The file is broken."), 422),
+        (RuntimeError("the reader crashed"), 500),
+    ],
+    ids=["unsupported", "malformed", "crash"],
+)
+def test_a_read_that_fails_holds_questions_back_only_while_it_lasts(
+    asker: FlaskClient, model: _Recorder, monkeypatch, failure: Exception, status: int
+):
+    # As in a real launch, where a crash is a 500 and not a raise in the test.
+    monkeypatch.setitem(asker.application.config, "PROPAGATE_EXCEPTIONS", False)
+    cid = _create(asker)
+    during: list[int] = []
+
+    def read(upload, scratch_dir):
+        during.append(_ask(asker, cid).status_code)
+        raise failure
+
+    monkeypatch.setattr(chat_route, "_extract_upload", read)
+
+    assert _attach(asker, cid).status_code == status
+    assert during == [409]
+    assert _ask(asker, cid).status_code == 200
+
+
+def test_only_the_conversation_the_file_is_for_waits(
+    asker: FlaskClient, model: _Recorder, monkeypatch
+):
+    """The refusal offers a new chat, so a new chat has to answer."""
+    cid = _create(asker)
+    statuses: dict[str, int] = {}
+
+    def ask_here_and_in_a_new_chat() -> None:
+        statuses["here"] = _ask(asker, cid).status_code
+        statuses["new chat"] = _ask(asker, _create(asker)).status_code
+
+    _while_reading(monkeypatch, ask_here_and_in_a_new_chat)
+    _attach(asker, cid)
+
+    assert statuses == {"here": 409, "new chat": 200}
+
+
+@pytest.mark.parametrize(
+    "names",
+    [("Rev B.xer", "Rev C.xer", "Rev D.xer"), ("Rev B.xer",) * 3],
+    ids=["three files", "one file three times"],
+)
+def test_a_question_waits_for_every_file_being_read_and_is_told_which(
+    asker: FlaskClient, model: _Recorder, monkeypatch, names: tuple[str, str, str]
+):
+    """Three reads, one inside another, and a question as each of them ends."""
+    first, second, third = names
+    cid = _create(asker)
+    refused: list[TestResponse] = []
+
+    def ask() -> None:
+        refused.append(_ask(asker, cid))
+
+    def attach_then_ask(name: str) -> None:
+        _attach(asker, cid, name)
+        ask()
+
+    _while_reading(
+        monkeypatch,
+        lambda: attach_then_ask(second),
+        lambda: attach_then_ask(third),
+        ask,
+    )
+    _attach(asker, cid, first)
+
+    assert [response.status_code for response in refused] == [409, 409, 409]
+    three, two, one = (response.get_json() for response in refused)
+    several = (
+        "are still being read, and the answer would have been given without them. "
+        "Send the question again when the files are listed under Attached, or ask "
+        "in a new chat."
+    )
+    assert three["files"] == [first, second, third]
+    assert three["message"] == f"Not sent: {first}, {second} and {third} {several}"
+    assert two["files"] == [first, second]
+    assert two["message"] == f"Not sent: {first} and {second} {several}"
+    assert one["files"] == [first]
+    assert one["message"] == WAIT_FOR_REV_B
+    assert _ask(asker, cid).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("count", "listed"),
+    [
+        (3, "Rev 1.mpp, Rev 2.mpp and Rev 3.mpp"),
+        (4, "Rev 1.mpp, Rev 2.mpp, Rev 3.mpp and 1 more file"),
+        (29, "Rev 1.mpp, Rev 2.mpp, Rev 3.mpp and 26 more files"),
+    ],
+)
+def test_the_refusal_names_three_files_and_counts_the_rest(
+    asker: FlaskClient, model: _Recorder, count: int, listed: str
+):
+    """The operator has attached 29 to one conversation. Named one by one they
+    fill the screen each time the question is sent."""
+    cid = _create(asker)
+    [conversation] = default_store()
+    names = [f"Rev {number}.mpp" for number in range(1, count + 1)]
+    conversation.reading.update(enumerate(names))
+
+    refused = _ask(asker, cid).get_json()
+
+    assert refused["files"] == names
+    assert refused["message"].startswith(f"Not sent: {listed} are still being read, ")
+
+
+@pytest.mark.parametrize(
+    ("sent_as", "shown"), [("plans/Rev B.xer", "Rev B.xer"), (".", "upload")]
+)
+def test_the_refusal_calls_a_file_what_its_attachment_would_be_called(
+    asker: FlaskClient, model: _Recorder, monkeypatch, sent_as: str, shown: str
+):
+    cid = _create(asker)
+    during: list[TestResponse] = []
+    _while_reading(monkeypatch, lambda: during.append(_ask(asker, cid)))
+    _attach(asker, cid, sent_as)
+
+    [refused] = during
+    assert refused.status_code == 409
+    assert refused.get_json()["files"] == [shown]
+    assert f"Not sent: {shown} is still being read" in refused.get_json()["message"]
+
+
+def test_the_rest_of_a_conversation_still_answers_during_a_read(
+    asker: FlaskClient, model: _Recorder, monkeypatch
+):
+    cid = _create(asker)
+    here = f"/chat/conversations/{cid}"
+    earlier = _attach(asker, cid, "Rev A.xer").get_json()["attachment_id"]
+    _ask(asker, cid)
+    statuses: dict[str, int] = {}
+
+    def use_everything() -> None:
+        statuses["question"] = _ask(asker, cid).status_code
+        statuses["export"] = asker.get(f"{here}/export/xlsx").status_code
+        statuses["removal"] = asker.delete(f"{here}/attachments/{earlier}").status_code
+        statuses["reopening"] = asker.get(here).status_code
+        statuses["new chat"] = asker.post("/chat/conversations").status_code
+
+    _while_reading(monkeypatch, use_everything)
+    _attach(asker, cid, "Rev B.xer")
+
+    assert statuses == {
+        "question": 409,
+        "export": 200,
+        "removal": 200,
+        "reopening": 200,
+        "new chat": 201,
+    }
+    attached = asker.get(here).get_json()["attachments"]
+    assert [item["filename"] for item in attached] == ["Rev B.xer"]
+
+
+def test_a_conversation_says_which_files_are_being_read_for_it(
+    asker: FlaskClient, monkeypatch
+):
+    """For a page that did not send them: a reloaded one, or a second tab.
+
+    It also has to find out whether they arrived. The name does not say so
+    where two files share one. The id does.
+    """
+    cid = _create(asker)
+    here = f"/chat/conversations/{cid}"
+    _attach(asker, cid)
+    during: list[dict] = []
+    _while_reading(monkeypatch, lambda: during.append(asker.get(here).get_json()))
+    second = _attach(asker, cid).get_json()
+
+    [seen] = during
+    assert seen["reading"] == [
+        {"attachment_id": second["attachment_id"], "filename": "Rev B.xer"}
+    ]
+    assert len(seen["attachments"]) == 1
+
+    after = asker.get(here).get_json()
+    assert after["reading"] == []
+    assert after["attachments"][1:] == [second]
+
+
+# Requests run side by side, so a file can be attached while another request
+# goes through the files. These two stand in for that: looking at the first
+# file is what lets the second one in.
+
+
+@pytest.mark.parametrize("asked_for", ["an answer", "the conversation", "an export"])
+def test_a_file_that_arrives_meanwhile_breaks_nothing(
+    asker: FlaskClient, model: _Recorder, monkeypatch, asked_for: str
+):
+    """It broke the loop, and the question or the page got a 500 for it."""
+    cid = _create(asker)
+    here = f"/chat/conversations/{cid}"
+    _attach(asker, cid, "Rev B.xer")
+    _ask(asker, cid)
+    [conversation] = default_store()
+    [rev_b] = conversation.attachments.values()
+    late = [replace(rev_b, attachment_id="late", filename="Rev C.xer")]
+
+    def look(document: ExtractedDocument) -> bool:
+        if late:
+            conversation.attach(late.pop())
+        return False
+
+    monkeypatch.setattr(ExtractedDocument, "is_empty", property(look))
+    response = {
+        "an answer": lambda: _ask(asker, cid),
+        "the conversation": lambda: asker.get(here),
+        "an export": lambda: asker.get(f"{here}/export/xlsx"),
+    }[asked_for]()
+
+    assert response.status_code == 200
+    assert not late, "nothing arrived, so nothing was tried"
+
+
+def test_a_file_that_arrives_while_a_page_asks_is_in_one_list_or_the_other(
+    asker: FlaskClient, monkeypatch
+):
+    """In neither, the page would say that it was not attached."""
+    cid = _create(asker)
+    _attach(asker, cid, "Rev B.xer")
+    [conversation] = default_store()
+    [rev_b] = conversation.attachments.values()
+    conversation.reading["late"] = "Rev C.xer"
+
+    def look(document: ExtractedDocument) -> bool:
+        if conversation.reading:
+            conversation.attach(replace(rev_b, attachment_id="late", filename="Rev C.xer"))
+            conversation.reading.clear()
+        return False
+
+    monkeypatch.setattr(ExtractedDocument, "is_empty", property(look))
+    told = asker.get(f"/chat/conversations/{cid}").get_json()
+
+    assert not conversation.reading, "nothing arrived, so nothing was tried"
+    listed = told["reading"] + told["attachments"]
+    assert "Rev C.xer" in [each["filename"] for each in listed]
+
+
+# ---------------------------------------------------------------------------
+# A question that never went out
+# ---------------------------------------------------------------------------
+#
+# The page hands such a question back to be sent again, so it must not be in
+# the conversation already.
+
+TOO_LONG = "Compare every one of these: " + "x" * 5_000
+
+
+@pytest.fixture()
+def _small_limit(monkeypatch) -> None:
+    """Room for the system prompt and a short question, and not for TOO_LONG."""
+    monkeypatch.setattr(chat_route, "REQUEST_SANITY_LIMIT_CHARS", 5_000)
+
+
+@pytest.mark.usefixtures("_small_limit")
+def test_a_question_refused_for_its_size_does_not_go_out_with_the_next_one(
+    asker: FlaskClient, model: _Recorder
+):
+    """It used to stay in the conversation, and was sent twice the next time."""
+    cid = _create(asker)
+    assert _ask(asker, cid).status_code == 200
+    assert _ask(asker, cid, TOO_LONG).status_code == 413
+    assert _contents(asker, cid) == [QUESTION, "an answer"]
+
+    assert _ask(asker, cid, "And since May?").status_code == 200
+    assert "Compare every one" not in model.wires[-1]
+    assert QUESTION in model.wires[-1]
+
+
+@pytest.mark.usefixtures("_small_limit")
+def test_a_refused_question_takes_nobody_elses_turn_with_it(
+    asker: FlaskClient, model: _Recorder, monkeypatch
+):
+    """A second tab can add a turn while this question is being refused."""
+    cid = _create(asker)
+    [conversation] = default_store()
+    refuse = chat_route._refuse_if_impossible
+
+    def after_another_tab(wire):
+        conversation.append(Message(role=Role.USER, content="from another tab"))
+        return refuse(wire)
+
+    monkeypatch.setattr(chat_route, "_refuse_if_impossible", after_another_tab)
+
+    assert _ask(asker, cid, TOO_LONG).status_code == 413
+    assert _contents(asker, cid) == ["from another tab"]
+    assert conversation.title == "from another tab"
+
+
+@pytest.mark.usefixtures("_small_limit")
+def test_a_conversation_is_not_named_after_a_question_it_does_not_hold(
+    asker: FlaskClient, model: _Recorder
+):
+    cid = _create(asker)
+
+    def title() -> str:
+        return asker.get(f"/chat/conversations/{cid}").get_json()["title"]
+
+    assert _ask(asker, cid, TOO_LONG).status_code == 413
+    assert title() == "New conversation"
+    assert _ask(asker, cid).status_code == 200
+    assert title() == QUESTION
+
+    # The refused one has the same first line. The name is the first one's.
+    assert _ask(asker, cid, f"{QUESTION}\n{TOO_LONG}").status_code == 413
+    assert title() == QUESTION
+
+
+def test_a_question_is_in_its_conversation_while_its_request_is_put_together(
+    asker: FlaskClient, model: _Recorder, monkeypatch
+):
+    """Searching a workspace took 25 seconds with 15 files in it. A page opened
+    in that time showed the chat without the question, and later the answer to
+    it alone."""
+    cid = _create(asker)
+    seen: list[dict] = []
+    build = Conversation.build_wire_messages
+
+    def look_and_build(self: Conversation, *args, **kwargs):
+        seen.append(asker.get(f"/chat/conversations/{cid}").get_json())
+        return build(self, *args, **kwargs)
+
+    monkeypatch.setattr(Conversation, "build_wire_messages", look_and_build)
+    assert _ask(asker, cid).status_code == 200
+
+    [meanwhile] = seen
+    assert [turn["content"] for turn in meanwhile["messages"]] == [QUESTION]
+    assert meanwhile["title"] == QUESTION
+    assert _contents(asker, cid) == [QUESTION, "an answer"]
+    assert model.wires[-1].count(QUESTION) == 1
+
+
+def test_a_question_from_another_tab_does_not_come_between_a_question_and_its_answer(
+    asker: FlaskClient, model: _Recorder, monkeypatch, tmp_path
+):
+    """Asked while the workspace is searched for this one, it would be the last
+    thing the model reads, and the one it answers."""
+    monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
+    project = asker.post("/projects", json={"name": "Claim 7"}).get_json()
+    cid = _create(asker)
+    asker.put(
+        f"/chat/conversations/{cid}/project", json={"project_id": project["project_id"]}
+    )
+    [conversation] = default_store()
+
+    def search(*args) -> str:
+        conversation.append(Message(role=Role.USER, content="from another tab"))
+        return "a passage"
+
+    monkeypatch.setattr(chat_route, "render_context", search)
+    assert _ask(asker, cid).status_code == 200
+
+    assert "a passage" in model.wires[-1]
+    assert model.wires[-1].endswith(QUESTION)
+    assert _contents(asker, cid) == [QUESTION, "from another tab", "an answer"]
+
+
+def test_a_question_that_could_not_be_put_together_is_not_kept_either(
+    asker: FlaskClient, model: _Recorder, monkeypatch
+):
+    """A workspace that cannot be read, for one, ends as a 500."""
+    monkeypatch.setitem(asker.application.config, "PROPAGATE_EXCEPTIONS", False)
+    cid = _create(asker)
+
+    def unreadable(self, *args, **kwargs):
+        raise OSError("the workspace cannot be read")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(Conversation, "build_wire_messages", unreadable)
+        assert _ask(asker, cid).status_code == 500
+    assert _contents(asker, cid) == []
+
+    assert _ask(asker, cid).status_code == 200
+    assert model.wires[-1].count(QUESTION) == 1
