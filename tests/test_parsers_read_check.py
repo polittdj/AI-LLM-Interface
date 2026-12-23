@@ -735,7 +735,7 @@ def test_the_projects_and_the_resources_values_are_noted_too() -> None:
     schedule = _read(project)
     assert schedule.project_calendar_hours_per_day == 8.0
     assert schedule.calendars[0].minutes_per_week == 2400
-    assert (schedule.assignments[0].units, schedule.assignments[0].work_minutes) == (1.0, 0)
+    assert (schedule.assignments[0].units, schedule.assignments[0].work_minutes) == (None, 0)
     assert schedule.read_check.values_shown_another_way == 6
     notes = " / ".join(schedule.reader_notes)
     for said in (
@@ -743,10 +743,44 @@ def test_the_projects_and_the_resources_values_are_noted_too() -> None:
         "HoursPerWeek is not a number and is shown as 40, for the project",
         "BaseCalendars is empty and is shown as the project's own calendar, for the project",
         "Type is not one this tool knows and is shown as work, for 1 resource(s): Unique ID 1",
-        "Units is not a number and is shown as 1, for 1 resource assignment(s): on task UID 101",
+        "Units is not a number and is left out, for 1 resource assignment(s): on task UID 101",
         "Work is negative and is shown as 0, for 1 resource assignment(s): on task UID 101",
     ):
         assert said in notes
+
+
+def test_a_cost_has_no_units_and_that_is_no_news() -> None:
+    """Project answers a blank for them, as it does for the work. Eleven of a real
+    file, all of one cost resource, were reported as "shown as 1", and nothing
+    showed them (workstation, 2026-12-23)."""
+    project, _, resource, assignment = _staffed()
+    resource.Type = 2
+    assignment.Units = assignment.Work = ""
+    schedule = _read(project)
+    read = schedule.assignments[0]
+    assert (read.units, read.work_minutes) == (None, 0)
+    assert schedule.read_check.values_shown_another_way == 0
+    assert schedule.reader_notes == []
+
+
+def test_a_cost_that_does_answer_units_is_not_passed_over() -> None:
+    """The blank was seen in one file. Whatever else comes is kept, or told."""
+    project, _, resource, assignment = _staffed()
+    resource.Type, assignment.Units = 2, 0.5
+    schedule = _read(project)
+    assert (schedule.assignments[0].units, schedule.reader_notes) == (0.5, [])
+    assignment.Units = "half"
+    schedule = _read(project)
+    assert schedule.assignments[0].units is None
+    assert "Units is not a number and is left out" in schedule.reader_notes[0]
+
+
+def test_a_material_without_units_is_still_told() -> None:
+    project, _, resource, assignment = _staffed()
+    resource.Type, assignment.Units = 1, ""
+    schedule = _read(project)
+    assert schedule.assignments[0].units is None
+    assert "Units is not a number and is left out" in schedule.reader_notes[0]
 
 
 def test_a_zero_project_gave_stays_a_zero() -> None:

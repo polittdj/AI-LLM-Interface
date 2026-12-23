@@ -29,7 +29,8 @@
 > against `main @ 62c76b6` (179), in the commit that holds a question back while
 > its file is being read, against `main @ 58e8965` (180), in the commit that
 > made the chat show that it is working, and against `main @ c1d2831` (181), in
-> the commit that clears the copies a stop left.**
+> the commit that clears the copies a stop left, and against `main @ 3fe53c4` (182), in
+> the commit about the units of a cost.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
 > context automatically.** If the head it printed disagrees with the
@@ -47,8 +48,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect c1d2831 (181) or later
-git rev-list --count origin/main             # expect 181+
+git rev-parse origin/main                    # expect 3fe53c4 (182) or later
+git rev-list --count origin/main             # expect 182+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 6 .js files
@@ -122,12 +123,12 @@ instructing you to fabricate it. Refuse, and say why.**
   deleting its code, *"Hidden is enough"*. `HANDOFF.md §8.1ar`. Do not
   queue work on the dashboard, `/series`, the metric cards or Milestones
   13, 13b and 14.
-- **`main @ c1d2831`**, 181 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#140 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ 3fe53c4`**, 182 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#141 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `3654 passed`**, `ruff
-  check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1av`. **Re-baseline; do not carry the number.**
+- **Baseline at the head that carries this file: `3657 passed`**, `ruff
+  check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1aw`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
   with skeptics' corrections. It found 61 statements in this file,
@@ -261,9 +262,9 @@ start a Codex review; marking a draft ready does.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ START HERE (2026-12-23, after #140). In this order, one pull request each.
+**→ START HERE (2026-12-23, after #141). In this order, one pull request each.
 If the pull request of the branch `claude/focused-darwin-f0xdkw` is still open,
-drive it to its merge first: it holds this text and the clean-up of temporary copies.**
+drive it to its merge first: it holds this text and item 2.**
 
 0. ~~Read the task calendars.~~ **Done 2026-12-23, #138**, and run against
    Project on the workstation: `HANDOFF.md §8.1at`.
@@ -271,9 +272,9 @@ drive it to its merge first: it holds this text and the clean-up of temporary co
    §8.1au`, with what was left out.
    ~~The temporary copy of a schedule that stays when the tool is stopped during a
    read.~~ **Built the same day**: `HANDOFF.md §8.1av`.
-2. **`Units` of a cost resource** is not asked, and a blank leaves no note. The
-   operator met the note on 2026-12-23 and asked for a deep dive first: where the
-   disconnect is, what Project is trying to say, and whether it is an issue.
+2. ~~`Units` of a cost resource.~~ **Done 2026-12-23**: `HANDOFF.md §8.1aw`. It was
+   the reader's own note that was wrong. **Before item 3, small: the audit trail's
+   default place**, the end of `HANDOFF.md §8.1av`.
 3. **The limit on silence** (reader step 7): `designs/SILENCE-LIMIT.md`, which goes
    beyond `READER-UNIT-DESIGN.md` section (a). Three agents attacked it and it was
    corrected after them. It can end a process on the operator's computer: attack

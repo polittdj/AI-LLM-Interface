@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: c1d2831
-git rev-list --count origin/main          # expect: 181
+git rev-parse origin/main                 # expect: 3fe53c4
+git rev-list --count origin/main          # expect: 182
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md, designs
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -5619,9 +5619,39 @@ from the next. The clean-up and the list now look through the user's `Temp` and 
 numbered folder in it, unless `UPLOAD_ROOT` names a place. The lock works between
 sessions as it does between processes.
 
-**The same number reaches further, and is not looked into yet**: with their variables
-unset, the audit trail (`EGRESS_LOG_PATH`) and the project workspaces
-(`PROJECT_ROOT`) are in that temporary folder too. Workspaces would then be missing
-after the next sign-in, and the trail would be in pieces, or gone where Windows
-empties the folder of a session that ends. To do: ask the workstation which of the
-variables are set and what is in `Temp` and its numbered folders.
+**The same number reaches further.** With their variables unset, the project
+workspaces (`PROJECT_ROOT`) and the audit trail (`EGRESS_LOG_PATH`) are in that
+temporary folder too. Asked on the workstation at `4e57bf0`: nothing left in `Temp`
+or `Temp\3`; `PROJECT_ROOT` is set to a folder of its own; **`EGRESS_LOG_PATH` is
+not set**, and the trail in `Temp\3` is one file of 6,646 bytes. There is no other
+numbered folder, so whatever trail earlier sessions had is not in `Temp` any more.
+The operator was given a script that sets the variable for their user and copies the
+file. **To do in the code**: the trail is the control that replaced the ATO halt, so
+its default should not be a folder that ends with a sign-out. `%LOCALAPPDATA%` does
+not roam and is not in OneDrive by default; it was not decided.
+
+### 8.1aw Session of 2026-12-23, the third, third unit: a cost has no units
+
+The operator met *"Units is not a number and is shown as 1, for 11 resource
+assignment(s)"* and asked for a deep dive: where the disconnect is, what Project is
+trying to relay, and whether it is an issue.
+
+**It is not an issue of the file.** A probe on the workstation asked `Units` of all
+197 assignments: 186 of work resources answered a number, and the 11 that did not are
+all of one cost resource and answered an empty text, as `Work` does there. A cost
+resource is money and has no units. Microsoft's page on `Assignment.Units` does not
+say so. **The disconnect was the reader's**: it asked for a number that cannot exist,
+and said "shown as 1" of a value that nothing shows. A blank from a cost resource is
+taken for what it is now, and `ResourceAssignment.units` is `None` there. Anything
+else it answers is kept or told, because the blank was seen in one file only. For work
+and material a blank is still told, as "left out".
+
+**Seen on the way**: `Cost` and `ActualCost` of all eleven are 0. The reader reads no
+costs, so nothing says that a cost resource has no money on it. A candidate for
+`designs/MISSING-DATA.md`.
+
+One agent reviewed it before the push: no consumer of `units` breaks on `None`, and
+nothing of a work or material resource is lost in silence. The first version did not
+ask a cost resource at all, and would have passed over a number without a word.
+
+Suite: **`3657 passed`**, `ruff` clean.
