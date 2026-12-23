@@ -5607,6 +5607,21 @@ refuses locks made it create directories for ever; an error in the clean-up kept
 tool from starting; the list could only be deleted whole; and it now deletes nothing
 but files with a made-up name in folders with one, and follows no link.
 
-Suite: **`3647 passed`**, `ruff` clean. Nineteen deliberate breakages of the code as
-it is now, all caught. **All of it ran on Linux only**; on Windows the lock is
-`msvcrt.locking`, and a file that is open cannot be deleted there.
+Suite: **`3654 passed`**, `ruff` clean. Nineteen deliberate breakages of the code as
+it is now, all caught.
+
+**On the workstation, 2026-12-23**, at `c6b431c`: the lock test on a made-up file was
+good (kept while it was read, deleted after its process was ended, no folder left),
+and nothing was listed. **That output showed what nobody had thought of**: the
+temporary folder there is `Temp\3`, one for each remote desktop session, and after
+the next sign-in it has another number. A copy left in one would not have been found
+from the next. The clean-up and the list now look through the user's `Temp` and every
+numbered folder in it, unless `UPLOAD_ROOT` names a place. The lock works between
+sessions as it does between processes.
+
+**The same number reaches further, and is not looked into yet**: with their variables
+unset, the audit trail (`EGRESS_LOG_PATH`) and the project workspaces
+(`PROJECT_ROOT`) are in that temporary folder too. Workspaces would then be missing
+after the next sign-in, and the trail would be in pieces, or gone where Windows
+empties the folder of a session that ends. To do: ask the workstation which of the
+variables are set and what is in `Temp` and its numbered folders.

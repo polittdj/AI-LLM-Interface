@@ -186,6 +186,71 @@ def test_only_what_the_tool_can_have_made_is_deleted(uploads, reader, tmp_path):
     assert (named / f"{'5' * 32}.mpp").exists()
 
 
+@pytest.fixture()
+def sessions(uploads: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The user's ``Temp``, in remote desktop session 3."""
+    shared = tmp_path / "Temp"
+    for folder in (shared / "3", shared / "1", shared / "notes"):
+        folder.mkdir(parents=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(shared / "3"))
+    monkeypatch.setattr(Config, "UPLOAD_ROOT", shared / "3" / "asas_uploads")
+    return shared
+
+
+@pytest.mark.parametrize("where", ["1", "3", "."])
+def test_a_copy_left_in_another_windows_session_goes_too(sessions, where):
+    """The folder has the number of the session, and the next one has another."""
+    uploads = sessions / where / "asas_uploads"
+    process = subprocess.Popen(
+        [sys.executable, "-c", _READS, str(uploads)], stdout=subprocess.PIPE, text=True
+    )
+    with process:
+        copy = Path(process.stdout.readline().strip())
+        assert clear_abandoned() == Cleared()
+        assert copy.exists()
+        process.kill()
+    assert clear_abandoned() == Cleared(copies=1, size=10)
+    assert not copy.exists()
+
+
+def test_the_list_covers_the_other_sessions_and_no_other_folder(sessions, monkeypatch, capsys):
+    names = ("1", ".", "notes")
+    for name in names:
+        folder = sessions / name / "asas_uploads" / ("a" * 32)
+        folder.mkdir(parents=True)
+        (folder / f"{'1' * 32}.mpp").touch()
+        (sessions / name / "tmpab12_xyz.xer").touch()
+    _answers(monkeypatch, "DELETE ALL", "DELETE ALL")
+    leftovers.main()
+    assert "notes" not in capsys.readouterr().out
+    assert [(sessions / name / "tmpab12_xyz.xer").exists() for name in names] == [
+        False,
+        False,
+        True,
+    ]
+    assert len(list(sessions.rglob("*.mpp"))) == 1
+
+
+@pytest.mark.parametrize("chosen", [True, False])
+def test_a_chosen_uploads_folder_is_the_only_one(sessions, tmp_path, monkeypatch, chosen):
+    if chosen:
+        monkeypatch.setattr(Config, "UPLOAD_ROOT", tmp_path / "chosen")
+        assert scratch.uploads_folders() == [tmp_path / "chosen"]
+    else:
+        assert scratch.uploads_folders() == [
+            sessions / "3" / "asas_uploads",
+            sessions / "asas_uploads",
+            sessions / "1" / "asas_uploads",
+        ]
+
+
+def test_a_temporary_folder_of_another_name_stands_alone(tmp_path, monkeypatch):
+    for own in (tmp_path / "work" / "7", tmp_path / "work"):
+        own.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(tempfile, "tempdir", str(own))
+        assert scratch.temporary_folders() == [own]
+
+
 def test_a_folder_that_is_being_made_is_left_alone(uploads):
     made = uploads / BEING_READ / ("c" * 32)
     made.mkdir(parents=True)
@@ -300,7 +365,7 @@ def test_nothing_goes_before_it_has_been_shown_and_chosen(
     shown = capsys.readouterr().out
     for path in left.values():
         assert str(path) in shown
-    assert "3 folder(s) in" in shown
+    assert "3 folder(s) hold something" in shown
     for folder in "bde":
         assert folder * 32 not in shown
 

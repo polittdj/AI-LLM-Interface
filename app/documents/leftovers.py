@@ -20,13 +20,17 @@ from __future__ import annotations
 import contextlib
 import re
 import sys
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from app.config import Config
 from app.documents.registry import default_registry
-from app.documents.scratch import HEX_32, is_copy, is_link
+from app.documents.scratch import (
+    HEX_32,
+    is_copy,
+    is_link,
+    temporary_folders,
+    uploads_folders,
+)
 
 _MKSTEMP = re.compile(r"tmp[a-z0-9_]{8}")
 
@@ -117,27 +121,33 @@ def _offer(copies: list[Path]) -> None:
 
 
 def main() -> int:
-    uploads = Path(Config.UPLOAD_ROOT)
-    temporary = Path(tempfile.gettempdir())
     print("Stop Analyst AI first: a file it is reading now could be listed here.")
-    copies, passed_over = in_uploads(uploads)
+    print("Looked in:")
+    copies: list[Path] = []
+    passed_over = 0
+    for folder in uploads_folders():
+        print(f"  {folder}")
+        found, others = in_uploads(folder)
+        copies += found
+        passed_over += others
+    temporary: list[Path] = []
+    for folder in temporary_folders():
+        print(f"  {folder}")
+        temporary += in_temporary_folder(folder)
+
     schedules = [path for path in copies if path.suffix.lower() == ".mpp"]
     lists = [
+        ("Copies that the chat left", "", [path for path in copies if path not in schedules]),
         (
-            f"Copies that the chat left in {uploads}",
-            "",
-            [path for path in copies if path not in schedules],
-        ),
-        (
-            f"Microsoft Project files that the chat or the reader check left in {uploads}",
+            "Microsoft Project files that the chat or the reader check left",
             "If you ever used the old dashboard, one of these can be a file of it whose "
             "record is missing. Look at the dates.",
             schedules,
         ),
         (
-            f"Files in {temporary} named as this tool named its copies",
+            "Files in the temporary folders named as this tool named its copies",
             "Other programs use such names too. Look at the dates and sizes.",
-            in_temporary_folder(temporary),
+            temporary,
         ),
     ]
     for number, (title, caution, found) in enumerate(lists, start=1):
@@ -148,8 +158,8 @@ def main() -> int:
             _offer(found)
     if passed_over:
         print(
-            f"\n{passed_over} folder(s) in {uploads} hold something the chat never wrote, "
-            "such as files of the old dashboard. They are not listed and not touched."
+            f"\n{passed_over} folder(s) hold something the chat never wrote, such as "
+            "files of the old dashboard. They are not listed and not touched."
         )
     return 0
 

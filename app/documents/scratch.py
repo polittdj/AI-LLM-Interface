@@ -23,6 +23,7 @@ import atexit
 import contextlib
 import os
 import re
+import tempfile
 import threading
 import time
 import uuid
@@ -78,6 +79,31 @@ def is_copy(path: Path) -> bool:
     return not is_link(path) and path.is_file() and bool(HEX_32.fullmatch(path.stem))
 
 
+def temporary_folders() -> list[Path]:
+    """This session's temporary folder, and those of the user's other sessions.
+
+    Windows can give each remote desktop session a folder of its own in the
+    user's ``Temp``, called by the number of the session: ``Temp\\3`` on the
+    workstation, 2026-12-23. After the next sign-in it is another one, and what
+    a stop left would be looked for in the wrong place.
+    """
+    own = Path(tempfile.gettempdir())
+    shared = own.parent if own.name.isdigit() else own
+    if shared.name.lower() != "temp":
+        return [own]
+    others = [shared, *(path for path in shared.glob("*") if path.name.isdigit())]
+    return [own, *(path for path in sorted(others) if path != own and not is_link(path))]
+
+
+def uploads_folders() -> list[Path]:
+    """The uploads folder, and that of each other session where it is in the
+    temporary folder."""
+    chosen = Path(Config.UPLOAD_ROOT)
+    if chosen.parent != Path(tempfile.gettempdir()):
+        return [chosen]
+    return [folder / chosen.name for folder in temporary_folders()]
+
+
 def new_copy(suffix: str, uploads: Path | None = None) -> Path:
     """Where to write a file so that it can be read. Nothing is there yet."""
     root = Path(uploads or Config.UPLOAD_ROOT)
@@ -117,7 +143,8 @@ def clear_abandoned(uploads: Path | None = None) -> Cleared:
     """Delete the copies of processes that are gone. Never raises: a copy that
     stays is no reason for the tool not to start."""
     found = Cleared()
-    for area in (Path(uploads or Config.UPLOAD_ROOT) / BEING_READ).glob("*"):
+    folders = [uploads] if uploads else uploads_folders()
+    for area in [area for folder in folders for area in (folder / BEING_READ).glob("*")]:
         with contextlib.suppress(OSError):
             if HEX_32.fullmatch(area.name) and not is_link(area):
                 found = _clear(area, found)
@@ -251,4 +278,6 @@ __all__ = [
     "new_copy",
     "read_and_discard",
     "retry_left_behind",
+    "temporary_folders",
+    "uploads_folders",
 ]
