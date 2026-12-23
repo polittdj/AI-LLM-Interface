@@ -143,7 +143,8 @@ XML. What to expect:
   `.\.venv\Scripts\python.exe -m app.parsers.check` in the tool's folder.
 - **It reads, and does not recalculate.** Dates, slack and the critical
   flag are Project's own. The model receives the task list with links,
-  baselines, constraints and resources by name, and a short list of
+  baselines, constraints and resources by name, the working hours and
+  holidays of the calendars that tasks follow, and a short list of
   points to check that the tool counted.
 - **What it could not read is written at the top**: a missing status
   date, a link into another project's file, a value it had to replace.

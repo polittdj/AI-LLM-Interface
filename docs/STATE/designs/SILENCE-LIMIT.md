@@ -8,7 +8,7 @@ How sure each thing is:
 - **read**: read in the code. What carries no mark is this.
 - **not checked**: only the workstation can settle it (section 9). **Nothing in this unit has run on Microsoft Project.**
 
-The change was made in a private copy, and the code in section 4 is taken from there. That copy was not kept, and neither were the stand-ins for its longer runs: section 4 has the code and section 6 the tests. If the task calendars are read first (item 0 of `NEXT-SESSION-PROMPT.md`), `com_parser.py` will have changed by then, so hold section 4.5 against the code as it is.
+The change was made in a private copy, and the code in section 4 is taken from there. That copy was not kept, and neither were the stand-ins for its longer runs: section 4 has the code and section 6 the tests. The task calendars were read after it was written (#138), and `com_parser.py`, `check.py`, `mpp.py` and `schedule.py` changed with them: hold sections 4.5 to 4.7 against the code as it is. The questions about calendars go through the same one place, so the clock covers them in the phase "reading".
 
 Sections 1 to 3 are for reading, 4 to 8 for building, 9 and 10 for the hand-over.
 

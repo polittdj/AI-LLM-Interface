@@ -5,7 +5,8 @@ Run on the workstation, with Project closed, from the repository folder::
     .\\.venv\\Scripts\\python.exe -m app.parsers.check
 
 With ``--compare`` it then prints ten tasks as the reader read them, to hold
-against Project's own window (:mod:`app.parsers.compare_rows`). That part
+against Project's own window (:mod:`app.parsers.compare_rows`), and the
+calendars that tasks follow, as the model is given them. That part
 has the file's dates in it and is not for pasting; it says so.
 
 With ``--drill`` it reads nothing. It starts a hidden Project, says that the
@@ -47,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import Config
+from app.documents.schedule_text import schedule_sections
 from app.documents.scratch import discard
 from app.engine import compute_cpm
 from app.engine.project_result import (
@@ -269,6 +271,13 @@ def _check(copy: Path, original: Path, *, compare: bool = False, withhold: bool 
                 "Microsoft Project yourself and do not paste it anywhere."
             )
             _show(rows(schedule))
+            # Beside Project's Change Working Time window (Project tab).
+            print()
+            _show(
+                section.text
+                for section in schedule_sections(schedule, reader="")
+                if section.label == "Calendars"
+            )
         return good
     others = [
         _opens("the original file", original, OPEN_OPTIONS),

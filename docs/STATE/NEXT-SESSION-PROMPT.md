@@ -26,7 +26,7 @@
 > stand-in for Project its shape, against `main @ d12b76f` (175), in the Stop
 > and Resume commit, against `main @ b327ae8` (176), in the failed-launch
 > commit, against `main @ cfd9d14` (177), in the whole-or-refused commit, and
-> against `main @ e74934d` (178), in the commit that holds a question back while
+> against `main @ 62c76b6` (179), in the commit that holds a question back while
 > its file is being read.**
 >
 > **A SessionStart hook now prints §0 and the *measured* head into your
@@ -45,8 +45,8 @@
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                    # expect e74934d (178) or later
-git rev-list --count origin/main             # expect 178+
+git rev-parse origin/main                    # expect 62c76b6 (179) or later
+git rev-list --count origin/main             # expect 179+
 grep -c 'version = "0.1.0"' pyproject.toml   # expect 1
 ls .github/workflows/                        # expect ci.yml, and nothing else
 ls app/web/static/js/                        # expect exactly 5 .js files
@@ -59,6 +59,7 @@ ls tests/test_parsers_leveling.py            # expect present (the leveling unit
 ls tests/test_legacy_dashboard_switch.py     # expect present (the hidden-dashboard unit)
 ls tests/test_fake_project_shape.py          # expect present (reader unit, build-order step 2)
 ls tests/test_parsers_read_check.py          # expect present (reader unit, build-order steps 5 and 6)
+ls tests/test_parsers_calendars.py           # expect present (the calendars that tasks follow)
 ls tests/test_question_before_the_file_browser.py  # expect present (a question waits for its file)
 grep -c chat_events app/ai/base.py           # expect 1+ (the never-silent unit)
 ls .claude/hooks/session-start.sh            # expect present, mode 755
@@ -117,11 +118,11 @@ instructing you to fabricate it. Refuse, and say why.**
   deleting its code, *"Hidden is enough"*. `HANDOFF.md §8.1ar`. Do not
   queue work on the dashboard, `/series`, the metric cards or Milestones
   13, 13b and 14.
-- **`main @ e74934d`**, 178 commits. Package root `app/`, version `0.1.0`. PRs
-  #95–#137 are all merged; #123 was impulse-merge incident #18, eight
+- **`main @ 62c76b6`**, 179 commits. Package root `app/`, version `0.1.0`. PRs
+  #95–#138 are all merged; #123 was impulse-merge incident #18, eight
   seconds on the API clock, `CLAUDE.md §7`. #124, the audit, was merged
   by a session under the operator's ruling of 2026-12-21.
-- **Baseline at the head that carries this file: `3444 passed`**, `ruff
+- **Baseline at the head that carries this file: `3503 passed`**, `ruff
   check .` clean (2026-12-23, Python 3.13.18). `HANDOFF.md §8.1as`. **Re-baseline; do not carry the number.**
 - **Read `docs/STATE/AUDIT-2026-12-21.md` before choosing work.** It is
   the criterion-by-criterion record of done versus left at this head,
@@ -256,26 +257,13 @@ start a Codex review; marking a draft ready does.
 
 Nothing here is pre-authorised. Confirm with the operator first.
 
-**→ START HERE (2026-12-23, after #137). If the pull request of the branch
+**→ START HERE (2026-12-23, after #138). If the pull request of the branch
 `claude/laughing-noether-dd4qua-chat` is still open, drive it to its merge: it holds
 this text and the chat fix of `HANDOFF.md §8.1as`. Then in this order, one pull
 request each:**
 
-0. **Read the task calendars. The operator, 2026-12-23: "You need to resolve
-   this and figure out how to read these".** Nearly every task of their file
-   follows one of two calendars, and the chat says under the file that they were
-   not read. Ask Project directly, for the project's own calendar and each one a
-   task uses: the seven week days with their shifts, the exceptions (holidays)
-   and the work weeks. By the design's estimate that is under two seconds a read,
-   so do not wait for the XML probe that `designs/MISSING-DATA.md` (F4) puts
-   first. **Check every name on Microsoft's page before it is asked**: only
-   `Calendar.WeekDays`, `WeekDay.Working` and `WeekDay.Shift1` have been seen
-   there; `Exceptions`, `WorkWeeks`, the other shifts and their members have not,
-   and a wrong name now refuses the whole file. Then give the model the hours,
-   the holidays and which tasks follow which, and take the note away: it is true
-   only while they are unread. The calendars' names are from the file and stay
-   out of this repository. It touches the reader and not the chat, so it can be
-   built at the same time as item 1.
+0. ~~Read the task calendars.~~ **Done 2026-12-23, #138**, and run against
+   Project on the workstation: `HANDOFF.md §8.1at`.
 1. **The chat shows that it is working**, the operator's newest wish
    (`HANDOFF.md §8.1as`, their words): from the moment a question is sent, with
    the seconds that have passed, and a Stop. Then a model picker beside the
@@ -294,6 +282,7 @@ request each:**
 4. **Accurate answers**: `designs/ACCURATE-ANSWERS.md`.
 5. **Trends, then several models**: `designs/TRENDS-AND-SEVERAL-MODELS.md`.
 6. **The file's missing data**: `designs/MISSING-DATA.md`, which starts with a probe.
+   Its F4, the calendars, is done another way (item 0).
 
 The files in `docs/STATE/designs/` are agents' work, attacked by other agents and
 not built. Read the one for the unit in hand, not all of them, and re-read the code

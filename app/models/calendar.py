@@ -8,7 +8,7 @@ working days per ``mpp-parsing-com-automation §3.5`` (Gotcha 5).
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -149,3 +149,71 @@ class Calendar(BaseModel):
 
     exceptions: list[CalendarException] = Field(default_factory=list)
     """Calendar exceptions (holidays, blackouts, working overrides)."""
+
+
+class DaysThatDiffer(BaseModel):
+    """One of a calendar's exceptions, as Microsoft Project holds it.
+
+    One entry can stand for a holiday every year for ten years, so ``start``
+    and ``finish`` are the bounds of the pattern and **not** a run of days.
+    ``CalendarException`` is a run of days, which is why the two are apart.
+    COM object: ``Exception``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = ""
+    kind: int
+    """COM property: ``Exception.Type`` (``PjExceptionType``, 1 to 8)."""
+    start: date
+    finish: date
+    occurrences: int = 0
+    """How many times, by Project's own count."""
+    period: int = 0
+    """Every how many days, weeks or months. 0 where Project has none."""
+    days_of_week: int = 0
+    """A sum: 1 Sunday, 2 Monday, 4 Tuesday, to 64 Saturday."""
+    month_position: int = 0
+    """``PjExceptionPosition``: 0 first to 3 fourth, 4 last."""
+    month_item: int = 0
+    """``PjExceptionItem``: 3 Sunday to 9 Saturday."""
+    month: int = 0
+    """``PjMonth``: 1 January to 12 December."""
+    month_day: int = 0
+    hours: list[WorkingTime] = Field(default_factory=list)
+    """Empty for a day off."""
+
+
+class SpecialWeek(BaseModel):
+    """A work week a calendar uses between two dates. COM object: ``WorkWeek``.
+
+    A day with no hours here is off, or is worked at the calendar's usual
+    hours: Project gives the same answer for both (seen 2026-12-23).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = ""
+    start: date
+    finish: date
+    week: Annotated[list[list[WorkingTime]], Field(min_length=7, max_length=7)]
+    """Sunday first."""
+
+
+class CalendarInUse(BaseModel):
+    """The project's calendar, or one a task names, as the file has it.
+
+    For showing. **Nothing this tool calculates uses it**: the CPM engine
+    works from :class:`Calendar`, which holds the project's settings only.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    is_projects: bool = False
+    task_unique_ids: list[int] = Field(default_factory=list)
+    """Tasks that name it. One that names none follows the project's."""
+    week: Annotated[list[list[WorkingTime]], Field(min_length=7, max_length=7)]
+    """The usual hours of each day, Sunday first. Empty for a day off."""
+    exceptions: list[DaysThatDiffer] = Field(default_factory=list)
+    work_weeks: list[SpecialWeek] = Field(default_factory=list)

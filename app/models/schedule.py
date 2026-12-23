@@ -19,7 +19,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models._validators import require_tz_aware
-from app.models.calendar import Calendar
+from app.models.calendar import Calendar, CalendarInUse
 from app.models.read_check import ReadCheck
 from app.models.relation import Relation
 from app.models.resource import Resource, ResourceAssignment
@@ -94,7 +94,17 @@ class Schedule(BaseModel):
 
     calendars: list[Calendar] = Field(default_factory=list)
     """All calendars defined on the project, including ``Standard``
-    and any base / task calendars."""
+    and any base / task calendars. Their names, with the project's own
+    hours on every one of them; ``calendars_in_use`` has the real ones."""
+
+    calendars_in_use: list[CalendarInUse] = Field(default_factory=list)
+    """The project's calendar and each one a task names, with their hours,
+    holidays and tasks. One whose hours could not be read is not here and
+    is in ``reader_notes``. Shown, and used by no calculation."""
+
+    tasks_with_unread_calendars: list[int] = Field(default_factory=list)
+    """UniqueIDs of tasks that name a calendar that was not read. They do
+    not follow the project's, and are in no list of ``calendars_in_use``."""
 
     reader_notes: list[str] = Field(default_factory=list)
     """What the reader met and could not carry into this model.

@@ -148,13 +148,15 @@ def test_the_line_under_the_file_says_whether_it_was_read_in_full(
     assert under_the_file() == [
         f"{path.name}: tasks, resources and resource assignments were read in full: 2 "
         f"tasks, 0 resources and 0 resource assignments, held against Microsoft Project's "
-        f"own counts. 1 link(s) are written in a form this tool does not follow; they are "
-        f"quoted in the text and not followed."
+        f"own counts. 1 calendar(s) were read, with 0 entries for holidays and other "
+        f"exceptions to the usual week. 1 link(s) are written in a form this tool does not "
+        f"follow; they are quoted in the text and not followed."
     ]
     project_app._project.Tasks.Item(2).Predecessors = "1"
     assert under_the_file() == [
         f"{path.name}: read in full: 2 tasks, 0 resources and 0 resource assignments, held "
-        f"against Microsoft Project's own counts."
+        f"against Microsoft Project's own counts. 1 calendar(s) were read, with 0 entries "
+        f"for holidays and other exceptions to the usual week."
     ]
 
 
