@@ -101,6 +101,16 @@ class ProjectBusyError(ReadRefusedError):
     """
 
 
+class ProjectStartError(ReadRefusedError):
+    """Raised when Windows could not start Microsoft Project.
+
+    Not :class:`COMUnavailableError`: Project is registered on the machine,
+    and the launch failed. The message is made of fixed sentences, the
+    error's class and number and the seconds it took, and says what became
+    of a process the attempt left behind.
+    """
+
+
 class ProjectTimeoutError(ReadRefusedError):
     """Raised when Microsoft Project does not finish before the deadline.
 

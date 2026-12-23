@@ -20,8 +20,8 @@ anything below.** They take under ten seconds.
 
 ```bash
 git fetch --unshallow origin 2>/dev/null; git fetch --prune origin
-git rev-parse origin/main                 # expect: d12b76f
-git rev-list --count origin/main          # expect: 175
+git rev-parse origin/main                 # expect: b327ae8
+git rev-list --count origin/main          # expect: 176
 ls docs/STATE/                            # expect: AUDIT-2026-12-21.md, HANDOFF.md, NEXT-SESSION-PROMPT.md, READER-UNIT-DESIGN.md
 grep -c 'version = "0.1.0"' pyproject.toml   # expect: 1
 ls app/projects/                          # expect: __init__.py, retrieval.py, store.py
@@ -5211,3 +5211,38 @@ document, seen there:
 - A task in progress has the status date and the next working time. The split
   task looks exactly like that, as the design expected.
 - An inactive task that was never started has "NA" in both. One was seen.
+
+#### Third unit: the clean-up after a failed launch (build-order step 4)
+
+- **When Windows fails to start Project, what the attempt left is ended only
+  if** no Project was running before, exactly one is now, Windows says a
+  program started it, and it shows no window. By process id, never by name.
+  Any doubt ends nothing.
+- **The analyst reads what happened**: `ProjectStartError`, with the number,
+  the seconds and what became of the leftover, and the step that worked on
+  the workstation: open Project, deal with what it shows, close it. "Ended"
+  is said only once the process has gone. It used to say that a `.mpp` can
+  only be read where Project is installed.
+- The two numbers for a class that is not registered keep that sentence, and
+  nothing is looked for.
+- The other files of a drop repeat the sentence for ten seconds instead of
+  each waiting out a failing launch. There is no automatic second try.
+- **A defect found on the way, and closed**: a Project that never answered
+  was looked for even after the read had been given up, when the one running
+  could be the next read's or the analyst's.
+- `check --drill` starts a hidden Project, acts as if the start had failed
+  and lets the real clean-up run on it. It is the design's step 10 without
+  its second half, which needs the silence clock. No real 0x80080005 can be
+  asked for, so its cause, and whether the next start works, stay unproven.
+
+Suite: **`3176 passed`**, `ruff` clean. Twenty-three deliberate breakages,
+each caught.
+
+One agent attacked it before the push. **It made the drill end a second
+Project**: the drill kept the first process's answers and gave them for any
+other, so a Project the analyst opened in the wrong half second would have
+been judged by them. It never left the container. Its other findings, all
+closed: a drill that called a real failed launch a success; a window list
+Windows could not finish, taken for "no window", which is older than this
+unit; a launch error lost when time ran out during the clean-up; two
+sentences that could be untrue; and lines no test held.

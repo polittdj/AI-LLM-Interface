@@ -17,8 +17,13 @@ from unittest.mock import patch
 import pytest
 
 from app.parsers import msproject_session as session
-from app.parsers.exceptions import ProjectBusyError, ProjectTimeoutError
-from tests.fixtures import FakeMSProjectApp
+from app.parsers.exceptions import (
+    COMUnavailableError,
+    ProjectBusyError,
+    ProjectStartError,
+    ProjectTimeoutError,
+)
+from tests.fixtures import FakeComError, FakeMSProjectApp
 
 
 class _Processes:
@@ -133,6 +138,272 @@ def test_a_project_that_never_answers_beside_another_is_left_alone() -> None:
     with pytest.raises(ProjectBusyError):
         _run(lambda d: d("MSProject.Application"), processes, dispatch=dispatch)
     assert processes.ended == []
+
+
+# ---------------------------------------------------------------------------
+# A launch that fails, 0x80080005: seen twice on the workstation, 2026-12-22
+# ---------------------------------------------------------------------------
+
+ENDED = "This tool ended the hidden Microsoft Project"
+LEFT_ALONE = "that this tool did not end, because it is showing a window or Windows could not say"
+STAYED = "that this tool could not end. End WINPROJ.EXE"
+UNKNOWN = "This tool could not check whether the attempt left"
+SEVERAL = "cannot tell which one the attempt left, so it ended none"
+_OUTCOMES = {ENDED, LEFT_ALONE, SEVERAL, STAYED, UNKNOWN}
+
+
+def _failing_launch(processes: _Processes, leaves: set[int], number: int = -2146959355) -> Any:
+    launches: list[str] = []
+
+    def dispatch(prog_id: str) -> Any:
+        launches.append(prog_id)
+        processes.running |= leaves
+        raise FakeComError(number, r"C:\Users\jdoe\Secret.mpp")
+
+    dispatch.launches = launches  # type: ignore[attr-defined]
+    return dispatch
+
+
+@pytest.mark.parametrize(
+    ("leaves", "seen", "ours", "ended", "says"),
+    [
+        ({100}, False, True, [100], ENDED),
+        ({100}, True, True, [], LEFT_ALONE),
+        ({100}, False, False, [], LEFT_ALONE),
+        ({100, 7}, False, True, [], SEVERAL),
+        (set(), False, True, [], None),
+    ],
+    ids=["hidden and ours", "it shows a window", "nobody can say whose", "two of them", "none"],
+)
+def test_what_a_failed_launch_left_is_ended_only_when_it_is_certainly_ours(
+    leaves: set[int], seen: bool, ours: bool, ended: list[int], says: str | None
+) -> None:
+    processes = _Processes()
+    asked: list[int] = []
+
+    def in_view(pid: int) -> bool:
+        asked.append(pid)
+        return seen
+
+    def by_automation(pid: int) -> bool:
+        asked.append(pid)
+        return ours
+
+    with pytest.raises(ProjectStartError) as exc:
+        _run(
+            lambda d: d("MSProject.Application"),
+            processes,
+            dispatch=_failing_launch(processes, leaves),
+            in_view=in_view,
+            by_automation=by_automation,
+        )
+    said = str(exc.value)
+    assert processes.ended == ended
+    assert {outcome for outcome in _OUTCOMES if outcome in said} == ({says} if says else set())
+    assert "(FakeComError 0x80080005, after 0 s)" in said
+    assert "Open Microsoft Project yourself, deal with anything it shows, close it" in said
+    assert "jdoe" not in said and "Secret" not in said
+    assert "0x80080005" in exc.value.reason, "or the log would not have the number"
+    if len(leaves) != 1:
+        assert asked == [], "nothing to ask about"
+
+
+def test_ended_is_said_only_of_a_process_that_went() -> None:
+    processes = _Processes()
+    tried: list[int] = []
+    with pytest.raises(ProjectStartError, match=STAYED):
+        session.run_exclusively(
+            lambda d: d("MSProject.Application"),
+            _failing_launch(processes, {100}),
+            timeout=5.0,
+            exit_wait=0.02,
+            list_pids=processes.list,
+            end_process=tried.append,
+            in_view=lambda _pid: False,
+            by_automation=lambda _pid: True,
+        )
+    assert tried == [100]
+
+
+def test_a_clean_up_that_cannot_look_ends_nothing_and_hides_nothing() -> None:
+    processes = _Processes()
+    looks: list[int] = []
+
+    def list_once() -> frozenset[int]:
+        looks.append(1)
+        if len(looks) > 1:
+            raise ProjectBusyError("could not tell")
+        return frozenset()
+
+    with pytest.raises(ProjectStartError, match=UNKNOWN) as exc:
+        session.run_exclusively(
+            lambda d: d("MSProject.Application"),
+            _failing_launch(processes, {100}),
+            timeout=5.0,
+            exit_wait=0.02,
+            list_pids=list_once,
+            end_process=processes.end,
+            in_view=lambda _pid: False,
+            by_automation=lambda _pid: True,
+        )
+    assert processes.ended == []
+    assert "0x80080005" in str(exc.value)
+
+
+def test_a_process_table_lost_after_the_ending_is_not_called_a_process_that_stayed() -> None:
+    processes = _Processes()
+
+    def listing() -> frozenset[int]:
+        if processes.ended:
+            raise ProjectBusyError("could not tell")
+        return processes.list()
+
+    with pytest.raises(ProjectStartError, match=UNKNOWN):
+        session.run_exclusively(
+            lambda d: d("MSProject.Application"),
+            _failing_launch(processes, {100}),
+            timeout=5.0,
+            exit_wait=0.02,
+            list_pids=listing,
+            end_process=processes.end,
+            in_view=lambda _pid: False,
+            by_automation=lambda _pid: True,
+        )
+    assert processes.ended == [100]
+
+
+def test_time_running_out_during_the_clean_up_neither_ends_more_nor_loses_the_error() -> None:
+    """The question to Windows may take thirty seconds of the time allowed."""
+    processes = _Processes()
+    asked: list[str] = []
+
+    def by_automation(_pid: int) -> bool:
+        asked.append(threading.current_thread().name)
+        if threading.current_thread().name == "msproject-read":
+            time.sleep(0.1)
+            return True
+        return False  # the session's own look, once time is up
+
+    with pytest.raises(ProjectStartError, match="0x80080005"):
+        _run(
+            lambda d: d("MSProject.Application"),
+            processes,
+            dispatch=_failing_launch(processes, {100}),
+            by_automation=by_automation,
+            timeout=0.02,
+        )
+    assert len(asked) == 2, "the read's thread and the one that waits for it"
+    assert processes.ended == [], "the read was given up before the answer came"
+    assert session._silent_until == 0.0, "the next read is not refused for this one"
+
+
+@pytest.mark.parametrize("ours", [True, False])
+def test_the_next_read_after_a_failed_launch(monkeypatch, ours: bool) -> None:
+    """It starts Project again if the leftover went, and says so if it did not."""
+    processes = _Processes()
+    with pytest.raises(ProjectStartError):
+        _run(
+            lambda d: d("MSProject.Application"),
+            processes,
+            dispatch=_failing_launch(processes, {100}),
+            by_automation=lambda _pid: ours,
+        )
+    monkeypatch.setattr(session, "_silent_until", time.monotonic() - 1)
+
+    def read(dispatch: Any) -> str:
+        dispatch("MSProject.Application")
+        processes.closing = True
+        return "read"
+
+    if ours:
+        assert _run(read, processes) == "read"
+    else:
+        with pytest.raises(ProjectBusyError, match="is open on this computer"):
+            _run(read, processes)
+
+
+def test_the_other_files_of_a_drop_do_not_each_wait_out_a_failing_launch(monkeypatch) -> None:
+    processes = _Processes()
+    failing = _failing_launch(processes, set())
+    said = []
+    for _ in range(3):
+        with pytest.raises(ProjectStartError) as exc:
+            _run(lambda d: d("MSProject.Application"), processes, dispatch=failing)
+        said.append((str(exc.value), exc.value.reason))
+    assert len(failing.launches) == 1
+    assert len(set(said)) == 1 and "0x80080005" in said[0][1]
+
+    monkeypatch.setattr(session, "_silent_until", time.monotonic() - 1)
+    with pytest.raises(ProjectStartError):
+        _run(lambda d: d("MSProject.Application"), processes, dispatch=failing)
+    assert len(failing.launches) == 2
+
+
+@pytest.mark.parametrize("then", ["fails", "never answers"])
+def test_a_launch_that_comes_back_after_everybody_left_ends_nothing(then: str) -> None:
+    """By then the Project running may be the next read's, or the analyst's."""
+    processes = _Processes()
+    release, returned = threading.Event(), threading.Event()
+    app = FakeMSProjectApp()
+    del app.UserControl
+
+    def dispatch(_prog_id: str) -> Any:
+        release.wait(5)
+        if then == "fails":
+            raise FakeComError(-2146959355, "Server execution failed")
+        return app
+
+    def work(d: Any) -> None:
+        try:
+            d("MSProject.Application")
+        finally:
+            returned.set()
+
+    with pytest.raises(ProjectTimeoutError):
+        _run(work, processes, dispatch=dispatch, timeout=0.02, exit_wait=0.02)
+    assert processes.ended == []
+    processes.running.add(7)
+    release.set()
+    assert returned.wait(5)
+    assert processes.ended == []
+    assert session._silent_until == 0.0, "the next file is not refused for it either"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        FakeComError(-2147221005, "Invalid class string"),
+        FakeComError(-2147221164, "Class not registered"),
+        COMUnavailableError("win32com is not available"),
+    ],
+    ids=["0x800401F3", "0x80040154", "no automation package"],
+)
+def test_a_machine_without_project_is_not_told_to_open_it(error: Exception) -> None:
+    """The error goes on as it is, and the reader says Project is not installed."""
+    processes = _Processes()
+    looks: list[int] = []
+
+    def dispatch(_prog_id: str) -> Any:
+        looks.clear()
+        raise error
+
+    def listing() -> frozenset[int]:
+        looks.append(1)
+        return frozenset()
+
+    with pytest.raises(type(error)) as exc:
+        session.run_exclusively(
+            lambda d: d("MSProject.Application"),
+            dispatch,
+            timeout=5.0,
+            exit_wait=0.02,
+            list_pids=listing,
+            end_process=processes.end,
+            in_view=lambda _pid: False,
+            by_automation=lambda _pid: True,
+        )
+    assert exc.value is error
+    assert looks == [], "nothing was started, so there is nothing to clean up"
 
 
 def test_ctrl_c_during_a_read_ends_the_hidden_project_first() -> None:
@@ -511,6 +782,26 @@ def test_off_windows_nothing_is_run() -> None:
         session.end_project_process(1)
         assert session.shows_a_window(1) is False
     assert run.called is False
+
+
+@pytest.mark.parametrize(("complete", "seen"), [(1, False), (0, True)])
+def test_a_window_list_that_was_not_read_to_its_end_counts_as_seeing_one(
+    monkeypatch, complete: int, seen: bool
+) -> None:
+    class User32:
+        @staticmethod
+        def EnumWindows(_visit: object, _param: object) -> int:
+            return complete
+
+    class Windll:
+        user32 = User32
+
+    monkeypatch.setattr(session.sys, "platform", "win32")
+    monkeypatch.setattr(session.ctypes, "windll", Windll, raising=False)
+    monkeypatch.setattr(
+        session.ctypes, "WINFUNCTYPE", lambda *_types: lambda function: function, raising=False
+    )
+    assert session.shows_a_window(100) is seen
 
 
 def test_not_being_able_to_look_for_a_window_counts_as_seeing_one() -> None:

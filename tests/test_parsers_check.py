@@ -7,13 +7,14 @@ matter: it says which way of opening failed, and it names nothing.
 from __future__ import annotations
 
 import pathlib
+import time
 from datetime import datetime
 
 import pytest
 
 from app.config import Config
 from app.documents import scratch
-from app.parsers import check, com_parser
+from app.parsers import check, com_parser, msproject_session
 from app.parsers.com_parser import OPEN_OPTIONS
 from app.parsers.msproject_session import run_exclusively
 from tests.fixtures import FakeComError, FakeMSProjectApp, FakeProject, FakeTask
@@ -375,3 +376,170 @@ def test_something_that_is_not_a_schedule_starts_nothing(
     assert _run(app, tmp_path / name, monkeypatch) == 1
     assert app.opened == []
     assert _nothing_left(tmp_path)
+
+
+def test_a_launch_that_fails_stops_the_check_and_is_not_tried_three_more_times(
+    file: pathlib.Path, tmp_path: pathlib.Path, monkeypatch, capsys
+) -> None:
+    launches: list[str] = []
+
+    def fails(prog_id: str) -> object:
+        launches.append(prog_id)
+        raise FakeComError(-2146959355, rf"Server execution failed for {file}")
+
+    monkeypatch.setattr(com_parser, "_default_dispatch", fails)
+    monkeypatch.setattr(msproject_session, "_silent_until", 0.0)
+    assert check.main([str(file)]) == 1
+    monkeypatch.setattr(msproject_session, "_silent_until", 0.0)
+    out = capsys.readouterr().out
+    assert len(launches) == 1
+    assert "STOPPED (ProjectStartError): Windows could not start Microsoft Project" in out
+    assert "(FakeComError 0x80080005, after 0 s)" in out
+    assert "NOT OPENED" not in out
+    assert _names_nothing(out)
+    assert _nothing_left(tmp_path)
+
+
+class _Windows:
+    """The process table and the two questions, under the drill."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, ours: bool = True, seen: bool = False):
+        self.running: set[int] = set()
+        self.ended: list[int] = []
+        self.events: list[str] = []
+        self.user_control: bool = False
+        self.stays = False
+        windows = self
+
+        class Project:
+            """Referred to by nobody but the drill, so its release is seen."""
+
+            @property
+            def UserControl(self) -> bool:
+                return windows.user_control
+
+            def Quit(self, save: int, /) -> None:
+                windows.events.append(f"quit {save}")
+                windows.running.discard(100)
+
+            def __del__(self) -> None:
+                windows.events.append("released")
+
+        def dispatch(_prog_id: str) -> Project:
+            windows.running.add(100)
+            return Project()
+
+        def end(pid: int) -> None:
+            windows.ended.append(pid)
+            if not windows.stays:
+                windows.running.discard(pid)
+
+        monkeypatch.setattr(com_parser, "_default_dispatch", dispatch)
+        monkeypatch.setattr(
+            com_parser, "_default_co_uninitialize", lambda: windows.events.append("COM down")
+        )
+        monkeypatch.setattr(check, "running_project_pids", lambda: frozenset(windows.running))
+        monkeypatch.setattr(check, "end_project_process", end)
+        monkeypatch.setattr(check, "started_by_automation", lambda _pid: ours)
+        monkeypatch.setattr(check, "shows_a_window", lambda _pid: seen)
+        monkeypatch.setattr(check, "EXIT_WAIT_SECONDS", 0.02)
+        monkeypatch.setitem(run_exclusively.__kwdefaults__, "exit_wait", 0.02)
+        # Put back afterwards, or the next test's read is refused for ten seconds.
+        monkeypatch.setattr(msproject_session, "_silent_until", 0.0)
+
+
+@pytest.mark.parametrize(
+    ("ours", "seen", "good"), [(True, False, True), (False, False, False), (True, True, False)]
+)
+def test_the_drill_ends_the_project_it_started_and_says_what_windows_answered(
+    monkeypatch, capsys, ours: bool, seen: bool, good: bool
+) -> None:
+    """The real session, with Windows and Project substituted under it."""
+    windows = _Windows(monkeypatch, ours=ours, seen=seen)
+    assert check.main(["--drill"]) == (0 if good else 1)
+    out = capsys.readouterr().out
+    assert windows.ended == ([100] if good else [])
+    # What the clean-up rightly left alone is not left behind by the drill.
+    assert windows.events == [*([] if good else ["quit 0"]), "released", "COM down"]
+    assert "Project processes before: 0" in out
+    assert "Project processes after the start: 1" in out
+    assert f"started for a program: {'yes' if ours else 'no'}" in out
+    assert "Project processes now: 0" in out
+    assert ("DRILL DONE: as expected." in out) is good
+    assert ("DRILL NOT AS EXPECTED" in out) is not good
+
+
+def test_the_drill_does_not_quit_a_project_a_person_is_using(monkeypatch, capsys) -> None:
+    windows = _Windows(monkeypatch, ours=False)
+    windows.user_control = True
+    assert check.main(["--drill"]) == 1
+    assert windows.ended == []
+    assert windows.events == ["released", "COM down"]
+    assert "Project processes now: 1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("wrong", ["it stayed", "another one is running afterwards"])
+def test_the_drill_is_not_as_expected_while_a_project_is_running(
+    monkeypatch, capsys, wrong: str
+) -> None:
+    windows = _Windows(monkeypatch)
+    windows.stays = wrong == "it stayed"
+    if not windows.stays:
+        monkeypatch.setattr(
+            com_parser, "_default_co_uninitialize", lambda: windows.running.add(7)
+        )
+    assert check.main(["--drill"]) == 1
+    out = capsys.readouterr().out
+    assert "Project processes now: 1" in out
+    assert "DRILL NOT AS EXPECTED" in out
+
+
+def test_the_drill_judges_each_process_by_itself(monkeypatch, capsys) -> None:
+    """It gave a second process the first one's answers, and could end the analyst's.
+
+    Theirs opens after ours has gone and before the worker has come back, and
+    then the drill is interrupted, or time runs out.
+    """
+    windows = _Windows(monkeypatch)
+    monkeypatch.setattr(check, "started_by_automation", lambda pid: pid == 100)
+    monkeypatch.setattr(check, "shows_a_window", lambda pid: pid != 100)
+    monkeypatch.setitem(run_exclusively.__kwdefaults__, "timeout", 0.1)
+
+    def listing() -> frozenset[int]:
+        if windows.ended and 7 not in windows.running:
+            windows.running.add(7)
+            time.sleep(0.4)
+        return frozenset(windows.running)
+
+    monkeypatch.setattr(check, "running_project_pids", listing)
+    monkeypatch.setitem(run_exclusively.__kwdefaults__, "exit_wait", 2.0)
+    check.main(["--drill"])
+    assert windows.ended == [100]
+
+
+def test_a_start_that_really_fails_is_not_called_a_drill_that_went_well(
+    monkeypatch, capsys
+) -> None:
+    windows = _Windows(monkeypatch)
+
+    def fails(_prog_id: str) -> object:
+        windows.running.add(100)
+        raise FakeComError(-2146959355, "Server execution failed")
+
+    monkeypatch.setattr(com_parser, "_default_dispatch", fails)
+    assert check.main(["--drill"]) == 1
+    out = capsys.readouterr().out
+    assert "THE START REALLY FAILED" in out and "0x80080005" in out
+    assert "DRILL DONE" not in out
+
+
+def test_the_drill_leaves_an_open_project_alone(monkeypatch, capsys) -> None:
+    started: list[str] = []
+    monkeypatch.setattr(com_parser, "_default_dispatch", started.append)
+    monkeypatch.setattr(check, "running_project_pids", lambda: frozenset({7}))
+    monkeypatch.setattr(
+        check, "end_project_process", lambda _pid: pytest.fail("ended somebody's Project")
+    )
+    assert check.main(["--drill"]) == 1
+    assert "STOPPED (ProjectBusyError): Microsoft Project is open" in capsys.readouterr().out
+    assert started == []
