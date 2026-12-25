@@ -1,7 +1,7 @@
 """Local knowledge base over the repository's curated documentation.
 
 Answers "what does our own reference material say about X" without
-anything leaving the workstation. The corpus is the eight skill
+anything leaving the workstation. The corpus is the skill
 directories under ``.claude/skills/`` plus ``docs/BUILD-PLAN.md`` —
 material that is already the authority for how this tool behaves.
 

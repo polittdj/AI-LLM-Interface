@@ -45,10 +45,18 @@ for its scope.
   Fields, MPP field mapping, cost-data CSV structure (EVA deferred to
   Phase 3), Acumen API surface and why this tool does not call it,
   release-note deltas.
+- `forensic-delay-and-evidence/` — Delay analysis method selection,
+  concurrency and pacing, GAO reliability practices as forensic
+  questions, earned schedule and finish forecasting, evidence handling
+  and the wording of findings. Added 2026-12-25, after Phase B.
+
+The chat offers seven of the nine to a question about scheduling method.
+`app/knowledge/reference.py` names them. A new skill has to be put on that
+list, or left off it on purpose: a test asks.
 
 ## Status
 
-All 8 skills are populated and merged on `main`. Phase B is complete.
+The 8 skills of Phase B are populated and merged on `main`. Phase B is complete.
 The build sequence across Phase B was:
 
 | Session | Skill                                   | PR(s)       |
