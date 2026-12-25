@@ -28,8 +28,8 @@ NASA-governance sources:
 - `schedule-management-handbook-20240315-update.pdf` — NASA Schedule
   Management Handbook (SMH) Rev 2, 15 Mar 2024
 
-Untagged supplementary NASA references (not cited by any skill, retained
-for analyst convenience):
+Supplementary NASA references, outside the 22 tagged sources. The first is
+cited by `forensic-delay-and-evidence` as `EVMH`; the second by no skill:
 
 - `nasaevmimplementationhandbook.pdf` — NASA EVM Implementation Handbook
 - `NASA_Acronyms.pdf` — NASA acronym list (scanned; limited text
@@ -99,6 +99,17 @@ ED, RW) were uploaded to `main` via direct-to-main commit `29bd250`
 | API   | DeltekAcumen88APIGuide.pdf                                             |
 | ACD   | DeltekAcumen88CostDataCsvStructure.pdf                                 |
 | ARN   | DeltekAcumen88ReleaseNotes.pdf                                         |
+
+`forensic-delay-and-evidence` uses `SMH` from this table and three more:
+
+| Tag   | Document                                                               |
+| ----- | ---------------------------------------------------------------------- |
+| EVMH  | nasaevmimplementationhandbook.pdf (in this directory)                  |
+| GAO   | GAO-16-89G, Schedule Assessment Guide (public, linked in the skill)    |
+| PAM   | DCMA-EA PAM 200.1 (public, linked in the skill)                        |
+
+Its `[GP]` tag is not a source. It marks general practice written without
+one.
 
 ### Filename canonicalization note
 

@@ -89,6 +89,12 @@ them. Large workspaces are searched rather than pasted wholesale: the
 passages bearing on your question are retrieved and the rest is left
 out.
 
+**Ask about scheduling method.** A question that names a method term, such
+as float, CPLI, concurrent delay or windows analysis, takes up to three
+passages from the tool's own reference library with it, and the answer can
+cite them. Any other question goes without. The passages explain the
+method. They hold nothing about your files.
+
 **Choose where the question goes.** Three backends: a local model via
 Ollama, Anthropic's API, or a remote gateway from your own approved
 list. Nothing is sent anywhere until you have selected an endpoint and
@@ -387,7 +393,7 @@ Nearest first. None of this is committed to a date.
    declaration is not the evidence you wanted.
 3. Computed schedule metrics in the chat and project surfaces, rather
    than only on the dashboard.
-4. Multi-version comparison and a retrieval-augmented reference layer.
+4. Multi-version comparison.
 
 ---
 
