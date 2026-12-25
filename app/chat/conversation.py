@@ -376,14 +376,16 @@ class Conversation:
         attachment_budget: int | None = DEFAULT_ATTACHMENT_BUDGET_CHARS,
         transcript_budget: int | None = DEFAULT_TRANSCRIPT_BUDGET_CHARS,
         project_context_provider: Callable[[int | None], str] | None = None,
+        reference_context: str = "",
     ) -> list[dict[str, str]]:
         """Render the payload sent to the gateway, within budget.
 
-        Order matters. The system prompt is first, then project
-        workspace context, then this conversation's own attachments,
-        then as much of the recent transcript as fits. Older turns drop
-        before newer ones, because the question just asked is worth more
-        than the one asked twenty turns ago.
+        Order matters. The system prompt is first, then
+        ``reference_context`` when the question called for any
+        (:mod:`app.knowledge.reference`), then project workspace context,
+        then this conversation's own attachments, then as much of the recent
+        transcript as fits. Older turns drop before newer ones, because the
+        question just asked is worth more than the one asked twenty turns ago.
 
         **Claim order is not emit order, and the difference is
         deliberate.** Attachments are costed *first* — the file the
@@ -426,6 +428,8 @@ class Conversation:
 
         if system_prompt:
             wire.append({"role": str(Role.SYSTEM), "content": system_prompt})
+        if reference_context:
+            wire.append({"role": str(Role.SYSTEM), "content": reference_context})
 
         context = self.render_attachment_context(attachment_budget)
         # ``None`` propagates as "no bound" rather than collapsing to a

@@ -208,7 +208,7 @@ def test_indexable_text_includes_the_heading_trail():
 
 def test_every_skill_directory_is_discovered():
     found = {path.parent.name for path in iter_skill_files(SKILLS_DIR)}
-    assert len(found) == 8, f"expected 8 skills, found {sorted(found)}"
+    assert len(found) == 9, f"expected 9 skills, found {sorted(found)}"
     assert "cui-compliance-constraints" in found
     assert "dcma-14-point-assessment" in found
 
@@ -219,7 +219,7 @@ def test_skills_are_cited_by_name_not_by_filename():
     source_ids = {chunk.source_id for chunk in chunks}
     assert "SKILL" not in source_ids
     assert "cui-compliance-constraints" in source_ids
-    assert len(source_ids) == 8
+    assert len(source_ids) == 9
 
 
 def test_missing_skills_directory_yields_an_empty_corpus_not_an_error():
@@ -250,6 +250,7 @@ def test_repository_base_indexes_the_skills_and_build_plan(knowledge_base):
          "forensic-manipulation-patterns"),
         ("key decision point life cycle review KDP", "nasa-program-project-governance"),
         ("DECM tripwire metric formula Acumen", "acumen-reference"),
+        ("time impact analysis fragnet concurrent delay", "forensic-delay-and-evidence"),
     ],
 )
 def test_real_queries_retrieve_the_right_skill(

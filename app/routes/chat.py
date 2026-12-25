@@ -64,6 +64,7 @@ from app.export import (
     ExportTurn,
     render_export,
 )
+from app.knowledge.reference import render_reference
 from app.projects.retrieval import render_context
 from app.projects.store import ProjectStore
 from app.reconcile.engine import RECONCILIATION_LABEL
@@ -935,7 +936,9 @@ def send_message(conversation_id: str):
     going_out = False
     try:
         wire = conversation.build_wire_messages(
-            system_prompt=SYSTEM_PROMPT, project_context_provider=provider
+            system_prompt=SYSTEM_PROMPT,
+            project_context_provider=provider,
+            reference_context=render_reference(content),
         )
         oversize = _refuse_if_impossible(wire)
         if oversize is not None:
